@@ -984,7 +984,7 @@ def _patch_router(monkeypatch, *, attempts, curl_ok=False):
             Path(dest).write_bytes(_pdf_payload())
         return curl_ok
 
-    async def fake_attempt(*, headless, out_dir, prefix, doi, meta, dest):
+    async def fake_attempt(*, headless, out_dir, prefix, doi, meta, dest, **kwargs):
         recorded["headless"].append(headless)
         result = attempts.pop(0) if attempts else (False, False)
         if result[0]:
@@ -1126,7 +1126,7 @@ def test_attempt_headless_uses_short_challenge_grace(tmp_path, monkeypatch):
     async def fake_launch(pw, out, *, headless):
         return FakeContext()
 
-    async def fake_scripted(ctx, prefix, doi, meta, dest):
+    async def fake_scripted(ctx, prefix, doi, meta, dest, **kwargs):
         return False
 
     async def fake_generic(ctx, doi, meta, dest, *, challenge_timeout_s=None):
@@ -1175,7 +1175,7 @@ def test_attempt_falls_back_to_generic_when_scripted_flow_crashes(tmp_path, monk
     async def fake_launch(pw, out, *, headless):
         return FakeContext()
 
-    async def boom(ctx, prefix, doi, meta, dest):
+    async def boom(ctx, prefix, doi, meta, dest, **kwargs):
         raise RuntimeError("no pdf link")
 
     async def fake_generic(ctx, doi, meta, d, *, challenge_timeout_s=None):
@@ -1223,7 +1223,7 @@ def test_download_paper_browser_crash_returns_1(tmp_path, monkeypatch, capsys):
         },
     )
 
-    async def boom(doi, meta, out_dir):
+    async def boom(doi, meta, out_dir, **kwargs):
         raise RuntimeError("browser exploded")
 
     monkeypatch.setattr(download_browser, "download_with_browser", boom)
@@ -1769,7 +1769,7 @@ def test_download_paper_title_resolves_then_downloads(tmp_path, monkeypatch):
         "prefix": "10.1", "suffix": "x",
     })
 
-    async def fake_dl(doi, meta, out_dir):
+    async def fake_dl(doi, meta, out_dir, **kwargs):
         p = Path(out_dir) / "x.pdf"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(_pdf_payload())
@@ -1977,7 +1977,7 @@ def _wire_attempt(monkeypatch, page, ctx, *, scripted=None, generic=None):
 
     record = {"scripted": 0, "generic": 0}
 
-    async def default_scripted(*a):
+    async def default_scripted(*a, **k):
         record["scripted"] += 1
         return False
 
@@ -2076,7 +2076,7 @@ def test_attempt_propagates_no_access_without_generic_fallback(tmp_path, monkeyp
     async def fake_launch(pw, out, *, headless):
         return FakeContext()
 
-    async def no_access(*a):
+    async def no_access(*a, **k):
         raise download_browser._NoAccess("subscription required")
 
     async def generic_must_not_run(*a, **k):
@@ -2272,59 +2272,78 @@ def test_download_paper_resolve_only_reports_the_chinese_source(tmp_path, monkey
 
 def test_sync_to_zotero_forwards_replace_and_skip_existing(tmp_path, monkeypatch):
     """The CLI flags offered by zotero_sync must be reachable from download_paper."""
-    from hydrolitagent.literature import download_pdf
+    from hydrolitagent.literature import download_pdf, zotero_sync
 
-    calls: list[list[str]] = []
+    seen = {}
 
-    def fake_run(cmd, **kwargs):
-        calls.append(list(cmd))
-        return types.SimpleNamespace(returncode=0)
+    def fake_sync_pdf(pdf, doi, **kwargs):
+        seen.update(pdf=pdf, doi=doi, **kwargs)
+        return 0
 
-    monkeypatch.setattr(download_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(zotero_sync, "sync_pdf", fake_sync_pdf)
 
     rc = download_pdf.sync_to_zotero(
         tmp_path / "x.pdf", "10.14042/x", replace=True, skip_existing=True
     )
 
     assert rc == 0
-    assert calls[0][-2:] == ["--replace", "--skip-existing"]
+    assert seen["doi"] == "10.14042/x"
+    assert seen["replace"] is True
+    assert seen["skip_existing"] is True
 
 
 def test_sync_to_zotero_hands_over_resolved_chinese_metadata(tmp_path, monkeypatch):
-    """The sync subprocess cannot see --landing-url, so it gets the record."""
-    from hydrolitagent.literature import download_pdf
+    """The sync step cannot see --landing-url, so it gets the record directly."""
+    from hydrolitagent.literature import download_pdf, zotero_sync
 
-    monkeypatch.delenv("MYLIBRARY_SOURCE_META", raising=False)
     captured = {}
 
-    def fake_run(cmd, **kwargs):
-        captured["env"] = kwargs.get("env") or {}
-        return types.SimpleNamespace(returncode=0)
+    def fake_sync_pdf(pdf, doi, **kwargs):
+        captured.update(kwargs)
+        return 0
 
-    monkeypatch.setattr(download_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(zotero_sync, "sync_pdf", fake_sync_pdf)
 
     meta = {"title": "T", "source": "chndoi", "_crossref": _chinese_shaped()}
     assert download_pdf.sync_to_zotero(tmp_path / "x.pdf", "10.14042/x", meta=meta) == 0
 
-    payload = json.loads(captured["env"]["MYLIBRARY_SOURCE_META"])
-    assert payload["container-title"] == ["水科学进展"]
-    assert payload["volume"] == "37"
+    assert captured["source_meta"]["container-title"] == ["水科学进展"]
+    assert captured["source_meta"]["volume"] == "37"
 
 
-def test_sync_to_zotero_does_not_set_the_env_without_a_chinese_record(tmp_path, monkeypatch):
-    from hydrolitagent.literature import download_pdf
+def test_sync_to_zotero_passes_no_source_meta_without_a_chinese_record(tmp_path, monkeypatch):
+    from hydrolitagent.literature import download_pdf, zotero_sync
 
-    monkeypatch.delenv("MYLIBRARY_SOURCE_META", raising=False)
     captured = {}
 
-    def fake_run(cmd, **kwargs):
-        captured["env"] = kwargs.get("env") or {}
-        return types.SimpleNamespace(returncode=0)
+    def fake_sync_pdf(pdf, doi, **kwargs):
+        captured.update(kwargs)
+        return 0
 
-    monkeypatch.setattr(download_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(zotero_sync, "sync_pdf", fake_sync_pdf)
 
     assert download_pdf.sync_to_zotero(tmp_path / "x.pdf", "10.1029/x") == 0
-    assert "MYLIBRARY_SOURCE_META" not in captured["env"]
+    assert captured["source_meta"] is None
+
+
+def test_download_paper_reports_pdf_saved_when_sync_fails(tmp_path, monkeypatch, capsys):
+    """A failed sync must not hide the PDF that was already downloaded."""
+    from hydrolitagent.literature import download_pdf
+
+    def fake_curl(url, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"%PDF-1.7\n")
+        return True
+
+    monkeypatch.setattr(download_pdf, "curl_download", fake_curl)
+    monkeypatch.setattr(download_pdf, "sync_to_zotero", lambda *a, **k: 2)
+
+    rc = download_pdf.download_paper(arxiv="2608.18495", out_dir=tmp_path, sync=True)
+
+    assert rc == 3
+    out = capsys.readouterr().out
+    assert "Zotero sync failed" in out
+    assert str(tmp_path / "arXiv.2608.18495.pdf") in out
 
 
 def test_download_paper_passes_resolved_meta_to_sync(tmp_path, monkeypatch):
@@ -2336,7 +2355,7 @@ def test_download_paper_passes_resolved_meta_to_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(download_pdf, "crossref_meta", _raise_oserror)
     monkeypatch.setattr(download_pdf, "resolve_chinese_meta", lambda doi, **kw: _chinese_shaped())
 
-    async def fake_dl(doi, meta, out_dir):
+    async def fake_dl(doi, meta, out_dir, **kwargs):
         p = Path(out_dir) / "x.pdf"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(_pdf_payload())
@@ -2464,3 +2483,342 @@ def test_chinese_slider_page_is_a_challenge():
 
     assert asyncio.run(download_browser.challenge_pending(page)) is True
 
+
+
+# ---------------------------------------------------------------------------
+# sciengine files host, Playwright temp fallback
+# ---------------------------------------------------------------------------
+
+
+def test_sciengine_pdf_urls_rewrites_page_hosts_to_files_host():
+    """sciengine advertises a page-host path; the bytes live on files.sciengine.com."""
+    from hydrolitagent.literature import download_browser
+
+    assert download_browser.sciengine_pdf_urls([
+        "https://www.sciengine.com/2096-3246/BE6BCBABA5BE4E9A9B2216100BFDF5D0.pdf",
+        "https://www.sciengine.com/cfs/files/pdfs/view/2097-096X/5110556C242A425BB1B786C3CC3A10BA.pdf",
+        "https://example.org/paper.pdf",
+    ]) == [
+        "https://files.sciengine.com/pdfs/2096-3246/BE6BCBABA5BE4E9A9B2216100BFDF5D0.pdf",
+        "https://files.sciengine.com/pdfs/2097-096X/5110556C242A425BB1B786C3CC3A10BA.pdf",
+    ]
+
+
+def test_pdf_url_candidates_appends_the_sciengine_files_url():
+    """The advertised URL keeps its slot; the working one is appended."""
+    from hydrolitagent.literature import download_browser
+
+    page = FakePage(
+        url="https://www.sciengine.com/AES/doi/10.15961/x",
+        pdf_candidates=["https://www.sciengine.com/2096-3246/BE6.pdf"],
+    )
+
+    urls = asyncio.run(
+        download_browser._pdf_url_candidates(page, "10.15961/x", wait_s=1)
+    )
+
+    assert urls[0] == "https://www.sciengine.com/2096-3246/BE6.pdf"
+    assert "https://files.sciengine.com/pdfs/2096-3246/BE6.pdf" in urls
+
+
+def test_ensure_browser_temp_falls_back_to_the_repo_when_tmp_is_read_only(
+    monkeypatch, tmp_path
+):
+    """Playwright's mkdtemp fails on a read-only TEMP; use the repo instead."""
+    import os
+
+    from hydrolitagent.literature import download_browser
+
+    blocker = tmp_path / "blocked-temp"
+    blocker.write_text("not a directory")
+    monkeypatch.setattr(
+        download_browser.tempfile, "gettempdir", lambda: str(blocker)
+    )
+    monkeypatch.setattr(download_browser.tempfile, "tempdir", None)
+    monkeypatch.setattr(download_browser, "REPO_ROOT", tmp_path)
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(key, str(blocker))
+
+    out = download_browser.ensure_browser_temp()
+
+    assert out == tmp_path / ".cache" / "pw-tmp"
+    assert out.is_dir()
+    assert os.environ["TEMP"] == str(out)
+    assert download_browser.tempfile.tempdir == str(out)
+
+
+def test_capture_preview_open_fetches_the_url_the_control_opens(tmp_path, monkeypatch):
+    """Timestamped sciengine file URLs only exist at click time."""
+    from hydrolitagent.literature import download_browser
+
+    opened_url = "https://files.sciengine.com/pdfs/2097-096X/5110556C-1795600147976.pdf"
+
+    class _PreviewPage:
+        url = "https://www.sciengine.com/JCIWRHR/doi/10.13244/x"
+
+        def __init__(self):
+            self.opened = []
+
+        async def evaluate(self, script, *args):
+            if "__mylibraryOpened = []" in script:
+                self.opened = []
+                return None
+            if "slice(-1)" in script:
+                return self.opened[-1] if self.opened else ""
+            return None
+
+    class _Control:
+        def __init__(self, page):
+            self.page = page
+
+        async def click(self, timeout=None):
+            self.page.opened.append(opened_url)
+
+    page = _PreviewPage()
+    ctx = FakeContext(page, pdf_bytes=_pdf_payload())
+
+    async def fake_find_control(p):
+        return _Control(p)
+
+    monkeypatch.setattr(download_browser, "_find_pdf_control", fake_find_control)
+
+    dest = tmp_path / "out.pdf"
+    assert asyncio.run(
+        download_browser._capture_preview_open(ctx, page, dest)
+    ) is True
+    assert dest.read_bytes() == _pdf_payload()
+    assert ctx.request.calls == [opened_url]
+
+
+# ---------------------------------------------------------------------------
+# CNKI flow and gateway diagnostics
+# ---------------------------------------------------------------------------
+
+
+class _CnkiLocator:
+    def __init__(self, page):
+        self.page = page
+
+    @property
+    def first(self):
+        return self
+
+    async def count(self):
+        return 1 if self.page.has_pdfdown else 0
+
+    async def click(self, timeout=None):
+        self.page.clicks.append("pdfDown")
+
+
+class _CnkiPage(FakePage):
+    def __init__(self, *args, has_pdfdown=True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.has_pdfdown = has_pdfdown
+        self.clicks: list[str] = []
+
+    def locator(self, selector):
+        return _CnkiLocator(self)
+
+
+def test_cnki_flow_clicks_pdfdown_and_saves(tmp_path, monkeypatch):
+    """CNKI downloads arrive as a real download event on the article page."""
+    from hydrolitagent.literature import download_browser
+
+    page = _CnkiPage([{"payload": _pdf_payload()}],
+                     url="https://kns.cnki.net/kcms2/article/abstract?v=1")
+    ctx = FakeContext(page)
+
+    async def challenge_clear(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(download_browser, "wait_challenge_clear", challenge_clear)
+
+    dest = tmp_path / "out.pdf"
+    ok = asyncio.run(download_browser.cnki_flow(
+        ctx, "10.16239/x",
+        {"landing_url": "https://kns.cnki.net/kcms2/article/abstract?v=1"},
+        dest,
+    ))
+
+    assert ok is True
+    assert page.clicks == ["pdfDown"]
+    assert dest.read_bytes().startswith(b"%PDF")
+
+
+def test_cnki_flow_stops_when_human_verification_is_required(tmp_path, monkeypatch):
+    from hydrolitagent.literature import download_browser
+
+    page = _CnkiPage([], challenge=True,
+                     url="https://kns.cnki.net/kcms2/article/abstract?v=1")
+    ctx = FakeContext(page)
+
+    async def challenge_never_clears(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(download_browser, "wait_challenge_clear",
+                        challenge_never_clears)
+
+    assert asyncio.run(download_browser.cnki_flow(
+        ctx, "10.16239/x", {"landing_url": "https://kns.cnki.net/x"},
+        tmp_path / "out.pdf",
+    )) is False
+    assert page.clicks == []
+
+
+def test_cnki_hosts_hint_lists_mismatched_hosts(monkeypatch, capsys):
+    """"When the system resolver disagrees with AliDNS, print the hosts lines."""
+    from hydrolitagent.literature import download_pdf
+
+    monkeypatch.setattr(download_pdf.socket, "gethostbyname",
+                        lambda host: "43.169.32.126")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"Answer": [{"type": 1, "data": "121.194.4.37"}]}'
+
+    monkeypatch.setattr(download_pdf.urllib.request, "urlopen",
+                        lambda *a, **k: _Resp())
+
+    download_pdf.cnki_hosts_hint()
+
+    out = capsys.readouterr().out
+    assert "121.194.4.37  bar.cnki.net" in out
+    assert "hosts" in out
+
+
+def test_cnki_hosts_hint_is_silent_when_resolution_matches(monkeypatch, capsys):
+    from hydrolitagent.literature import download_pdf
+
+    monkeypatch.setattr(download_pdf.socket, "gethostbyname",
+                        lambda host: "121.194.4.37")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"Answer": [{"type": 1, "data": "121.194.4.37"}]}'
+
+    monkeypatch.setattr(download_pdf.urllib.request, "urlopen",
+                        lambda *a, **k: _Resp())
+
+    download_pdf.cnki_hosts_hint()
+
+    assert capsys.readouterr().out == ""
+
+
+def test_download_paper_cnki_fast_fail_points_at_the_flag(tmp_path, monkeypatch, capsys):
+    """The fast-fail message must name the escape hatch, or it is a dead end."""
+    from hydrolitagent.literature import download_pdf
+
+    monkeypatch.setattr(download_pdf, "crossref_meta", _raise_oserror)
+    shaped = dict(_chinese_shaped(), landing_url="https://link.cnki.net/doi/x",
+                  pdf_url="")
+    monkeypatch.setattr(download_pdf, "resolve_chinese_meta",
+                        lambda doi, **kw: shaped)
+
+    rc = download_pdf.download_paper(doi="10.14042/x", out_dir=tmp_path)
+
+    assert rc == 1
+    assert "--cnki" in capsys.readouterr().out
+
+
+def test_ensure_browser_temp_creates_a_missing_env_temp(monkeypatch, tmp_path):
+    """Playwright reads TEMP directly: a non-existent TEMP must be created."""
+    from hydrolitagent.literature import download_browser
+
+    missing = tmp_path / "not-yet-there"
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(key, str(missing))
+    monkeypatch.setattr(download_browser.tempfile, "tempdir", None)
+    monkeypatch.setattr(download_browser, "REPO_ROOT", tmp_path)
+
+    out = download_browser.ensure_browser_temp()
+
+    assert out == missing
+    assert out.is_dir()
+
+
+def test_download_paper_ignores_cnki_for_non_chndoi_records(
+    tmp_path, monkeypatch, capsys
+):
+    """--cnki must not hijack a batch of ordinary DOIs."""
+    from hydrolitagent.literature import download_browser, download_pdf
+
+    monkeypatch.setattr(
+        download_pdf, "crossref_meta",
+        lambda doi: {"title": "T", "container": "J", "type": "journal-article",
+                     "prefix": "10.1080", "suffix": "x"},
+    )
+    captured = {}
+
+    async def fake_dl(doi, meta, out_dir, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(download_browser, "download_with_browser", fake_dl)
+
+    rc = download_pdf.download_paper(doi="10.1080/x", out_dir=tmp_path, cnki=True)
+
+    assert rc == 1
+    assert captured["cnki"] is False
+    assert "ignored" in capsys.readouterr().out.lower()
+
+
+def test_launch_mcp_hides_the_headless_user_agent(tmp_path, monkeypatch):
+    """Sites gate on 'HeadlessChrome' and return an empty shell; mask it."""
+    from hydrolitagent.literature import download_browser
+
+    seen = {}
+
+    class FakeChromium:
+        async def launch_persistent_context(self, **kwargs):
+            seen.update(kwargs)
+            return object()
+
+    class FakePW:
+        chromium = FakeChromium()
+
+    monkeypatch.setattr(download_browser, "find_mcp_profile", lambda: tmp_path)
+
+    asyncio.run(download_browser.launch_mcp(FakePW(), tmp_path, headless=True))
+    assert "HeadlessChrome" not in seen["user_agent"]
+    assert "Chrome/" in seen["user_agent"]
+
+    asyncio.run(download_browser.launch_mcp(FakePW(), tmp_path, headless=False))
+    assert seen["user_agent"] is None
+
+
+def test_cnki_hosts_hint_tolerates_multi_a_records(monkeypatch, capsys):
+    """kns.cnki.net has several A records; matching any of them is fine."""
+    from hydrolitagent.literature import download_pdf
+
+    monkeypatch.setattr(download_pdf.socket, "gethostbyname",
+                        lambda host: "103.244.235.38")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return (b'{"Answer": [{"type": 1, "data": "103.244.235.38"},'
+                    b' {"type": 1, "data": "103.244.235.118"}]}')
+
+    monkeypatch.setattr(download_pdf.urllib.request, "urlopen",
+                        lambda *a, **k: _Resp())
+
+    download_pdf.cnki_hosts_hint()
+
+    assert capsys.readouterr().out == ""

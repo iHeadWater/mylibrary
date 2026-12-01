@@ -19,6 +19,7 @@ import asyncio
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.parse
@@ -572,7 +573,7 @@ def resolve_meta(doi: str, *, landing_url: str | None = None,
                 "--landing-url <article page> and/or --pdf-url <pdf>."
             ) from None
         flat = to_download_meta(chinese)
-        # Keep the Crossref-shaped original for the sync subprocess: it cannot
+        # Keep the Crossref-shaped original for the sync step: it cannot
         # see --landing-url, and re-resolving there would drop 刊名/卷/期/页.
         flat["_crossref"] = chinese
         return flat
@@ -594,6 +595,53 @@ def is_cnki_url(url: str) -> bool:
     except ValueError:
         return False
     return any(host == h or host.endswith("." + h) for h in _CNKI_HOSTS)
+
+
+CNKI_DOWNLOAD_HOSTS = ("kns.cnki.net", "bar.cnki.net",
+                       "docdown.cnki.net", "link.cnki.net")
+_ALI_DOH = "https://dns.alidns.com/resolve?name={host}&type=A"
+
+
+def _doh_ipv4s(host: str) -> set[str]:
+    """All A records for ``host`` from AliDNS's DoH endpoint."""
+    try:
+        req = urllib.request.Request(
+            _ALI_DOH.format(host=host),
+            headers={"Accept": "application/dns-json", "User-Agent": UA},
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.load(r)
+    except Exception:
+        return set()
+    return {answer["data"] for answer in data.get("Answer", [])
+            if answer.get("type") == 1 and answer.get("data")}
+
+
+def cnki_hosts_hint() -> None:
+    """Print hosts entries for CNKI download hosts the system resolver misroutes.
+
+    CNKI's download gateways are served from domestic IPs; some resolvers hand
+    back an overseas CDN whose certificate does not match, which browsers report
+    as ``ERR_CERT_COMMON_NAME_INVALID``. Comparing the system answer with AliDNS
+    turns that into a copy-pasteable fix instead of a three-round debugging loop.
+    """
+    fixes = []
+    for host in CNKI_DOWNLOAD_HOSTS:
+        try:
+            system_ip = socket.gethostbyname(host)
+        except OSError:
+            system_ip = None
+        doh_ips = _doh_ipv4s(host)
+        # Multi-A records are normal: only flag when the system answer is
+        # outside every domestic address the resolver knows about.
+        if doh_ips and system_ip not in doh_ips:
+            fixes.append((host, sorted(doh_ips)[0]))
+    if not fixes:
+        return
+    print("  CNKI 下载域名解析到了错误的节点，可在 hosts 里加入：", flush=True)
+    for host, ip in fixes:
+        print(f"    {ip}  {host}", flush=True)
+    print("  （改完重启浏览器后重试）", flush=True)
 
 
 def unpaywall_is_oa(doi: str) -> str | None:
@@ -687,38 +735,43 @@ def curl_with_cookies(article_url: str, pdf_url: str, dest: Path) -> bool:
 
 def sync_to_zotero(pdf_path: Path, doi: str, *, replace: bool = False,
                    skip_existing: bool = False, meta: dict | None = None) -> int:
-    cmd = [
-        "uv", "run", "python", "-m",
-        "hydrolitagent.literature.zotero_sync", str(pdf_path), doi,
-    ]
-    if replace:
-        cmd.append("--replace")
-    if skip_existing:
-        cmd.append("--skip-existing")
-    # Windows consoles default to GBK; force UTF-8 so the Chinese GDrive path
-    # and CJK titles printed by zotero_sync don't crash with a UnicodeEncodeError.
-    env = dict(os.environ)
-    env.setdefault("PYTHONIOENCODING", "utf-8")
-    # The subprocess re-resolves metadata from the DOI alone, which cannot see
+    """Attach the PDF to Zotero in-process; return ``zotero_sync``'s exit code.
+
+    Running the sync in this process (instead of ``uv run python -m ...``)
+    matters where ``uv`` cannot sync its cache: the old subprocess failed before
+    ever reaching Zotero, after the PDF had already been downloaded.
+    """
+    from hydrolitagent.literature.zotero_sync import sync_pdf
+
+    # The sync step re-resolves metadata from the DOI alone, which cannot see
     # --landing-url. Hand over the already-resolved Crossref-shaped record so a
     # manually resolved Chinese paper keeps its 刊名/卷/期/页 in Zotero.
     shaped = (meta or {}).get("_crossref")
-    if isinstance(shaped, dict) and shaped.get("title"):
-        payload = dict(shaped)
-        if len(json.dumps(payload, ensure_ascii=False, default=str)) > 16_000:
-            payload.pop("abstract", None)
-        try:
-            env["MYLIBRARY_SOURCE_META"] = json.dumps(
-                payload, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            pass
+    source_meta = shaped if isinstance(shaped, dict) and shaped.get("title") else None
     try:
-        # Budget covers the one-time index rebuild; steady state is seconds.
-        return subprocess.run(cmd, env=env, timeout=ZOTERO_SYNC_TIMEOUT).returncode
-    except subprocess.TimeoutExpired:
-        print("FAILED: Zotero sync timed out after 900s; the PDF is already saved.",
+        return sync_pdf(Path(pdf_path), doi, replace=replace,
+                        skip_existing=skip_existing, source_meta=source_meta)
+    except Exception as e:  # a crashed sync is a sync failure, not a traceback
+        print(f"FAILED: Zotero sync crashed ({type(e).__name__}: {e})",
               file=sys.stderr)
         return 1
+
+
+def _sync_or_report(pdf_path: Path, doi: str, *, meta: dict | None = None,
+                    replace: bool = False, skip_existing: bool = False) -> int:
+    """Return 0 on a successful sync, 3 when the PDF is saved but sync failed.
+
+    A distinct exit code keeps the two outcomes apart: the download itself
+    succeeded, and the message tells the user which file to attach by hand.
+    """
+    rc = sync_to_zotero(pdf_path, doi, replace=replace,
+                        skip_existing=skip_existing, meta=meta)
+    if rc == 0:
+        return 0
+    print(f"PDF saved at {pdf_path}; Zotero sync failed (code {rc}).", flush=True)
+    print(f"  Retry the attach step: uv run python -m "
+          f"hydrolitagent.literature.zotero_sync \"{pdf_path}\" {doi}", flush=True)
+    return 3
 
 
 def _load_dotenv() -> None:
@@ -736,10 +789,6 @@ def _load_dotenv() -> None:
 # Zotero credentials are available to scripts/download_paper.py, which is a thin
 # CLI shell that never called _load_dotenv itself.
 _load_dotenv()
-
-
-# Budget covers the one-time DOI-index rebuild; steady state is seconds.
-ZOTERO_SYNC_TIMEOUT = 900
 
 
 def _ensure_utf8_stdio() -> None:
@@ -815,14 +864,15 @@ def download_paper(
     pdf_url: str | None = None,
     replace: bool = False,
     skip_existing: bool = False,
+    cnki: bool = False,
 ) -> int:
     """Download a paper by DOI or arXiv id; return a process exit code.
 
     Orchestration lifted out of ``scripts/download_paper.py`` so it is
-    importable and testable. Exit codes match the historical CLI: ``0`` on
-    success, ``1`` on download failure / bad metadata. ``ValueError`` from a
-    missing DOI is the caller's responsibility (the CLI's ``argparse`` enforces
-    that one of ``--doi`` / ``--arxiv`` is given).
+    importable and testable. Exit codes: ``0`` success, ``1`` download/metadata
+    failure, ``2`` ambiguous title, ``3`` PDF saved but the Zotero sync failed.
+    ``ValueError`` from a missing DOI is the caller's responsibility (the CLI's
+    ``argparse`` enforces that one of ``--doi`` / ``--arxiv`` is given).
     """
     from hydrolitagent.literature.download_browser import download_with_browser, log
 
@@ -854,8 +904,8 @@ def download_paper(
             log("FAILED: no %PDF- header")
             return 1
         log(f"SAVED: {dest} ({dest.stat().st_size} bytes)")
-        return (sync_to_zotero(dest, f"10.48550/arXiv.{arxiv}",
-                               replace=replace, skip_existing=skip_existing)
+        return (_sync_or_report(dest, f"10.48550/arXiv.{arxiv}",
+                                replace=replace, skip_existing=skip_existing)
                 if sync else 0)
 
     try:
@@ -870,10 +920,17 @@ def download_paper(
     log(f"{meta['title'][:80]}")
     log(f"  {meta['container']} | {meta['prefix']}")
 
+    # --cnki is a global CLI flag; only chndoi records can use that flow.
+    use_cnki = cnki and meta.get("source") == "chndoi"
+    if cnki and not use_cnki:
+        log("  --cnki ignored: metadata did not come from chndoi")
+
     # A chndoi-only record points at CNKI, which is unreachable by design here
     # (cert mismatch + 418). Trying it costs two full browser attempts (~2 min)
-    # and always fails, so stop with the escape hatch instead.
-    if (meta.get("source") == "chndoi" and not meta.get("pdf_url")
+    # and always fails, so stop with the escape hatch instead. The --cnki flow
+    # does the opposite: it clicks the article page's own download control
+    # inside the logged-in browser session.
+    if (not use_cnki and meta.get("source") == "chndoi" and not meta.get("pdf_url")
             and (not meta.get("landing_url") or is_cnki_url(meta["landing_url"]))):
         log("FAILED: this DOI only resolves to CNKI, which serves a mismatched "
             "TLS certificate and rejects scripted access.")
@@ -882,19 +939,23 @@ def download_paper(
         log("  Pass the journal's own article page instead:")
         log("    --landing-url <journal article page>")
         log("    --pdf-url     <direct PDF url>")
+        log("  Or download through the logged-in browser session:")
+        log("    --cnki")
         return 1
 
     try:
-        dest = asyncio.run(download_with_browser(doi, meta, out))
+        dest = asyncio.run(download_with_browser(doi, meta, out, cnki=use_cnki))
     except Exception as e:  # a crashed flow is a download failure, not a traceback
         log(f"FAILED: browser flow crashed ({type(e).__name__}: {e})")
         return 1
     if not dest:
         log("FAILED: download did not produce a verified PDF")
+        if use_cnki:
+            cnki_hosts_hint()
         return 1
     log(f"SAVED: {dest} ({dest.stat().st_size} bytes)")
-    return (sync_to_zotero(dest, doi, replace=replace, skip_existing=skip_existing,
-                           meta=meta)
+    return (_sync_or_report(dest, doi, meta=meta, replace=replace,
+                            skip_existing=skip_existing)
             if sync else 0)
 
 

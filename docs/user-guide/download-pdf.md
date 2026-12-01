@@ -402,7 +402,7 @@ uv run python scripts/download_paper.py --doi <中文DOI> --pdf-url https://<xxx
 - 自动路径下 Zotero 条目为 `journalArticle`、`language=zh`，中文作者写成 `family=全名, given=""`，
   卷期页与中文刊名取自刊社页面。
 - **手工兜底同样带着元数据入库**：`download_paper` 把已解析的记录经环境变量
-  `MYLIBRARY_SOURCE_META` 交给 `zotero_sync` 子进程，所以 `--landing-url` 解析出的
+  `source_meta` 直接传给进程内的 `zotero_sync`，所以 `--landing-url` 解析出的
   刊名/卷/期/页不会丢。早期版本会重解析一次，导致这条路径只挂上 PDF、卷期页缺失，已修。
 
 `--sync` 的两个条目冲突开关也可直接透传（此前只能手工跑 `zotero_sync`）：
@@ -472,7 +472,7 @@ uv run python -m hydrolitagent.literature.download_pdf verify <pdf>
 | 大 PDF 时 MCP 崩溃 | base64 编码溢出 | 用 Chrome 原生下载，不用 evaluate |
 | `ModuleNotFoundError: pyzotero` | 用错 Python（`python` vs `uv run python`） | 始终用 `uv run python` |
 | Copernicus 锚点下载无文件 | 静态 PDF inline 提供，锚点不触发下载 | `curl -L` 直连 |
-| Zotero 同步超过 900 秒 | 大文件 + GDrive 拷贝慢 | 脚本打印 FAILED，**PDF 已保存**；单独重跑 `python -m hydrolitagent.literature.zotero_sync <pdf> <doi>` |
+| Zotero 同步失败 | 凭据/网络/GDrive 拷贝问题 | 脚本打印 `PDF saved at ...; Zotero sync failed` 并返回退出码 3；单独重跑 `python -m hydrolitagent.literature.zotero_sync <pdf> <doi>` |
 | 浏览器流程崩溃 | 流程内部异常 | 退出码 1，只打印一行 `FAILED: browser flow crashed (...)`，不再吐 traceback |
 | ScienceDirect 签名 URL 重导航后跳回文章页 | 签名 URL 一次性 | 回文章页重点 "View PDF" 获取新 URL |
 | `拒绝不安全地址：拒绝非公网地址：<域名> -> 198.18.0.x` | 本机代理开了 fake-IP 模式，所有域名都被解析到基准测试网段（RFC 2544 / RFC 5180） | 升级到识别 `198.18.0.0/15` 与 `2001:2::/48` 的版本——全部解析结果都落在该网段时放行，混入真实私网地址仍然拒绝；或临时关掉 fake-IP |

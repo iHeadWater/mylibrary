@@ -884,21 +884,48 @@ def test_existing_key_rebuilds_when_library_id_changes(tmp_path):
     assert _existing_key(z, "10.1234/new", tmp_path, refresh=False) == "NEWKEY01"
 
 
-def test_sync_to_zotero_timeout_returns_1(tmp_path, monkeypatch):
-    """A hung child process fails fast with a message, not an indefinite wait."""
-    import subprocess as sp
+def test_sync_pdf_returns_zero_on_success(monkeypatch, tmp_path):
+    """In-process callers get 0 instead of a SystemExit on the happy path."""
+    from hydrolitagent.literature import zotero_sync as zsync
+    from hydrolitagent.zotero import paper_to_zotero as p2z
 
-    from hydrolitagent.literature import download_pdf
+    pdf_path = tmp_path / "incoming.pdf"
+    pdf_path.write_bytes(INCOMING_PDF_BYTES)
+    gdrive_dir = tmp_path / "gdrive"
+    gdrive_dir.mkdir()
 
-    seen = {}
+    monkeypatch.setenv("GDRIVE_PAPERS_PATH", str(gdrive_dir))
+    monkeypatch.setenv("ZOTERO_API_KEY", "test-key")
+    monkeypatch.setenv("ZOTERO_LIBRARY_ID", "12345")
+    monkeypatch.setattr(zsync, "verify_pdf", lambda p: _make_pdf_meta(doi=DOI))
+    monkeypatch.setattr(zsync, "_existing_key", lambda *a, **k: EXISTING_KEY)
+    monkeypatch.setattr(
+        p2z, "build_item",
+        lambda doi, fallback: ({"itemType": "journalArticle",
+                                "title": "T", "creators": []}, {}),
+    )
 
-    def fake_run(cmd, **kwargs):
-        seen.update(kwargs)
-        if "timeout" not in kwargs:
-            raise AssertionError("sync_to_zotero must pass a timeout")
-        raise sp.TimeoutExpired(cmd, kwargs["timeout"])
+    mock_zot = MagicMock()
+    mock_zot.item_template.side_effect = lambda t, *a: {"itemType": t}
+    mock_zot.children.return_value = []
+    mock_zot.create_items.return_value = {"success": {"0": "NEWATT01"}}
 
-    monkeypatch.setattr(download_pdf.subprocess, "run", fake_run)
+    with patch("pyzotero.zotero.Zotero", return_value=mock_zot):
+        assert zsync.sync_pdf(str(pdf_path), DOI) == 0
 
-    assert download_pdf.sync_to_zotero(tmp_path / "x.pdf", "10.1234/x") == 1
-    assert seen["timeout"] == 900
+
+def test_sync_pdf_returns_the_exit_code_instead_of_raising(monkeypatch, tmp_path):
+    """A missing Zotero client is reported as code 2, not a traceback."""
+    from hydrolitagent.literature import zotero_sync as zsync
+
+    pdf_path = tmp_path / "incoming.pdf"
+    pdf_path.write_bytes(INCOMING_PDF_BYTES)
+    monkeypatch.setenv("GDRIVE_PAPERS_PATH", str(tmp_path))
+    monkeypatch.setattr(zsync, "verify_pdf", lambda p: _make_pdf_meta(doi=DOI))
+
+    def refuse():
+        raise ValueError("ZOTERO_API_KEY is not set")
+
+    monkeypatch.setattr(zsync, "get_zotero_client", refuse)
+
+    assert zsync.sync_pdf(str(pdf_path), DOI) == 2

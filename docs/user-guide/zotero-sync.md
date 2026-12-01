@@ -141,7 +141,7 @@ Zotero 将 `attachments:` 解析到 "Linked Attachment Base Directory"。跨机�
 | 同槽位附件内容不一致 | 报 CONFLICT（退出码 0），原文件保持不动；`--replace` 强制覆盖 |
 | 同 DOI 且已有同槽位相同内容的附件 | 幂等跳过；`--skip-existing` 回到旧的直接退出 |
 | Zotero API 写入失败 | PDF 在 GDrive——用户可手动链接 |
-| Windows 打印中文乱码 / GBK 崩溃 | 已修复：子进程注入 `PYTHONIOENCODING=utf-8` |
+| Windows 打印中文乱码 / GBK 崩溃 | 已修复：同步在进程内执行，`download_paper.py` 与 `zotero_sync` CLI 入口都会先调用 `_ensure_utf8_stdio()` |
 
 ## 相关
 
