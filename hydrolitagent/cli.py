@@ -246,6 +246,14 @@ def add_scholars_subparser(subparsers: argparse._SubParsersAction) -> None:
     )
 
 
+def add_topics_subparser(subparsers: argparse._SubParsersAction) -> None:
+    """主题素材索引：独立子 CLI，实际 parser 在 ``hydrolitagent/topics/cli.py``。"""
+    subparsers.add_parser(
+        "topics",
+        help="主题素材索引:topics/*/mapping.toml -> topics/_generated/",
+    )
+
+
 def add_cards_subparser(subparsers: argparse._SubParsersAction) -> None:
     """文献卡与主题卡：把参数原样透传给 hydrolitagent.cards.cli 自己的 parser。
 
@@ -275,6 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_paths_subparser(subparsers)
     add_cards_subparser(subparsers)
     add_scholars_subparser(subparsers)
+    add_topics_subparser(subparsers)
     return parser
 
 
@@ -302,6 +311,10 @@ def main() -> None:
         from hydrolitagent.scholars.cli import main as scholars_main
 
         raise SystemExit(scholars_main(argv[1:]))
+    if argv and argv[0] == "topics":
+        from hydrolitagent.topics.cli import main as topics_main
+
+        raise SystemExit(topics_main(argv[1:]))
 
     parser = build_parser()
     args = parser.parse_args()

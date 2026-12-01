@@ -69,6 +69,47 @@ def caption_line(desc: str) -> str:
     return f"*{CAPTION_PREFIX}{desc}*"
 
 
+def _yaml_scalar(value: str) -> str:
+    """Quote only when the value would otherwise change the YAML shape."""
+    if value and (
+        value[0] in "-?:,[]{}#&*!|>'\"%@`"
+        or value != value.strip()
+        or any(char in value for char in {":", "#", "[", "]", "{", "}", ",", '"', "\n"})
+    ):
+        return json.dumps(value, ensure_ascii=False)
+    return value
+
+
+def _frontmatter(meta: dict, kind: str, origin: str) -> str:
+    """Flat fields the topics index reads; nested values are unsupported by Obsidian."""
+    duration = meta.get("duration")
+    if isinstance(duration, bool):
+        duration = None
+    if isinstance(duration, str) and duration.strip().isdigit():
+        duration = int(duration)
+    lines = [
+        f"title: {_yaml_scalar(str(meta['title']))}",
+        f"author: {_yaml_scalar(str(meta.get('uploader') or ''))}",
+        f"source: {kind}",
+        origin,
+        f'source_id: "video:{meta["id"]}"',
+        "source_type: video",
+        f"platform: {'local' if meta.get('source') == 'file' else 'bilibili'}",
+    ]
+    if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+        lines.append(f"duration_s: {int(duration)}")
+    lines.extend(
+        [
+            "transcript: transcript.json",
+            "themes: []",
+            f"saved: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+            "tags:",
+            "  - 视频笔记",
+        ]
+    )
+    return "---\n" + "\n".join(lines) + "\n---\n\n"
+
+
 def build_markdown(
     meta: dict,
     sections: list[dict],
@@ -121,17 +162,7 @@ def build_markdown(
     author = meta.get("uploader") or ""
     byline = f"作者：{author}\n\n" if author else ""
 
-    head = f"""---
-title: {meta['title']}
-author: {author}
-source: {kind}
-{origin}
-saved: {time.strftime('%Y-%m-%d %H:%M:%S')}
-tags:
-  - 视频笔记
----
-
-{byline}"""
+    head = _frontmatter(meta, kind, origin) + byline
     return head + "\n\n".join(parts_sec) + "\n", n_img
 
 

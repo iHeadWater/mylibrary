@@ -11,6 +11,7 @@
 | **⑤ 沉淀成资产** | 文献卡 → 主题卡（长期可追溯） | [文献卡与主题卡](cards/index.md)（细分页见下） |
 | **⑥ 按人/机构统计** | 统计某人/某机构的论文产出、作者位次与研究方向 | [学者与机构论文统计](scholars/index.md) |
 | 另外 | 单篇 Zotero 论文或 PDF → 中文动画课 | [论文动画课](paper-video.md) |
+| 另外 | B 站/本地视频 → 中文笔记；论文 + 视频汇总到同一主题 | [视频笔记](video-notes.md) · [主题素材索引](topics.md) |
 | 配置 | 环境变量、TOML、Linked Attachment Base Directory | [Zotero 配置参考](config.md) |
 
 ## 文献卡与主题卡：细分页
