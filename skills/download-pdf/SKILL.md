@@ -61,6 +61,29 @@ uv run python scripts/download_paper.py --doi <doi> [--sync] [--out DIR]
 uv run python scripts/download_paper.py --arxiv <id> --sync
 ```
 
+补全一批入库后缺 PDF 的条目（先扫描，再决定是否补）：
+
+```bash
+# 列出最近入库、没有可读 PDF 的条目
+uv run python scripts/download_paper.py --missing-pdf --since 2026-11-25
+uv run python scripts/download_paper.py --missing-pdf --json --verify   # 顺带 pypdf 校验
+
+# 对缺 PDF 且有 DOI 的条目直接跑下载（会真实写入 GDrive/Zotero）
+uv run python scripts/download_paper.py --missing-pdf --since 2026-11-25 --fix
+
+# 本地已有 PDF，只想挂附件（不下载）
+uv run python scripts/download_paper.py --attach path/to.pdf --doi <doi>
+
+# 批量清单：每行一个 DOI / arXiv id / 标题
+uv run python scripts/download_paper.py --batch list.txt --sync
+
+# 知网独家收录的中文刊：走已登录机构会话，点文章页的 PDF 下载按钮
+uv run python scripts/download_paper.py --doi <cnki-doi> --cnki
+```
+
+退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
+（此时按提示重跑 `uv run python -m hydrolitagent.literature.zotero_sync <pdf> <doi>`）。
+
 - **arXiv 记录质量**:`--sync` 走 `zotero_sync`,建条目委托给 `paper_to_zotero.build_item()`
   (Crossref → chndoi.org（中文期刊）→ arXiv API → Semantic Scholar)。arXiv DOI 在 Crossref 是 404,因此记录来自 arXiv API:
   `preprint` 类型、真实标题/摘要/日期、`extra` 含 `archiveID: arXiv:<id>`。重跑同 DOI 会**补挂到既有条目**;已挂同内容才幂等跳过。
@@ -78,6 +101,14 @@ else → 通用 flow（先试响应捕获，再试 `citation_pdf_url` / PDF 锚�
 ScienceDirect 无头下直接 ERR_ABORTED 且不弹验证）。`10.1016` 与 `10.3724` **直接有头**。
 只有**没有专用 flow** 的前缀才做入口验证检查（`HEADLESS_CHALLENGE_GRACE_S`，默认 15s）；
 有专用 flow 的前缀不做入口预导航——第二次 `goto` 会打断它们的重定向链。
+
+sciengine 系的 `citation_pdf_url` 是页面主机的相对路径，候选列表会自动追加
+`https://files.sciengine.com/pdfs/<issn>/<id>.pdf`；该直链仍失败时，会点页面自己的
+「预览PDF」捕获 `window.open` 的 `sci-open/.../pdfView` 地址再回取（覆盖带时间戳的文件名）。
+
+CNKI（`--cnki`）走的是文章页 `#pdfDown` → `bar.cnki.net` → `docdown.cnki.net` 的真实下载事件，
+必须在已登录机构权限的浏览器会话里执行。若解析失败，会打印可直接粘贴的 hosts 建议
+（系统解析与阿里 DNS 对比得出的国内 IP）。
 已解析出刊社落点（`meta["landing_url"]`，中文期刊走 chndoi）的 DOI 也跳过入口预导航：
 `doi.org` 对它们证书不匹配，落点由通用 flow 自己打开。
 流程中途再次出现的验证会继续等待，最多到该流程自身的超时。
@@ -445,7 +476,7 @@ The script uses Zotero's portable `attachments:<filename>` scheme. Zotero resolv
 | **Wiley/AGU: "请稍候…" page or 403 errors** | Cloudflare Turnstile blocking. Tell user to pass the challenge manually in the browser window, then retry. |
 | **Nature `.pdf` URL redirects to article page** | Paper requires institutional access. Follow Phase 2 WAYF login flow, then click "Download PDF" on the article page. |
 | **Nature Reviews journals: no "Download PDF" link** | DUT may not subscribe to that Nature-branded journal. Check for "Buy or subscribe" vs "Access via your institution". |
-| `UnicodeEncodeError: 'gbk'` | 已修：canonical 路径 `download_paper.py --sync` 会强制 UTF-8（`_ensure_utf8_stdio` + `PYTHONIOENCODING`）。只有直接跑 `python -m ...zotero_sync` 时才可能复现。 |
+| `UnicodeEncodeError: 'gbk'` | 已修：`download_paper.py --sync`、`--attach` 与 `python -m ...zotero_sync` 入口都会先调用 `_ensure_utf8_stdio()`（同步已在同一进程内执行，不再走子进程）。 |
 | Playwright MCP "No such tool available" | Use `mcp__plugin_playwright_playwright__*` (standalone Chromium from official plugin). NOT `plugin_ecc_playwright` (needs Chrome extension). |
 | mylibrary Zotero MCP server is read-only | For writes (create item, attach PDF, file to collection) use `uv run python -m hydrolitagent.literature.zotero_sync` (pyzotero Web API). The MCP server covers reads only. |
 | Institution login needs manual intervention | **Pause and wait for user**. Tell user what to do in the browser, wait for "done" signal, then continue. |

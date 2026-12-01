@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -41,6 +42,29 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--title",
                    help="Paper title; resolved to a DOI via Crossref (refuses "
                         "ambiguous matches and lists the candidates instead)")
+    g.add_argument("--missing-pdf", action="store_true",
+                   help="List recent Zotero items that have no readable PDF "
+                        "instead of downloading one paper")
+    g.add_argument("--batch", type=Path,
+                   help="File with one DOI / arXiv id / title per line; each "
+                        "entry is downloaded in this process")
+    ap.add_argument("--attach", type=Path,
+                    help="Attach this local PDF to the item for --doi instead "
+                         "of downloading anything")
+    ap.add_argument("--cnki", action="store_true",
+                    help="Download through the logged-in browser session "
+                         "(CNKI article page → download control)")
+    ap.add_argument("--since",
+                    help="With --missing-pdf: only items added on/after YYYY-MM-DD")
+    ap.add_argument("--limit", type=int,
+                    help="With --missing-pdf: stop after N items")
+    ap.add_argument("--json", action="store_true",
+                    help="With --missing-pdf: machine-readable output")
+    ap.add_argument("--verify", action="store_true",
+                    help="With --missing-pdf: check the GDrive copies with pypdf")
+    ap.add_argument("--fix", action="store_true",
+                    help="With --missing-pdf: run the download pipeline for "
+                         "entries that carry a DOI")
     ap.add_argument("--setup-check", action="store_true",
                     help="Verify .env / Zotero API / GDrive dir, print next steps")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output directory")
@@ -61,14 +85,108 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+_DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+_DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/[^\s]+")
+_ARXIV_RE = re.compile(r"^(?:arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?$", re.IGNORECASE)
+
+
+def _read_batch_lines(path: Path) -> list[str]:
+    """Decode a batch list as UTF-8 (BOM tolerated) or GBK, whichever fits."""
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            return raw.decode(encoding).splitlines()
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"cannot decode batch list: {path}")
+
+
+def _classify_target(line: str) -> dict:
+    """Turn one batch line into download_paper kwargs (DOI → arXiv → title)."""
+    text = line.strip()
+    if text.lower().startswith(("http", "doi:")):
+        match = _DOI_IN_TEXT.search(text)
+        if match:
+            return {"doi": match.group(0).rstrip(".,;)]}")}
+    doi = text.rstrip(".,;")
+    if _DOI_RE.match(doi):
+        return {"doi": doi}
+    match = _ARXIV_RE.match(text)
+    if match:
+        # arXiv versions are not part of the DOI; drop the vN suffix.
+        return {"arxiv": match.group(1)}
+    return {"title": text}
+
+
+def _run_batch(path: Path, args) -> int:
+    ok = failed = 0
+    for raw in _read_batch_lines(path):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        print(f"=== {line}", flush=True)
+        rc = download_paper(
+            **_classify_target(line),
+            out_dir=args.out,
+            sync=args.sync,
+            replace=args.replace,
+            skip_existing=args.skip_existing,
+            cnki=args.cnki,
+        )
+        if rc == 0:
+            ok += 1
+        else:
+            failed += 1
+            print(f"FAILED: {line} (code {rc})", file=sys.stderr)
+    print(f"\ndone: ok={ok} failed={failed}")
+    return 0 if failed == 0 else 1
+
+
 def main(argv=None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
     if args.setup_check:
         return setup_check()
+    if args.attach:
+        if not args.doi:
+            ap.error("--attach requires --doi")
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature.zotero_sync import sync_pdf
+
+        download_pdf_module._ensure_utf8_stdio()
+        rc = sync_pdf(args.attach, args.doi, replace=args.replace,
+                      skip_existing=args.skip_existing)
+        if rc:
+            print(f"FAILED: Zotero sync failed (code {rc})", file=sys.stderr)
+            return 3
+        return 0
+    if args.batch:
+        return _run_batch(args.batch, args)
+    if args.missing_pdf:
+        from hydrolitagent.zotero.missing_pdfs import main as missing_main
+
+        missing_argv = []
+        if args.since:
+            missing_argv += ["--since", args.since]
+        if args.limit:
+            missing_argv += ["--limit", str(args.limit)]
+        if args.json:
+            missing_argv.append("--json")
+        if args.verify:
+            missing_argv.append("--verify")
+        if args.out:
+            missing_argv += ["--out", str(args.out)]
+        if args.cnki:
+            missing_argv.append("--cnki")
+        if args.skip_existing:
+            missing_argv.append("--skip-existing")
+        if args.fix:
+            missing_argv.append("--fix")
+        return missing_main(missing_argv)
     if not (args.doi or args.arxiv or args.title):
-        ap.error("one of --doi / --arxiv / --title / --setup-check is required")
+        ap.error("one of --doi / --arxiv / --title / --missing-pdf / "
+                 "--setup-check is required")
 
     return download_paper(
         doi=args.doi,
@@ -81,6 +199,7 @@ def main(argv=None) -> int:
         pdf_url=args.pdf_url,
         replace=args.replace,
         skip_existing=args.skip_existing,
+        cnki=args.cnki,
     )
 
 
