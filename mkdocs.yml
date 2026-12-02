@@ -61,6 +61,7 @@ nav:
   - 快速开始:
       - 安装配置: getting-started/installation.md
       - 5 分钟上手: getting-started/quickstart.md
+      - 环境排障: getting-started/troubleshooting.md
   - 用户指南:
       - 总览: user-guide/index.md
       - MCP Server 工具: user-guide/mcp-tools.md
@@ -111,3 +112,4 @@ nav:
           - 下载逻辑收进包: adr/0004-download-entry-into-package.md
           - 查重索引改为增量: adr/0005-zotero-incremental-doi-index.md
           - 下载增加浏览器兜底: adr/0006-download-browser-fallback.md
+          - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md

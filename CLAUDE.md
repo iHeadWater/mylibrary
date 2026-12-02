@@ -130,6 +130,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 ### General
 - Run tests: `uv run pytest`
 - Install CLI: `uv pip install -e .`
+- 产物路径与可写性自查:`uv run hydrolitagent paths [--json] [--check]`。`--check` 真实探测产物根能不能写,不可写退出 3 并给出原因与修复命令。**写 GDrive 报 `PermissionError 13` 或命令像卡死时先跑它** —— 常见根因是 Windows 沙箱给工作区打了 Low 完整性标签,详见 `docs/getting-started/troubleshooting.md`。
 
 ## Project Structure
 

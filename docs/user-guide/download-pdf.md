@@ -477,6 +477,7 @@ uv run python -m hydrolitagent.literature.download_pdf verify <pdf>
 | ScienceDirect 签名 URL 重导航后跳回文章页 | 签名 URL 一次性 | 回文章页重点 "View PDF" 获取新 URL |
 | `拒绝不安全地址：拒绝非公网地址：<域名> -> 198.18.0.x` | 本机代理开了 fake-IP 模式，所有域名都被解析到基准测试网段（RFC 2544 / RFC 5180） | 升级到识别 `198.18.0.0/15` 与 `2001:2::/48` 的版本——全部解析结果都落在该网段时放行，混入真实私网地址仍然拒绝；或临时关掉 fake-IP |
 | `ITEM_NOT_FOUND`（条目刚建好） | `--sync` 写的是 Web API，Desktop 尚未同步 | 在 Zotero 里点一次同步，见上文「`--sync` 之后还要等 Desktop 同步」 |
+| `PermissionError 13` 写 GDrive 失败（`--sync` 退出码 3，文字里 `code 4`），或命令长时间无输出像卡死 | 进程被降为 Low 完整性（Windows 沙箱给工作区打了标签），写不了仓库外目录 | 跑 `uv run hydrolitagent paths --check`，按[环境排障](../getting-started/troubleshooting.md)修复 |
 
 ## 常见问题
 

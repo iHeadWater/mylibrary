@@ -93,7 +93,11 @@ HYDROLITAGENT_ROOT=/path/to/mylibrary-products
 ```bash
 uv run hydrolitagent paths          # 人读
 uv run hydrolitagent paths --json   # 机读(skill 用)
+uv run hydrolitagent paths --check  # 真实探测能不能写；不可写退出 3 并给修复命令
 ```
+
+`--check` 同时探测 `GDRIVE_PAPERS_PATH`(若已设置)。写不进去时先看
+[环境排障](../getting-started/troubleshooting.md)。
 
 > ⚠️ 必须用 `uv run hydrolitagent`。`python -m hydrolitagent` **不可用** ——
 > 本包没有 `__main__.py`。

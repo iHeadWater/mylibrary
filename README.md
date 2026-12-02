@@ -6,7 +6,9 @@ mylibrary helps you collect papers in Zotero, read and organize them, and turn t
 
 ## Quick start
 
-Open the cloned `mylibrary` folder in your coding agent, such as Claude Code or Codex. Run commands from the repository root.
+Open the cloned `mylibrary` folder in your coding agent — Claude Code is the recommended one. Run commands from the repository root.
+
+> **Windows + Codex:** its sandbox may tag the workspace directory with a Low integrity label, which blocks writes to product directories outside the repo (sync drives, GDrive). Run `uv run hydrolitagent paths --check` first; see [Environment troubleshooting](docs/getting-started/troubleshooting.md).
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git

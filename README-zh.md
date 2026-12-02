@@ -6,7 +6,9 @@ mylibrary 帮你把论文收进 Zotero，完成精读与整理，再产出可复
 
 ## 快速开始
 
-克隆仓库后，在 Claude Code 或 Codex 等编码助手里打开 `mylibrary` 文件夹。所有命令都从仓库根目录运行。
+克隆仓库后，在编码助手里打开 `mylibrary` 文件夹 —— 推荐 Claude Code。所有命令都从仓库根目录运行。
+
+> **Windows + Codex：** 其沙箱可能给工作区目录打 Low 完整性标签，导致写不了仓库外的产物目录（同步盘、GDrive）。先跑 `uv run hydrolitagent paths --check`；详见[环境排障](docs/getting-started/troubleshooting.md)。
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git
