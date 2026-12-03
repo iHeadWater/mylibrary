@@ -56,8 +56,6 @@ markdown_extensions:
 
 nav:
   - 首页: index.md
-  - 版本说明:
-      - v0.0.1: releases/v0.0.1.md
   - 快速开始:
       - 安装配置: getting-started/installation.md
       - 5 分钟上手: getting-started/quickstart.md
@@ -113,3 +111,7 @@ nav:
           - 查重索引改为增量: adr/0005-zotero-incremental-doi-index.md
           - 下载增加浏览器兜底: adr/0006-download-browser-fallback.md
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
+  - 版本说明:
+      - 全部版本: releases/index.md
+      - v0.1.5: releases/v0.1.5.md
+      - v0.0.1: releases/v0.0.1.md

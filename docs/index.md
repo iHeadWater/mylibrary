@@ -183,6 +183,7 @@ uv run hydrolitagent paths --check
 - [Zotero 配置参考](user-guide/config.md) — 配置文件与环境变量逐字段
 - [模块架构](development/architecture.md) — 代码结构、数据流与目录地图
 - [贡献指南](development/contributing.md) — 如何运行测试与添加新工具
+- [版本说明](releases/index.md) — 全部版本与当前发布状态
 - [决策记录](adr/0001-zotero-linked-file-sync.md) — 为什么用 linked_file；
   [ADR-0002](adr/0002-zotero-two-clients-boundary.md) — 为什么保留两套 Zotero 客户端；
   [ADR-0007](adr/0007-external-product-root-vs-windows-sandbox.md) — 外部产物根与 Windows 沙箱
