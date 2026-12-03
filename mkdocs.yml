@@ -113,5 +113,6 @@ nav:
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
   - 版本说明:
       - 全部版本: releases/index.md
+      - v0.1.6: releases/v0.1.6.md
       - v0.1.5: releases/v0.1.5.md
       - v0.0.1: releases/v0.0.1.md
