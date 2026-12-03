@@ -7,7 +7,11 @@
 **打开本项目文件夹，用一个编码 agent 让它替你干活。**
 
 「本项目文件夹」就是你 `git clone` 下来的 `mylibrary` 目录。在**这个目录里**开一个编码 agent ——
-**Claude Code · Codex · workbuddy**，你顺手哪个都行 —— 然后**说人话**：
+**推荐 Claude Code**；其它编码助手也能用 —— 然后**说人话**：
+
+> **Windows + Codex：** 其沙箱可能给工作区目录打 Low 完整性标签，导致写不了仓库外的产物目录
+> （同步盘、GDrive）。配好后先跑 `uv run hydrolitagent paths --check`，
+> 详见[环境排障](troubleshooting.md)。
 
 > 「把 10.1038/s41586-024-07145-1 下载并入库」 · 「把《某某》这篇做成卡」 · 「看看能聚出哪些主题」
 
@@ -92,8 +96,11 @@ GDRIVE_PAPERS_PATH=G:\我的云端硬盘\Documents\Papers\Zotero_Papers
 
 ```bash
 uv run python -c "import pyzotero; print('pyzotero OK')"    # 依赖装好了吗
+uv run hydrolitagent paths --check                          # 产物根能不能写（Windows 沙箱自查）
 uv run python scripts/download_paper.py --setup-check       # 入库链路自检（.env / API / GDrive）
 ```
+
+`paths --check` 失败时按[环境排障](troubleshooting.md)处理 —— 那里给出原因判定与修复命令。
 
 文献卡那条线的自检不需要你的论文或模型账号，见[文献卡与主题卡](../user-guide/cards/index.md)。
 

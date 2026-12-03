@@ -182,13 +182,19 @@ def add_paths_subparser(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Emit machine-readable JSON (consumed by the skills)",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Really probe whether the product root is writable; exit 3 when it is not",
+    )
     parser.set_defaults(cmd="paths")
 
 
-def _paths_payload() -> dict[str, object]:
+def _paths_payload(*, check: bool = False) -> dict[str, object]:
     """解析出的各产物路径 + 是否在工作区外 + 是否存在。
 
     由 ``literature._paths`` 提供 —— 那是全仓库唯一知道产物根在哪的地方。
+    ``check=True`` 时额外真实探测可写性；不加则保持原有字段形状不变。
     """
     from .literature import _paths
 
@@ -211,14 +217,53 @@ def _paths_payload() -> dict[str, object]:
     ):
         payload[key] = str(path)
         payload[f"{key}_exists"] = path.is_dir()
+
+    if check:
+        from . import _env
+
+        probe = _env.probe_writable(root)
+        integrity = _env.process_integrity_level()
+        payload["integrity"] = integrity
+        payload["writable"] = probe.ok
+        payload["write_error_type"] = probe.error_type
+        payload["write_error"] = probe.error
+
+        # PDF 入库还有第二个落点：它可以在仓库外，而产物根在仓库内。
+        # 只探产物根会漏掉「下载能跑、复制失败」这一类。
+        gdrive_raw = os.environ.get("GDRIVE_PAPERS_PATH", "")
+        gdrive_probe = None
+        gdrive_external = False
+        if gdrive_raw:
+            gdrive = Path(gdrive_raw)
+            payload["gdrive_papers_path"] = str(gdrive)
+            try:
+                gdrive_external = not gdrive.resolve().is_relative_to(
+                    _paths.PROJECT_ROOT.resolve()
+                )
+            except (OSError, ValueError):
+                gdrive_external = True
+            gdrive_probe = _env.probe_writable(gdrive)
+            payload["gdrive_papers_writable"] = gdrive_probe.ok
+            payload["gdrive_papers_error"] = gdrive_probe.error
+
+        failed_external = (not probe.ok and external) or (
+            gdrive_probe is not None and not gdrive_probe.ok and gdrive_external
+        )
+        payload["diagnosis"] = _env.diagnose_write_failure(
+            integrity=integrity,
+            external=failed_external,
+            project_root=_paths.PROJECT_ROOT,
+        )
     return payload
 
 
-def _print_paths(*, as_json: bool) -> None:
-    payload = _paths_payload()
+def _print_paths(*, as_json: bool, check: bool = False) -> int:
+    payload = _paths_payload(check=check)
+    gdrive_ok = payload.get("gdrive_papers_writable", True)
+    failed = check and not (payload.get("writable", True) and gdrive_ok)
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return
+        return 3 if failed else 0
     suffix = "  (工作区外)" if payload["external"] else ""
     print(f"仓库根: {payload['project_root']}")
     print(f"产物根: {payload['literature_root']}{suffix}")
@@ -233,6 +278,33 @@ def _print_paths(*, as_json: bool) -> None:
     if not payload["weekly_review_exists"]:
         print("\n(带 — 的目录尚未创建;跑对应流程时会自动建)")
 
+    if not check:
+        return 0
+    if payload["writable"]:
+        print(f"\nOK   产物根可写（进程完整性：{payload['integrity'] or '未知'}）")
+    else:
+        print(f"\nFAIL 产物根不可写：{payload['write_error_type']}: {payload['write_error']}")
+
+    if "gdrive_papers_writable" in payload:
+        if gdrive_ok:
+            print(f"OK   PDF 入库目录可写：{payload['gdrive_papers_path']}")
+        else:
+            print(
+                f"FAIL PDF 入库目录不可写：{payload['gdrive_papers_path']}"
+                f"（{payload['gdrive_papers_error']}）"
+            )
+
+    if not failed:
+        return 0
+    diagnosis = payload["diagnosis"]
+    if diagnosis:
+        print(f"原因：{diagnosis['cause']}")
+        print(f"修复：{diagnosis['fix']}")
+        print(f"复查：{diagnosis['verify']}")
+    else:
+        print("检查目录权限、同步盘状态与磁盘空间；产物根在工作区外时还需确认沙箱限制。")
+    return 3
+
 
 def add_scholars_subparser(subparsers: argparse._SubParsersAction) -> None:
     """学者与机构论文统计：按人/机构检索 OpenAlex，统计论文产出。
@@ -243,6 +315,14 @@ def add_scholars_subparser(subparsers: argparse._SubParsersAction) -> None:
     subparsers.add_parser(
         "scholars",
         help="按人/机构统计 OpenAlex 论文产出、作者位次与研究方向",
+    )
+
+
+def add_topics_subparser(subparsers: argparse._SubParsersAction) -> None:
+    """主题素材索引：独立子 CLI，实际 parser 在 ``hydrolitagent/topics/cli.py``。"""
+    subparsers.add_parser(
+        "topics",
+        help="主题素材索引:topics/*/mapping.toml -> topics/_generated/",
     )
 
 
@@ -275,6 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_paths_subparser(subparsers)
     add_cards_subparser(subparsers)
     add_scholars_subparser(subparsers)
+    add_topics_subparser(subparsers)
     return parser
 
 
@@ -302,6 +383,10 @@ def main() -> None:
         from hydrolitagent.scholars.cli import main as scholars_main
 
         raise SystemExit(scholars_main(argv[1:]))
+    if argv and argv[0] == "topics":
+        from hydrolitagent.topics.cli import main as topics_main
+
+        raise SystemExit(topics_main(argv[1:]))
 
     parser = build_parser()
     args = parser.parse_args()
@@ -411,7 +496,9 @@ def main() -> None:
                     print(f"  ... and {len(result['nodes']) - 15} more nodes")
 
     elif args.command == "paths":
-        _print_paths(as_json=args.json)
+        code = _print_paths(as_json=args.json, check=args.check)
+        if code:
+            sys.exit(code)
 
     else:
         parser.print_help()

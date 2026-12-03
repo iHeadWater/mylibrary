@@ -56,11 +56,10 @@ markdown_extensions:
 
 nav:
   - 首页: index.md
-  - 版本说明:
-      - v0.0.1: releases/v0.0.1.md
   - 快速开始:
       - 安装配置: getting-started/installation.md
       - 5 分钟上手: getting-started/quickstart.md
+      - 环境排障: getting-started/troubleshooting.md
   - 用户指南:
       - 总览: user-guide/index.md
       - MCP Server 工具: user-guide/mcp-tools.md
@@ -68,6 +67,8 @@ nav:
       - 论文 PDF 下载: user-guide/download-pdf.md
       - Zotero 入库（linked_file）: user-guide/zotero-sync.md
       - 论文动画课: user-guide/paper-video.md
+      - 视频笔记: user-guide/video-notes.md
+      - 主题素材索引: user-guide/topics.md
       - 文献深度处理: user-guide/literature.md
       - Zotero 配置参考: user-guide/config.md
       - 文献卡与主题卡:
@@ -109,3 +110,8 @@ nav:
           - 下载逻辑收进包: adr/0004-download-entry-into-package.md
           - 查重索引改为增量: adr/0005-zotero-incremental-doi-index.md
           - 下载增加浏览器兜底: adr/0006-download-browser-fallback.md
+          - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
+  - 版本说明:
+      - 全部版本: releases/index.md
+      - v0.1.5: releases/v0.1.5.md
+      - v0.0.1: releases/v0.0.1.md

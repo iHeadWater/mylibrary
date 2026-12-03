@@ -601,3 +601,61 @@ def test_load_reads_gb18030_and_rejects_empty(tmp_path):
     empty.write_text("", encoding="utf-8")
     with pytest.raises(ValueError):
         subs.load(empty)
+
+
+# ---------------------------------------------------------------- 主题索引字段
+def test_note_frontmatter_has_source_fields(tmp_path):
+    sections = [{"title": "开头", "from": 1, "to": 1}]
+    written = ["正文。"]
+    arranged = [{"section": 1, "items": []}]
+    work, meta, text, _ = _workspace(
+        tmp_path, sections=sections, written=written, arranged=arranged
+    )
+
+    assert 'source_id: "video:BV1"' in text
+    assert "source_type: video" in text
+    assert "platform: bilibili" in text
+    assert "duration_s: 60" in text
+    assert "transcript: transcript.json" in text
+    assert "themes: []" in text
+
+
+def test_note_frontmatter_local_source_id(tmp_path):
+    sections = [{"title": "开头", "from": 1, "to": 1}]
+    written = ["正文。"]
+    arranged = [{"section": 1, "items": []}]
+    work = tmp_path / "local"
+    (work / "frames").mkdir(parents=True)
+    (work / "images").mkdir()
+    meta = {
+        "id": "local-abcdef1234",
+        "source": "file",
+        "title": "本地讲座",
+        "duration": 90,
+        "original_path": "D:/x.mp4",
+    }
+
+    text, _ = assemble.build_markdown(meta, sections, written, arranged, work)
+
+    assert 'source_id: "video:local-abcdef1234"' in text
+    assert "platform: local" in text
+    assert "duration_s: 90" in text
+
+
+def test_note_frontmatter_quotes_tricky_title(tmp_path):
+    sections = [{"title": "开头", "from": 1, "to": 1}]
+    written = ["正文。"]
+    arranged = [{"section": 1, "items": []}]
+    work = tmp_path / "tricky"
+    (work / "frames").mkdir(parents=True)
+    (work / "images").mkdir()
+    meta = {
+        "id": "BV1REx46NEc4",
+        "title": "山洪: 水土沙 #1",
+        "duration": 10,
+        "uploader": "",
+    }
+
+    text, _ = assemble.build_markdown(meta, sections, written, arranged, work)
+
+    assert 'title: "山洪: 水土沙 #1"' in text

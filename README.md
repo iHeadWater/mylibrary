@@ -6,7 +6,9 @@ mylibrary helps you collect papers in Zotero, read and organize them, and turn t
 
 ## Quick start
 
-Open the cloned `mylibrary` folder in your coding agent, such as Claude Code or Codex. Run commands from the repository root.
+Open the cloned `mylibrary` folder in your coding agent — Claude Code is the recommended one. Run commands from the repository root.
+
+> **Windows + Codex:** its sandbox may tag the workspace directory with a Low integrity label, which blocks writes to product directories outside the repo (sync drives, GDrive). Run `uv run hydrolitagent paths --check` first; see [Environment troubleshooting](docs/getting-started/troubleshooting.md).
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git
@@ -38,32 +40,94 @@ See the [installation guide](docs/getting-started/installation.md) for configura
 | Write a weekly review for WeChat | Analyze full texts, group papers by theme, and draft an article | [Literature workflows](docs/user-guide/literature.md) |
 | Turn this paper into a Chinese animated explainer | Produce a narrated video, subtitles, and an editable project | [Paper video](docs/user-guide/paper-video.md) |
 | Find publication statistics for this researcher or institution | Resolve identities and summarize publication records with OpenAlex | [Publication statistics](docs/user-guide/scholars/index.md) |
+| Turn this video into Chinese notes | A Bilibili BV id or a local file becomes a transcript, chapters, and figures; you approve before it enters the vault | [Video notes](docs/user-guide/video-notes.md) |
+| Gather papers and videos under one topic | You write the topic mapping; the generator builds a cross-media source index | [Topic source index](docs/user-guide/topics.md) |
+| Read the outputs as a book / open them in Obsidian | Build `HOME.md`, a card index, reading editions, and topic pages, with link checks | [Reading in Obsidian](docs/user-guide/cards/reading-in-obsidian.md) |
+| Which model is in use / where do outputs go | Report model selection and output locations without calling a model | [Runtime maintenance](docs/user-guide/cards/runtime-maintenance.md) |
 
-You can also [browse the reading outputs in Obsidian](docs/user-guide/cards/reading-in-obsidian.md) or [check the model and output paths](docs/user-guide/cards/runtime-maintenance.md).
+Paper reproductions live in `equation_from_data/` and `google_floodhub/`. Paywalled downloads (SD / Wiley / Nature and similar) need a browser plus an institutional session; see [Paper PDF download](docs/user-guide/download-pdf.md).
+
+> **You do not need to read those detail pages** — open them only when you want to run things yourself or debug.
 
 ## Showcase
 
-A few things the workflows above produce.
+Follow the main line — ingest, read, organize, publish, accumulate — and see what each step produces.
 
-### Animated paper explainers
+### 1. Ingest: download and add to Zotero
 
-Two papers, turned into narrated Chinese explainers by the same workflow — collected as one two-part video:
+A DOI, arXiv ID, or title becomes a downloaded PDF and a Zotero entry. The PDF is attached as `linked_file`, so it uses no cloud quota.
+
+![A linked_file attachment under a Zotero item](docs/assets/screenshots/zotero-ingest.webp)
+
+[Paper ingestion pipeline →](docs/user-guide/paper-pipeline.md)
+
+### 2. Read: search your own library
+
+Twelve MCP tools: search, browse collections, read full text and annotations.
+
+![Items in a Zotero collection](docs/assets/screenshots/zotero-query.webp)
+
+[Zotero MCP tools →](docs/user-guide/mcp-tools.md)
+
+### 3. Organize: read closely, write a weekly review
+
+A batch of new papers is read in full, grouped by theme, and turned into analysis cards and a WeChat draft.
+
+![Weekly review: new papers grouped by theme](docs/assets/screenshots/weekly-review.png)
+
+[Literature workflows →](docs/user-guide/literature.md)
+
+### 4. Publish: animated explainers and Bilibili
+
+Two Chinese animated explainers from the same workflow, 1080p landscape, with narration and subtitles, as two parts of one upload:
 
 | [![DrLIM explainer](docs/assets/showcase/drlim.jpg)](https://www.bilibili.com/video/BV1njWu6dEv7?p=1) | [![CPC explainer](docs/assets/showcase/cpc.jpg)](https://www.bilibili.com/video/BV1njWu6dEv7?p=2) |
 |---|---|
-| **DrLIM** · Hadsell, Chopra & LeCun, CVPR 2006 — learn an invariant mapping with a contrastive loss · [Watch P1 on Bilibili →](https://www.bilibili.com/video/BV1njWu6dEv7?p=1) | **CPC** · van den Oord, Li & Vinyals, DeepMind 2018 — predict the future in latent space with InfoNCE · [Watch P2 on Bilibili →](https://www.bilibili.com/video/BV1njWu6dEv7?p=2) |
+| **DrLIM** · Hadsell, Chopra, LeCun, CVPR 2006 — learning invariant mappings with a contrastive loss · [Watch part 1 →](https://www.bilibili.com/video/BV1njWu6dEv7?p=1) | **CPC** · van den Oord, Li, Vinyals, DeepMind 2018 — predicting the future in latent space with InfoNCE · [Watch part 2 →](https://www.bilibili.com/video/BV1njWu6dEv7?p=2) |
 
-### Evidence cards and theme pages
+Podcast audio can also be rendered to video and uploaded to Bilibili:
 
-One paper in, one card out; several cards then cluster into candidate themes. Every image below is an Obsidian screenshot of the artifacts vault (`outputs/cards/`, `outputs/reading/themes/`):
+![Bilibili watch page after a successful upload](docs/assets/screenshots/bilibili-page.png)
+
+[Paper video →](docs/user-guide/paper-video.md) · [Bilibili upload →](docs/user-guide/literature.md)
+
+### 5. Accumulate: evidence cards, topics, reading layer
+
+One paper produces one card; several cards cluster into a candidate topic. These are Obsidian screenshots with the product root opened as a vault (`outputs/cards/`, `outputs/reading/themes/`):
 
 | [![Evidence card: properties, status, prose](docs/assets/screenshots/card-top.png)](docs/user-guide/cards/reading-in-obsidian.md) | [![Candidate theme page](docs/assets/screenshots/theme-page.png)](docs/user-guide/cards/unified-theme-pool.md) |
 |---|---|
-| **Evidence card** · the status line is written from `validation.json` (`PASS` / `REJECTED`), not self-graded by the model; the body reads as continuous prose instead of per-sentence labels. `uv run hydrolitagent cards run prepare` | **Candidate theme** · several cards cluster into one theme, each claim carries an `EV-` evidence id that traces back to a card and a focused-reading page. `uv run hydrolitagent themes-run` |
+| **Evidence card** · the status banner comes from `validation.json` (`PASS` / `REJECTED`), not from the model's self-assessment. `uv run hydrolitagent cards run prepare` | **Candidate topic** · several cards cluster into one topic; every claim carries an `EV-` evidence id you can trace back. `uv run hydrolitagent cards themes-run` |
 
-Figures land where the text first mentions them — write `（图 1）` and the image follows that list item, caption directly underneath:
+The reading-layer home lists every card, one per line:
 
-![Figure inlined at first mention](docs/assets/screenshots/card-inline-figure.png)
+![Reading layer home: one card per line](docs/assets/screenshots/reading-layer-home.png)
+
+[Evidence cards and topics →](docs/user-guide/cards/index.md) · [Reading in Obsidian →](docs/user-guide/cards/reading-in-obsidian.md)
+
+### 6. Researcher and institution statistics
+
+Query OpenAlex by person or institution and summarize output, author position, and research direction.
+
+![Terminal output of publication statistics](docs/assets/screenshots/scholars-stats.webp)
+
+[Publication statistics →](docs/user-guide/scholars/index.md)
+
+### 7. Video notes
+
+A Bilibili video or a local file becomes a transcript, proofread chapters, prose, and matched figures. You approve before it enters the vault.
+
+![Chinese notes and figures produced by the video-notes pipeline](docs/assets/screenshots/video-notes-pipeline-dsh.webp)
+
+[Video notes →](docs/user-guide/video-notes.md)
+
+### 8. Topic source index
+
+You write `topics/<slug>/mapping.toml`; the generator gathers paper topic pages and video notes into one index. It never touches the evidence chain, and reruns are idempotent.
+
+![A generated topic source index page](docs/assets/screenshots/topics-index.png)
+
+[Topic source index →](docs/user-guide/topics.md)
 
 ## Command-line examples
 

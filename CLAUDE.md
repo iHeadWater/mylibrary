@@ -90,6 +90,8 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - 公众号发布:`uv run python -m hydrolitagent.literature.wechat.push <md_file> [--thumb <media_id>]`
 - 公众号润色:`uv run python -m hydrolitagent.literature.wechat.polish <md_file>`
 - 配图/封面:`uv run python -m hydrolitagent.literature.wechat.figure <md_file>` (需 ZHIPUAI_API_KEY)
+- 视频笔记（B 站 BV 号或本地音视频 → 中文笔记）:`uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup|run <BV号|文件>|import <同左> --into-vault|migrate`。生成只是草稿，人工看过再 `import --into-vault` 写进 `sources/videos/`；纯音频暂不支持（#90）。详见 `docs/user-guide/video-notes.md`。
+- 主题素材索引:`uv run hydrolitagent topics build --json [--dry-run] [--topic <slug>]`。读 `topics/<slug>/mapping.toml`，只写 `topics/_generated/`；不碰 `themes/`、`reading/`、`cards/`。详见 `docs/user-guide/topics.md`。
 
 ### 文献卡与主题卡 (hydrolitagent cards)
 
@@ -128,6 +130,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 ### General
 - Run tests: `uv run pytest`
 - Install CLI: `uv pip install -e .`
+- 产物路径与可写性自查:`uv run hydrolitagent paths [--json] [--check]`。`--check` 真实探测产物根能不能写,不可写退出 3 并给出原因与修复命令。**写 GDrive 报 `PermissionError 13` 或命令像卡死时先跑它** —— 常见根因是 Windows 沙箱给工作区打了 Low 完整性标签,详见 `docs/getting-started/troubleshooting.md`。
 
 ## Project Structure
 
@@ -152,6 +155,7 @@ papers/              # 按主题组织的文献库(10 主题, 约 4000 篇);知�
 docs/                # Documentation site (mkdocs-material)
 hydrolitagent/cards/ # 文献卡与主题卡(消费侧:自己的 Zotero → 文献卡 → 主题卡)
                      #   代码(5 条核心命令) · assets/ 只读资产(模板 / prompt / schema / 示例 / 配置);生成产物落仓库根自建
+hydrolitagent/topics/ # 主题素材索引:人工 topics/<slug>/mapping.toml → 生成 topics/_generated/
 tests/               # pytest (test_zotero_server.py, test_paper_to_zotero.py)
 
 equation_from_data/  # Paper reproduction: equation discovery from data
