@@ -1,5 +1,7 @@
 # 视频笔记（B 站 / 本地音视频）
 
+![视频笔记流水线产出的中文笔记与配图](../assets/screenshots/video-notes-pipeline-dsh.webp){width=820}
+
 把一条 B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。

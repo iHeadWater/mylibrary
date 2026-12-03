@@ -40,14 +40,44 @@ cp .env.example .env
 | 做一期公众号文献周报 | 精读全文、按主题归类并起草文章 | [文献深度处理](docs/user-guide/literature.md) |
 | 把这篇论文做成中文动画课 | 生成有声视频、字幕和可编辑工程 | [论文动画课](docs/user-guide/paper-video.md) |
 | 统计这位学者或这个机构的发文 | 用 OpenAlex 确认身份并汇总发表记录 | [论文统计](docs/user-guide/scholars/index.md) |
+| 把这条视频做成中文笔记 | B 站 BV 号或本地音视频 → 转写、切章、配图 → 人工确认后入库 | [视频笔记](docs/user-guide/video-notes.md) |
+| 把论文和视频汇总到一个主题 | 人工写主题映射 → 生成跨媒介素材索引 | [主题素材索引](docs/user-guide/topics.md) |
+| 把产物读成一本书 / 用 Obsidian 打开 | 生成 `HOME.md`、卡片索引、阅读版卡片与主题阅读页，并自检链接 | [在 Obsidian 里读产物](docs/user-guide/cards/reading-in-obsidian.md) |
+| 当前用哪个模型 / 产物放哪 | 报模型选择与产物落点，不调模型 | [运行维护](docs/user-guide/cards/runtime-maintenance.md) |
 
-也可以[在 Obsidian 里浏览阅读产物](docs/user-guide/cards/reading-in-obsidian.md)，或[检查当前模型和产物路径](docs/user-guide/cards/runtime-maintenance.md)。
+也可以直接跑论文复现（`equation_from_data/`、`google_floodhub/`）。付费墙（SD / Wiley / Nature 等）的下载需要浏览器 + 机构会话，见[论文 PDF 下载](docs/user-guide/download-pdf.md)。
+
+> **你不需要读那些详情页** —— 只在想自己动手或排错时才去。
 
 ## 效果展示
 
-上面这些工作流能产出什么，先看几个例子。
+按「收进来 → 读进去 → 组织起来 → 产出内容 → 沉淀成资产」这条主线，看看每一步产出什么。
 
-### 论文动画课
+### ① 收进来：下载并入库
+
+DOI / arXiv ID / 标题 → 下载 PDF → 建 Zotero 条目，PDF 以 `linked_file` 挂上去，零云端配额。
+
+![Zotero 条目下的 linked_file 附件](docs/assets/screenshots/zotero-ingest.webp)
+
+[论文入库流水线 →](docs/user-guide/paper-pipeline.md)
+
+### ② 读进去：检索自己的库
+
+12 个 MCP 工具：搜索、浏览收藏、读全文与批注。
+
+![Zotero 收藏里的条目列表](docs/assets/screenshots/zotero-query.webp)
+
+[MCP Server 工具 →](docs/user-guide/mcp-tools.md)
+
+### ③ 组织起来：精读成周报
+
+一批新增文献精读后按主线归组，产出分析卡与公众号草稿。
+
+![每周综述：一批新增文献按主线归组](docs/assets/screenshots/weekly-review.png)
+
+[文献深度处理 →](docs/user-guide/literature.md)
+
+### ④ 产出内容：动画课与 B 站
 
 同一个工作流生成的两期中文动画课，横屏 1080p，含旁白与字幕，合在一个稿件的两个 P 里：
 
@@ -55,17 +85,49 @@ cp .env.example .env
 |---|---|
 | **DrLIM** · Hadsell、Chopra、LeCun，CVPR 2006 —— 用对比损失学习不变量映射 · [在 B 站看 P1 →](https://www.bilibili.com/video/BV1njWu6dEv7?p=1) | **CPC** · van den Oord、Li、Vinyals，DeepMind 2018 —— 在潜空间预测未来，用 InfoNCE 学表示 · [在 B 站看 P2 →](https://www.bilibili.com/video/BV1njWu6dEv7?p=2) |
 
-### 文献卡与主题卡
+podcast 音频也能合成视频投稿 B 站：
+
+![B 站播放页：投稿完成后的样子](docs/assets/screenshots/bilibili-page.png)
+
+[论文动画课 →](docs/user-guide/paper-video.md) · [B 站上传 →](docs/user-guide/literature.md)
+
+### ⑤ 沉淀成资产：证据卡 → 主题 → 阅读层
 
 读一篇论文产出一张卡，多张卡再聚成候选主题。下面的图是把产物根当 vault 打开后的 Obsidian 截图（`outputs/cards/`、`outputs/reading/themes/`）：
 
 | [![证据卡：属性、状态与正文](docs/assets/screenshots/card-top.png)](docs/user-guide/cards/reading-in-obsidian.md) | [![候选主题页](docs/assets/screenshots/theme-page.png)](docs/user-guide/cards/unified-theme-pool.md) |
 |---|---|
-| **证据卡** · 顶部状态按 `validation.json` 写（`PASS` / `REJECTED`），不是模型自评；正文按行文顺序展开，不逐句贴标签。`uv run hydrolitagent cards run prepare` | **候选主题** · 多篇卡聚成一个主题，每条判断挂 `EV-` 证据编号，正文可逐条追回卡片与精读页。`uv run hydrolitagent themes-run` |
+| **证据卡** · 顶部状态按 `validation.json` 写（`PASS` / `REJECTED`），不是模型自评；正文按行文顺序展开。`uv run hydrolitagent cards run prepare` | **候选主题** · 多篇卡聚成一个主题，每条判断挂 `EV-` 证据编号，正文可逐条追回卡片与精读页。`uv run hydrolitagent cards themes-run` |
 
-图内联在首次提及处 —— 正文写完「（图 1）」，图就落在那个列表项之后，图注紧随其下：
+阅读层首页按篇列出全部卡片，一篇一行，点进去就是卡片：
 
-![图内联在首次提及处](docs/assets/screenshots/card-inline-figure.png)
+![阅读层首页：一篇卡一行](docs/assets/screenshots/reading-layer-home.png)
+
+[文献卡与主题卡 →](docs/user-guide/cards/index.md) · [在 Obsidian 里读产物 →](docs/user-guide/cards/reading-in-obsidian.md)
+
+### ⑥ 学者与机构统计
+
+按人 / 机构检索 OpenAlex，统计产出、作者位次与研究方向。
+
+![学者统计的终端输出](docs/assets/screenshots/scholars-stats.webp)
+
+[学者与机构论文统计 →](docs/user-guide/scholars/index.md)
+
+### ⑦ 视频笔记
+
+B 站视频或本地音视频 → 转写、校对、切章、写正文、抽帧配图，人工确认后入库。
+
+![视频笔记流水线产出的中文笔记与配图](docs/assets/screenshots/video-notes-pipeline-dsh.webp)
+
+[视频笔记 →](docs/user-guide/video-notes.md)
+
+### ⑧ 主题素材索引
+
+人工写 `topics/<slug>/mapping.toml`，生成器把论文主题页与视频笔记汇总成一张索引；不碰证据链，重跑幂等。
+
+![自动生成的主题素材索引页](docs/assets/screenshots/topics-index.png)
+
+[主题素材索引 →](docs/user-guide/topics.md)
 
 ## 命令行示例
 
