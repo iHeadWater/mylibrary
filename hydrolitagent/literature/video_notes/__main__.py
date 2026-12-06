@@ -458,9 +458,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _configure_stdio() -> None:
+    """中文 Windows 控制台默认 GBK；图注里会出现 𝒫 这类数学字符，必须转 UTF-8。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, OSError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
     from dotenv import load_dotenv
 
+    _configure_stdio()
     load_dotenv(PROJECT_ROOT / ".env")
     args = build_parser().parse_args(argv)
     return args.func(args)
