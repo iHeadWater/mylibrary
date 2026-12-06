@@ -7,9 +7,12 @@ YAML；只认本工具用到的扁平标量与列表，够用且行为可预测�
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from .config import MATERIALS_DIRNAME, Ref, TopicsError, resolve_in_vault
 
 BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
 THEME_PATTERN = re.compile(r"TH-[A-Za-z0-9-]+")
@@ -223,3 +226,95 @@ def scan_theme_pages(root: Path) -> dict[str, Path]:
         if THEME_PATTERN.fullmatch(path.stem):
             pages[path.stem] = path
     return pages
+
+
+# ---------------------------------------------------------------- 主题素材
+@dataclass(frozen=True)
+class Material:
+    """``topics/<slug>/materials/`` 下的一个自有文件。"""
+
+    path: Path
+    rel: str  # 相对 materials/ 的 POSIX 路径
+    group: str  # 一级子目录名；平铺为空
+    name: str
+
+
+@dataclass(frozen=True)
+class ResolvedFileRef:
+    """``refs.toml`` 里 ``kind=file`` 的解析结果。"""
+
+    ref: Ref
+    path: Path | None
+    status: str  # ok | missing | outside
+
+
+def _redirected(path: Path) -> bool:
+    """True for symlinks and Windows junctions (``is_symlink`` misses junctions)."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        return bool(is_junction and is_junction())
+    except OSError:
+        return True
+
+
+def scan_materials(topic_dir: Path) -> tuple[Material, ...]:
+    """Recursively list ``materials/``; hidden entries, links and junctions are ignored."""
+    root = Path(topic_dir) / MATERIALS_DIRNAME
+    if not root.is_dir() or _redirected(root):
+        return ()
+
+    items: list[Material] = []
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                children = sorted(entries, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in children:
+            if entry.name.startswith("."):
+                continue
+            path = Path(entry.path)
+            if _redirected(path):
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(path)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            rel = path.relative_to(root).as_posix()
+            group = rel.split("/", 1)[0] if "/" in rel else ""
+            items.append(
+                Material(path=path, rel=rel, group=group, name=path.name)
+            )
+    items.sort(key=lambda item: item.rel)
+    return tuple(items)
+
+
+def resolve_refs(
+    vault_root: Path, refs: tuple[Ref, ...]
+) -> tuple[ResolvedFileRef | Ref, ...]:
+    """Resolve ``kind=file`` refs; other kinds pass through untouched."""
+    out: list[ResolvedFileRef | Ref] = []
+    for ref in refs:
+        if ref.kind != "file":
+            out.append(ref)
+            continue
+        try:
+            target = resolve_in_vault(
+                vault_root, ref.value, code="REF_INVALID", label="file 引用"
+            )
+        except TopicsError:
+            out.append(ResolvedFileRef(ref=ref, path=None, status="outside"))
+            continue
+        if target.is_file():
+            out.append(ResolvedFileRef(ref=ref, path=target, status="ok"))
+        else:
+            out.append(ResolvedFileRef(ref=ref, path=None, status="missing"))
+    return tuple(out)

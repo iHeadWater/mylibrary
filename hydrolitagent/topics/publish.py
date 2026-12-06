@@ -76,7 +76,8 @@ def read_manifest(path: Path) -> dict[str, str]:
     }
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write ``text`` atomically (temp file in the same directory + replace)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=".topics-", suffix=".tmp", dir=path.parent)
     try:
@@ -90,6 +91,10 @@ def _atomic_write(path: Path, text: str) -> None:
             os.unlink(name)
         except FileNotFoundError:
             pass
+
+
+# 旧名保留：模块内仍在用，外部若引用了私有名也不至于断。
+_atomic_write = atomic_write_text
 
 
 def _manifest_text(files: dict[str, str]) -> str:
