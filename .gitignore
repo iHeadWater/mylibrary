@@ -247,6 +247,9 @@ hydrolitagent/cards/assets/config/config.local.json
 *.pem
 # 编辑器状态与临时文件（*.log 见上方 Django 段）
 .obsidian/
+# Obsidian Copilot 插件在“把仓库当 vault 打开”时生成
+.copilot/
+copilot/
 # 平台产生的临时文件。写成深度限定而非全局 *.tmp/*.temp——
 # 全局会静默吞掉其他目录下未来的同名文件。
 hydrolitagent/**/*.tmp
