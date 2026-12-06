@@ -33,6 +33,7 @@ from . import (
     asr,
     assemble,
     bodies as bodies_mod,
+    cloud,
     download,
     frames,
     layout,
@@ -183,12 +184,40 @@ def make_log(quiet: bool):
 # ---------------------------------------------------------------- run
 def cmd_run(args) -> int:
     log = make_log(args.quiet)
-    client = DeepSeek()
+    mode = (args.cloud or os.environ.get("VIDEO_NOTES_CLOUD") or "auto").strip().lower()
+    config = cloud.CloudConfig.from_env()
+    cloud_ready = False
+    if mode != "off":
+        cloud_ready = cloud.ensure_available(config, log=log)
+    if mode == "on" and not cloud_ready:
+        raise SystemExit(
+            "--cloud on 需要 DASHSCOPE_BASE_URL / DASHSCOPE_API_KEY，且端点可访问"
+        )
+    if cloud_ready and config is not None:
+        log(f"[cloud] ASR={config.asr_model} / vision={config.vision_model}")
+    elif mode == "off":
+        log("[cloud] --cloud off，使用本地 faster-whisper + DeepSeek")
+    else:
+        log("[cloud] 未配置或不可用，使用本地 faster-whisper + DeepSeek")
+
+    local_client = DeepSeek()
+    vision = cloud.CloudVision(config, log=log) if cloud_ready else None
+    client = cloud.VisionClient(local_client, vision, log=log)
+    cloud_asr = cloud.CloudASR(config, log=log) if cloud_ready else None
+
     work, meta, video, subs = prepare_run(args.target, args, log)
     for sub in ("frames", "images"):
         (work / sub).mkdir(parents=True, exist_ok=True)
 
-    segs = asr.ensure_transcript(work, video, MODELS_DIR, subs=subs, log=log)
+    segs = asr.ensure_transcript(
+        work,
+        video,
+        MODELS_DIR,
+        subs=subs,
+        cloud_asr=cloud_asr,
+        duration=meta.get("duration"),
+        log=log,
+    )
     polished = proofread.ensure_polished(work, segs, client, log=log)
     blocks = proofread.merge_blocks(polished)
     log(f"[3] 合并成 {len(blocks)} 段讲解")
@@ -221,6 +250,10 @@ def cmd_run(args) -> int:
             log("[1] 已删除 media.mp4（--clean-media）")
         else:
             log("[1] 本地素材留在库里，--clean-media 只清 B 站下的缓存")
+        chunks = work / "audio-chunks"
+        if chunks.is_dir():
+            shutil.rmtree(chunks, ignore_errors=True)
+            log("[1] 已删除 audio-chunks/（--clean-media）")
     return 0
 
 
@@ -255,6 +288,13 @@ def cmd_setup(args) -> int:
 
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     rows.append((bool(key), "DEEPSEEK_API_KEY —— 校对 / 切章 / 写正文 / 看图"))
+    cfg = cloud.CloudConfig.from_env()
+    rows.append(
+        (
+            cfg is not None,
+            "DASHSCOPE_BASE_URL / DASHSCOPE_API_KEY —— 云端 ASR/视觉（可选，缺失则用本地）",
+        )
+    )
     if key and not args.no_api_check:
         try:
             DeepSeek().ask("回复一个字：好", max_tokens=4, temperature=0)
@@ -427,6 +467,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--title", help="本地文件的标题，默认取文件名")
     run.add_argument("--subs", help="用这份字幕文件代替转写（.srt / .vtt）")
     run.add_argument("--no-subs", action="store_true", help="忽略同级字幕，强制转写")
+    run.add_argument(
+        "--cloud",
+        choices=("auto", "on", "off"),
+        help="云端 ASR/视觉：auto=可用就用、失败回退（默认）；on=必须云端；off=只用本地",
+    )
     run.add_argument(
         "--work-dir", help="产物目录，默认 <literature_root>/video-notes/<名字>"
     )

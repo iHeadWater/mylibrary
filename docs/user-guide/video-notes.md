@@ -28,7 +28,39 @@ uv run --extra video-notes python -m hydrolitagent.literature.video_notes run ~/
 ```
 
 常用参数：`--title`（本地文件标题）、`--subs`（用现成字幕代替转写）、`--no-subs`、
-`--work-dir`、`--clean-media`、`--quiet`。
+`--work-dir`、`--clean-media`、`--quiet`、`--cloud`。
+
+### 云端优先，本地回退
+
+配置了私有 MaaS / DashScope 兼容端点时，`run` 会优先用云端：
+
+- **ASR**：`fun-asr-flash`，带句级/字级时间戳；音频按 5 分钟切块、base64 发送。
+- **画面理解**：`qwen3-vl-plus`，逐帧/批量描述；文本阶段（校对/切章/正文）仍走 DeepSeek。
+
+```bash
+# .env
+DASHSCOPE_BASE_URL=https://<host>/compatible-mode/v1
+DASHSCOPE_API_KEY=sk-...
+# 若原生 ASR 接口与 OpenAI 兼容接口不同源，显式给根地址
+# DASHSCOPE_API_HOST=https://<host>
+# 可选覆盖模型
+# DASHSCOPE_ASR_MODEL=fun-asr-flash-2026-06-15
+# DASHSCOPE_VISION_MODEL=qwen3-vl-plus
+# 默认的云端策略（auto / on / off），可被 --cloud 覆盖
+# VIDEO_NOTES_CLOUD=auto
+```
+
+`--cloud` 三档：
+
+| 值 | 行为 |
+|---|---|
+| `auto`（默认） | 配置齐全且端点可用就用云端；调用失败自动回退本地 faster-whisper + DeepSeek |
+| `on` | 必须云端；缺配置或端点不可用直接报错 |
+| `off` | 完全本地，不访问云端 |
+
+回退是**整段**的：云端 ASR 任一分块最终失败，就整段改用本地，不会把两家文本拼在一起；
+视觉首次失败后本进程内不再尝试云端。云端限制：单次音频 ≤5 分钟 / ≤10 MB base64，
+23 分钟视频会自动切 5 块。音频与帧会发送到所配置的私有端点；介意时用 `--cloud off`。
 
 产物在 `<产物根>/video-notes/<名字>/`：`note.md`、`note.html`、`images/`、`transcript.json`、
 `polished.json`、`outline.json`、`bodies.json`、`meta.json` 等。
