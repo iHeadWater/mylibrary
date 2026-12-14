@@ -844,14 +844,46 @@ async def _pdf_url_candidates(page, doi: str, *, wait_s: float = 12.0,
 
 CNKI_PDF_SELECTOR = "#pdfDown"
 CNKI_DOWNLOAD_TIMEOUT_MS = 120_000
+#: How many times to re-read #pdfDown's (short-lived) download token.
+CNKI_HREF_ATTEMPTS = 3
+
+
+def _cnki_shim_target(body: bytes) -> str | None:
+    """Extract the URL a CNKI gateway shim page forwards to, if it is one.
+
+    ``bar.cnki.net`` sometimes answers with a tiny HTML page that redirects by
+    script or meta refresh instead of streaming the file.
+    """
+    if not body or b"%PDF-" in body[:64]:
+        return None
+    text = body[:8192].decode("utf-8", "replace")
+    for pattern in (
+        r"""location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""",
+        r"""location\.replace\(\s*['"]([^'"]+)['"]\s*\)""",
+        r"""<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>\s]+)""",
+    ):
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            target = match.group(1).strip()
+            if target.startswith("//"):
+                return "https:" + target
+            if target.startswith("/"):
+                return "https://bar.cnki.net" + target
+            if target.startswith("http"):
+                return target
+    return None
 
 
 async def cnki_flow(ctx, doi: str, meta: dict, dest: Path) -> bool:
     """Download a CNKI article PDF through the logged-in browser session.
 
     CNKI hands the file to two download gateways (``bar.cnki.net`` →
-    ``docdown.cnki.net``) that reject non-browser clients, so the article page's
-    own ``#pdfDown`` control must be clicked inside the institutional session.
+    ``docdown.cnki.net``) that reject non-browser clients, so the request must
+    carry the article session's cookies.  ``#pdfDown`` is an ``<a>`` whose href
+    already points at the gateway with a one-shot token, so fetching that href
+    through ``ctx.request`` (same cookie jar) is both simpler and more reliable
+    than clicking and waiting for a download event: CNKI opens the transfer in a
+    new window, and then no Playwright download event ever fires.
     """
     landing = meta.get("landing_url") or f"https://link.cnki.net/doi/{doi}"
     page = await new_page(ctx)
@@ -869,9 +901,13 @@ async def cnki_flow(ctx, doi: str, meta: dict, dest: Path) -> bool:
     deadline = time.time() + 45
     while control is None and time.time() < deadline:
         try:
-            loc = page.locator(CNKI_PDF_SELECTOR).first
-            if await loc.count():
-                control = loc
+            loc = page.locator(CNKI_PDF_SELECTOR)
+            for i in range(await loc.count()):
+                candidate = loc.nth(i)
+                if await candidate.is_visible():
+                    control = candidate
+                    break
+            if control is not None:
                 break
         except Exception:
             pass
@@ -881,6 +917,62 @@ async def cnki_flow(ctx, doi: str, meta: dict, dest: Path) -> bool:
         return False
 
     dest.unlink(missing_ok=True)
+    # The download token behind ``#pdfDown`` is minted after the page finishes
+    # hydrating (and after the institutional auto-login sets its cookies), so a
+    # href read the instant the button appears can be stale. Let the page settle,
+    # then retry a few times before falling back to clicking.
+    try:
+        await page.wait_for_load_state("networkidle", timeout=10_000)
+    except Exception:
+        pass
+    await asyncio.sleep(2)
+
+    for attempt in range(1, CNKI_HREF_ATTEMPTS + 1):
+        href = None
+        try:
+            href = await control.evaluate("e => e.getAttribute('href')")
+        except Exception:
+            href = None
+        if not (href and href.startswith("http")):
+            break  # nothing to fetch; the click path below is the only option
+        try:
+            resp = await ctx.request.get(href, headers={"Referer": page.url},
+                                         max_redirects=10, timeout=120_000)
+            body = await resp.body()
+        except Exception as e:
+            log(f"  cnki: 直链抓取失败 [{attempt}] "
+                f"({type(e).__name__}: {str(e)[:70]})")
+            body = b""
+        if body[:5] == b"%PDF-":
+            dest.write_bytes(body)
+            if b"%%EOF" not in dest.read_bytes()[-8192:]:
+                log("  cnki: PDF 不完整（缺少 %%EOF）")
+                dest.unlink(missing_ok=True)
+                return False
+            log(f"  cnki: saved {dest.name} ({dest.stat().st_size} bytes)")
+            return True
+        # A gateway that answers with HTML is usually an intermediate redirect
+        # page or a "not authorised yet" notice; say which so the log is actionable.
+        snippet = " ".join(body[:200].decode("utf-8", "replace").split())
+        log(f"  cnki: 直链第 {attempt} 次未返回 PDF "
+            f"(ctype={resp.headers.get('content-type', '?')}; {snippet[:90]!r})")
+        # Follow a JS/meta redirect once — CNKI sometimes hands out a shim page.
+        redirect = _cnki_shim_target(body)
+        if redirect:
+            try:
+                resp = await ctx.request.get(redirect,
+                                             headers={"Referer": page.url},
+                                             max_redirects=10, timeout=120_000)
+                body = await resp.body()
+                if body[:5] == b"%PDF-":
+                    dest.write_bytes(body)
+                    log(f"  cnki: saved {dest.name} ({dest.stat().st_size} bytes)")
+                    return True
+            except Exception as e:
+                log(f"  cnki: 跳转页抓取失败 ({type(e).__name__}: {str(e)[:60]})")
+        await asyncio.sleep(3)
+    log("  cnki: 直链未返回 PDF，改走点击下载")
+
     try:
         async with page.expect_download(timeout=CNKI_DOWNLOAD_TIMEOUT_MS) as info:
             await control.click(timeout=10_000)

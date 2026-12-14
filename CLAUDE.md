@@ -73,7 +73,9 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - **下载+入库 canonical（裸 host / 本仓库直跑）**:`uv run python scripts/download_paper.py --arxiv <id> --sync` / `--doi <doi> --sync` / `--title "<标题>" --sync`(无 DOI 时自动检索;歧义则列候选并退出码 2);新机器先 `uv run python scripts/download_paper.py --setup-check`
   - 建条目统一由 `paper_to_zotero.build_item()` 生成（arXiv → preprint + 摘要 + `archiveID`）;同 DOI 重跑会**补挂**到既有条目（条目在、缺 PDF 的常见情形），已挂同内容才幂等跳过
   - arXiv 与 OA DOI 走 curl 无需 playwright;付费墙（SD/Wiley/Nature）需浏览器 + 机构会话
-  - **中文期刊（CNKI 注册 DOI，如 `10.14042`）**:Crossref/DataCite 都没有记录,自动走 `chndoi.org` + 刊社页面 `citation_*`;若解析页只给 CNKI 链接(该站证书不匹配 + 418),下载会**秒级失败**并提示补 `--landing-url <刊社文章页>`(或 `--pdf-url`);已知知网独家刊可加 `--cnki` 走已登录机构会话点文章页下载按钮。`--sync` 另有 `--replace` / `--skip-existing` 透传
+  - **中文期刊（CNKI 注册 DOI，如 `10.14042`）**:Crossref/DataCite 都没有记录,自动走 `chndoi.org` + 刊社页面 `citation_*`;若解析页只给 CNKI 链接(该站证书不匹配 + 418),下载会**秒级失败**并提示补 `--landing-url <刊社文章页>`(或 `--pdf-url`);知网独家刊加 `--cnki` 走已登录机构会话(校内 IP 自动登录即可)。`--cnki` 读 `#pdfDown` 的 href(带一次性令牌的 `bar.cnki.net` 直链)用同源 cookie 取 PDF——知网把文件交给新窗口,等 download 事件会稳定超时。`--sync` 另有 `--replace` / `--skip-existing` 透传
+  - **`--title` 不猜**:中文题名在 Crossref 里没有对应记录,归一化后的空键曾把一篇 2013《水利学报》配到 1995《物理学报》;现在空键/零重合候选一律拒绝并列出候选,提示改用 `--doi`
+  - **没有 DOI/arXiv 号的 PDF**:`--add-from-pdf <file.pdf>` + `[--pdf-title/--pdf-authors/--pdf-date/--pdf-item-type/--pdf-venue/--pdf-abstract/--pdf-institution/--pdf-report-number/--pdf-tags/--pdf-filename/--pdf-source-url]`,按题名去重、拷进 GDrive、建 `linked_file`;**读不出题名就报错,不存占位标题**
   - **补全缺口**:`--missing-pdf [--since YYYY-MM-DD] [--verify] [--fix]` 扫描最近入库条目里没有可读 PDF 的（`--fix` 会对有 DOI 的条目跑下载）;`--attach <pdf> --doi <doi>` 直接挂本地 PDF;`--batch <list.txt>` 每行一个 DOI/arXiv/标题
   - 退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
 - **下载+入库 canonical（myopenclaw hermes 容器 / 爱码士）**:`docker compose exec hermes-coder /opt/hermes/scripts/run-paper-pipeline.sh "<DOI|arXiv|title>"`（该脚本在 build 时从本仓库 `scripts/` 拷入镜像;详见 `skills/paper-to-zotero` 双模式说明）

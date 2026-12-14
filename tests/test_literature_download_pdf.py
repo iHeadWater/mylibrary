@@ -18,6 +18,7 @@ from hydrolitagent.literature.download_pdf import (
     PdfMetadata,
     Publisher,
     _clean_base64,
+    _title_key,
     classify_input,
     copernicus_pdf_urls,
     decode_base64_file,
@@ -28,10 +29,58 @@ from hydrolitagent.literature.download_pdf import (
     normalize_doi,
     output_path_for,
     pii_to_sciencedirect_url,
+    pick_doi_by_title,
     setup_check,
     slug_from_doi,
     verify_pdf,
 )
+
+
+# ---------------------------------------------------------------------------
+# title → DOI resolution
+# ---------------------------------------------------------------------------
+
+
+def test_title_key_keeps_non_latin_text():
+    """A CJK title must not normalise to the empty string.
+
+    Stripping everything outside ``[a-z0-9]`` used to make every Chinese title
+    an empty key, which then "exactly matched" any other non-Latin record.
+    """
+    assert _title_key("非漫滩 高含沙洪水") == "非漫滩 高含沙洪水"
+    assert _title_key("Position: The Platonic Representation Hypothesis") == (
+        "position the platonic representation hypothesis")
+
+
+def test_pick_doi_by_title_refuses_unrelated_cjk_record():
+    """Crossref nonsense for a Chinese title must be refused, not accepted."""
+    items = [{
+        "DOI": "10.7498/aps.44.1571",
+        "title": ["边界条件对非传播孤子运动的影响"],
+        "type": "journal-article",
+    }]
+    doi, candidates = pick_doi_by_title(
+        "非漫滩高含沙洪水异常传播机理和临界条件", items)
+    assert doi is None
+    assert candidates, "the candidate list is what the human needs to see"
+
+
+def test_pick_doi_by_title_refuses_empty_title():
+    """An empty/punctuation-only query cannot match anything."""
+    items = [{"DOI": "10.1/x", "title": ["Something"], "type": "journal-article"}]
+    assert pick_doi_by_title("", items)[0] is None
+    assert pick_doi_by_title("   ", items)[0] is None
+
+
+def test_pick_doi_by_title_accepts_exact_english_match():
+    """The guard must not break the ordinary Latin-title case."""
+    items = [{
+        "DOI": "10.48550/arXiv.2405.07987",
+        "title": ["The Platonic Representation Hypothesis"],
+        "type": "preprint",
+    }]
+    doi, _ = pick_doi_by_title("The Platonic Representation Hypothesis", items)
+    assert doi == "10.48550/arXiv.2405.07987"
 
 
 # ---------------------------------------------------------------------------
@@ -776,7 +825,7 @@ class _FakeRequest:
         self._body = body
         self.calls: list[str] = []
 
-    async def get(self, url, headers=None, timeout=None):
+    async def get(self, url, headers=None, timeout=None, **_kwargs):
         self.calls.append(url)
         if self._body is None:
             return _FakeResponse(b"<html>403</html>", status=403)
@@ -2603,25 +2652,72 @@ class _CnkiLocator:
     def first(self):
         return self
 
+    def nth(self, index):
+        return self
+
     async def count(self):
         return 1 if self.page.has_pdfdown else 0
+
+    async def is_visible(self):
+        return self.page.has_pdfdown
+
+    async def evaluate(self, script, *args):
+        self.page.evaluate_calls.append(script)
+        return self.page.pdfdown_href
 
     async def click(self, timeout=None):
         self.page.clicks.append("pdfDown")
 
 
 class _CnkiPage(FakePage):
-    def __init__(self, *args, has_pdfdown=True, **kwargs):
+    def __init__(self, *args, has_pdfdown=True, pdfdown_href=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.has_pdfdown = has_pdfdown
+        self.pdfdown_href = pdfdown_href
         self.clicks: list[str] = []
 
     def locator(self, selector):
         return _CnkiLocator(self)
 
+    async def wait_for_load_state(self, state="load", timeout=None):
+        return None
 
-def test_cnki_flow_clicks_pdfdown_and_saves(tmp_path, monkeypatch):
-    """CNKI downloads arrive as a real download event on the article page."""
+
+def test_cnki_flow_fetches_pdfdown_href(tmp_path, monkeypatch):
+    """The href already carries the one-shot token, so fetch it directly.
+
+    Clicking instead makes CNKI open the transfer in a new window, where
+    Playwright never sees a download event and the flow times out.
+    """
+    from hydrolitagent.literature import download_browser
+
+    token_url = "https://bar.cnki.net/bar/download/order?id=abc123"
+    page = _CnkiPage([{"payload": _pdf_payload()}],
+                     pdfdown_href=token_url,
+                     url="https://kns.cnki.net/kcms2/article/abstract?v=1")
+    ctx = FakeContext(page)
+    ctx.request = _FakeRequest(_pdf_payload())
+
+    async def challenge_clear(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(download_browser, "wait_challenge_clear", challenge_clear)
+
+    dest = tmp_path / "out.pdf"
+    ok = asyncio.run(download_browser.cnki_flow(
+        ctx, "10.16239/x",
+        {"landing_url": "https://kns.cnki.net/kcms2/article/abstract?v=1"},
+        dest,
+    ))
+
+    assert ok is True
+    assert ctx.request.calls == [token_url]
+    assert page.clicks == [], "the download event is not the primary path"
+    assert dest.read_bytes().startswith(b"%PDF")
+
+
+def test_cnki_flow_falls_back_to_click_without_href(tmp_path, monkeypatch):
+    """No href (or a JS-only control) keeps the historical click path alive."""
     from hydrolitagent.literature import download_browser
 
     page = _CnkiPage([{"payload": _pdf_payload()}],

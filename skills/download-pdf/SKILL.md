@@ -79,6 +79,11 @@ uv run python scripts/download_paper.py --batch list.txt --sync
 
 # 知网独家收录的中文刊：走已登录机构会话，点文章页的 PDF 下载按钮
 uv run python scripts/download_paper.py --doi <cnki-doi> --cnki
+
+# 没有 DOI / arXiv 号的 PDF（实验室报告、公司 PDF）：按题名去重后入库
+uv run python scripts/download_paper.py --add-from-pdf report.pdf \
+    --pdf-title "..." --pdf-authors "A;B" --pdf-item-type report \
+    --pdf-institution "OpenAI" [--pdf-source-url <URL>] [--dry-run]
 ```
 
 退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
@@ -106,9 +111,12 @@ sciengine 系的 `citation_pdf_url` 是页面主机的相对路径，候选列�
 `https://files.sciengine.com/pdfs/<issn>/<id>.pdf`；该直链仍失败时，会点页面自己的
 「预览PDF」捕获 `window.open` 的 `sci-open/.../pdfView` 地址再回取（覆盖带时间戳的文件名）。
 
-CNKI（`--cnki`）走的是文章页 `#pdfDown` → `bar.cnki.net` → `docdown.cnki.net` 的真实下载事件，
-必须在已登录机构权限的浏览器会话里执行。若解析失败，会打印可直接粘贴的 hosts 建议
-（系统解析与阿里 DNS 对比得出的国内 IP）。
+CNKI（`--cnki`）**不是**等下载事件（知网把文件交给新窗口，等不到）：读文章页 `#pdfDown` 的
+`href`（带一次性令牌的 `bar.cnki.net/bar/download/order` 直链），用同源 cookie 的
+`ctx.request.get()` 取字节，网关 302 到 `docdown.cnki.net` 返回 PDF。令牌是页面水合后才签发的，
+所以先等页面稳定、读不到 PDF 就重读 href 再试（`CNKI_HREF_ATTEMPTS=3`），全败才回落点击。
+必须在已登录机构权限的会话里执行（校内 IP 自动登录即可）。若解析失败，会打印可直接粘贴的
+hosts 建议（系统解析与阿里 DNS 对比得出的国内 IP）。
 已解析出刊社落点（`meta["landing_url"]`，中文期刊走 chndoi）的 DOI 也跳过入口预导航：
 `doi.org` 对它们证书不匹配，落点由通用 flow 自己打开。
 流程中途再次出现的验证会继续等待，最多到该流程自身的超时。

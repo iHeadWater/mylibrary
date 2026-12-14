@@ -408,6 +408,57 @@ uv run python scripts/download_paper.py --doi <中文DOI> --pdf-url https://<xxx
 `--sync` 的两个条目冲突开关也可直接透传（此前只能手工跑 `zotero_sync`）：
 `--replace`（同名附件内容不同时覆盖）与 `--skip-existing`（DOI 已存在则整篇跳过）。
 
+#### `--cnki`：走已登录的知网会话
+
+校内 IP（或已登录的机构账号）下，`--cnki` 直接点文章页的下载控件：
+
+```bash
+uv run python scripts/download_paper.py --doi 10.13243/j.cnki.slxb.2013.01.012 --cnki --sync
+```
+
+实现上**不是**等「download 事件」——知网把文件交给新窗口，Playwright 永远等不到那个事件
+（历史版本由此稳定超时 120 秒）。正确做法是读 `#pdfDown` 的 `href`：它本身就是带一次性
+令牌的 `bar.cnki.net/bar/download/order` 直链，用同源 cookie 的 `context.request` 取一次，
+网关会 302 到 `docdown.cnki.net` 并返回 PDF 字节。令牌是页面水合后才签发的，所以先等页面
+稳定、读不到 PDF 时重读 href 再试（最多 3 次），全部失败才回落到旧的点击路径。
+
+失败时脚本会用 `cnki_hosts_hint()` 对比系统解析与 AliDNS，若下载网关被解析到错误节点就打印
+可粘贴的 hosts 行——这种故障的表现是「页面正常、点下去没反应」。
+
+**不知道中文 DOI 时不要用 `--title` 猜。** Crossref 没有 CNKI 记录，标题检索会把中文题名
+配到毫不相干的英文/旧文献（实测把一篇 2013 年《水利学报》论文配到了 1995 年《物理学报》）。
+现在标题匹配遇到「归一化后为空」的查询或零重合候选会**拒绝**并列出候选，提示改用 `--doi`。
+确认 CNKI DOI 的办法是按刊期逐条比对 chndoi 解析页的题名，或直接看知网条目页底部的 DOI。
+
+### 没有 DOI / arXiv 号的 PDF（实验室报告、公司 PDF）
+
+有些来源只发一份 PDF：实验室技术报告（`AGL-TR-*`）、OpenAI 报告、alphaXiv 独家预印本。
+它们没有标识符可解析，`--add-from-pdf` 直接从 PDF 本身取题名，其余字段由你显式给出：
+
+```bash
+uv run python scripts/download_paper.py --add-from-pdf report.pdf \
+    --pdf-title "GPT-6 as a Universal Foundation Model for Protein Biology" \
+    --pdf-authors "Masatoshi Uehara;Edward Zhou" --pdf-date 2026-11-24 \
+    --pdf-item-type report --pdf-institution "OpenAI" \
+    --pdf-source-url https://cdn.openai.com/pdf/....pdf
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--pdf-title` | 题名；省略则读 PDF 的 `/Title`，再退到首页首行 |
+| `--pdf-authors` | 分号分隔，按**单字段姓名**存储（中文/联合署名不会被拆错） |
+| `--pdf-item-type` | `report`（默认）/ `preprint` / `journalArticle` / … |
+| `--pdf-date` / `--pdf-venue` / `--pdf-abstract` | 日期、来源（repository/journal/publisher）、摘要 |
+| `--pdf-institution` / `--pdf-report-number` | 报告类条目的机构与编号 |
+| `--pdf-tags` | 分号分隔标签 |
+| `--pdf-filename` / `--pdf-source-url` | GDrive 文件名、条目上记录的来源 URL |
+| `--dry-run` | 只解析，不写 Zotero、不拷文件 |
+
+行为约定：PDF 拷进 `GDRIVE_PAPERS_PATH` 并建 `linked_file` 附件（与 DOI 条目一致，Zotero
+只存指针）；按**题名全等**去重，重跑报 `already in Zotero as <KEY>`；题名含中日韩字符时
+自动写 `language=zh-CN`；文件名由题名生成，纯中文题名退化为 `paper-<hash>.pdf` 以保证
+跨系统可用。读不出题名时报错要求 `--pdf-title`，不会存占位标题。
+
 ### SSRN
 
 SSRN 预印本免费下载。Cloudflare 挑战在 MCP 浏览器 profile 下自动通过。访问摘要页
@@ -439,6 +490,15 @@ uv run python scripts/download_paper.py --doi <doi> --resolve-only   # 仅查元
 # 中文期刊（CNKI DOI）解析不到刊社站点时手工指定
 uv run python scripts/download_paper.py --doi <doi> --landing-url <文章页> [--sync]
 uv run python scripts/download_paper.py --doi <doi> --pdf-url <PDF 直链> [--sync]
+
+# 知网独家刊、已登录机构会话（校内 IP 自动登录即可）
+uv run python scripts/download_paper.py --doi <CNKI doi> --cnki --sync
+
+# 没有 DOI / arXiv 号的 PDF：从文件本身取题名，其余字段手给
+uv run python scripts/download_paper.py --add-from-pdf <file.pdf> \
+    [--pdf-title T] [--pdf-authors "A;B"] [--pdf-date D] [--pdf-item-type report] \
+    [--pdf-venue V] [--pdf-institution I] [--pdf-report-number N] \
+    [--pdf-tags "a;b"] [--pdf-filename F] [--pdf-source-url U] [--dry-run]
 
 # --sync 的条目冲突开关（透传给 zotero_sync）
 uv run python scripts/download_paper.py --doi <doi> --sync --replace         # 覆盖同名但内容不同的附件
@@ -475,6 +535,10 @@ uv run python -m hydrolitagent.literature.download_pdf verify <pdf>
 | Zotero 同步失败 | 凭据/网络/GDrive 拷贝问题 | 脚本打印 `PDF saved at ...; Zotero sync failed` 并返回退出码 3；单独重跑 `python -m hydrolitagent.literature.zotero_sync <pdf> <doi>` |
 | 浏览器流程崩溃 | 流程内部异常 | 退出码 1，只打印一行 `FAILED: browser flow crashed (...)`，不再吐 traceback |
 | ScienceDirect 签名 URL 重导航后跳回文章页 | 签名 URL 一次性 | 回文章页重点 "View PDF" 获取新 URL |
+| `--cnki` 报「下载失败 Timeout」 | 知网把文件交给新窗口，等不到 download 事件；或页面上的下载令牌已过期 | 现版本改为读 `#pdfDown` 的 href 直取（重试 3 次），仍失败说明会话未登录——先在浏览器登录学校账号再重跑 |
+| `--cnki` 报「安全验证未通过」 | 知网滑块未过 | 在弹出窗口里拖一次滑块，程序会自行续跑 |
+| `--title` 把中文题名配到了无关文献 | Crossref 没有 CNKI 记录，且旧归一化把非拉丁字符抹成空串 | 现版本拒绝空键/零重合的匹配并列出候选；改用 `--doi`（CNKI DOI 可用 chndoi 解析页核对） |
+| `--add-from-pdf` 报「could not read a title」 | PDF 无 `/Title`、首页也取不到文本（纯扫描件） | 补 `--pdf-title`（扫描件没有文本层，题名只能手给） |
 | `拒绝不安全地址：拒绝非公网地址：<域名> -> 198.18.0.x` | 本机代理开了 fake-IP 模式，所有域名都被解析到基准测试网段（RFC 2544 / RFC 5180） | 升级到识别 `198.18.0.0/15` 与 `2001:2::/48` 的版本——全部解析结果都落在该网段时放行，混入真实私网地址仍然拒绝；或临时关掉 fake-IP |
 | `ITEM_NOT_FOUND`（条目刚建好） | `--sync` 写的是 Web API，Desktop 尚未同步 | 在 Zotero 里点一次同步，见上文「`--sync` 之后还要等 Desktop 同步」 |
 | `PermissionError 13` 写 GDrive 失败（`--sync` 退出码 3，文字里 `code 4`），或命令长时间无输出像卡死 | 进程被降为 Low 完整性（Windows 沙箱给工作区打了标签），写不了仓库外目录 | 跑 `uv run hydrolitagent paths --check`，按[环境排障](../getting-started/troubleshooting.md)修复 |

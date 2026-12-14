@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -48,9 +49,41 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--batch", type=Path,
                    help="File with one DOI / arXiv id / title per line; each "
                         "entry is downloaded in this process")
+    g.add_argument("--add-from-pdf", type=Path, metavar="PDF",
+                   help="Zotero-ingest a local PDF that has no DOI/arXiv id "
+                        "(lab reports, company PDFs); metadata comes from the "
+                        "file unless --pdf-* overrides are given")
     ap.add_argument("--attach", type=Path,
                     help="Attach this local PDF to the item for --doi instead "
                          "of downloading anything")
+    # Metadata overrides for --add-from-pdf (a PDF-only source has no registry
+    # record to read these from).
+    ap.add_argument("--pdf-title", help="With --add-from-pdf: item title")
+    ap.add_argument("--pdf-authors",
+                    help="With --add-from-pdf: authors, semicolon separated "
+                         "(stored as single-field names)")
+    ap.add_argument("--pdf-date", help="With --add-from-pdf: date, e.g. 2026-11-24")
+    ap.add_argument("--pdf-item-type", default="report",
+                    help="With --add-from-pdf: Zotero item type (default report)")
+    ap.add_argument("--pdf-venue",
+                    help="With --add-from-pdf: repository / journal / publisher")
+    ap.add_argument("--pdf-abstract", help="With --add-from-pdf: abstract text")
+    ap.add_argument("--pdf-institution",
+                    help="With --add-from-pdf: institution (report items)")
+    ap.add_argument("--pdf-report-number",
+                    help="With --add-from-pdf: report number, e.g. AGL-TR-2026-04")
+    ap.add_argument("--pdf-tags",
+                    help="With --add-from-pdf: tags, semicolon separated")
+    ap.add_argument("--pdf-filename",
+                    help="With --add-from-pdf: filename to use in GDrive")
+    ap.add_argument("--pdf-allow-duplicate", action="store_true",
+                    help="With --add-from-pdf: create the item even when an "
+                         "item with the same title exists (e.g. a blogPost "
+                         "saved from the project page)")
+    ap.add_argument("--pdf-source-url",
+                    help="With --add-from-pdf: source URL recorded on the item")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="With --add-from-pdf: resolve metadata, write nothing")
     ap.add_argument("--cnki", action="store_true",
                     help="Download through the logged-in browser session "
                          "(CNKI article page → download control)")
@@ -148,6 +181,47 @@ def main(argv=None) -> int:
 
     if args.setup_check:
         return setup_check()
+    if args.add_from_pdf:
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature.local_pdf import add_local_pdf
+
+        download_pdf_module._ensure_utf8_stdio()
+        split = lambda s: [p for p in (s or "").split(";") if p.strip()]
+        try:
+            result = add_local_pdf(
+                args.add_from_pdf,
+                title=args.pdf_title,
+                authors=split(args.pdf_authors),
+                date=args.pdf_date,
+                item_type=args.pdf_item_type,
+                venue=args.pdf_venue,
+                abstract=args.pdf_abstract,
+                institution=args.pdf_institution,
+                report_number=args.pdf_report_number,
+                tags=split(args.pdf_tags),
+                filename=args.pdf_filename,
+                url=args.pdf_source_url,
+                allow_duplicate=args.pdf_allow_duplicate,
+                dry_run=args.dry_run,
+            )
+        except ValueError as e:
+            print(f"FAILED: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        elif result["action"] == "existing":
+            print(f"OK — already in Zotero as {result['zotero_key']}")
+        elif result["action"] == "dry-run":
+            print(f"[dry-run] {result['title']}")
+            print(f"  type: {result['item_type']} | creators: {result['creators']}")
+            print(f"  pdf would land at: {result['gdrive_path']}")
+        else:
+            print("OK — Zotero item created")
+            print(f"  Key:        {result['zotero_key']}")
+            print(f"  Title:      {result['title']}")
+            print(f"  Attachment: {result['attachment_key']} "
+                  f"(linked_file -> {Path(result['gdrive_path']).name})")
+        return 0
     if args.attach:
         if not args.doi:
             ap.error("--attach requires --doi")
