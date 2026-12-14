@@ -882,6 +882,45 @@ def test_challenge_pending_detects_verification_title():
     assert asyncio.run(download_browser.challenge_pending(page)) is True
 
 
+def test_challenge_pending_detects_aws_waf_localised_title():
+    """AMS serves an AWS WAF image grid titled in the visitor's language."""
+    from hydrolitagent.literature import download_browser
+
+    page = FakePage(title="我们需要确认您是人类", challenge=False)
+    assert asyncio.run(download_browser.challenge_pending(page)) is True
+
+
+def test_ams_pdf_urls_covers_ahead_of_print():
+    """An aop article has no volume/issue; the PDF path must still be built.
+
+    Regression: the flow used to log "cannot determine downloadpdf URL" and give
+    up for every not-yet-typeset AMS paper.
+    """
+    from hydrolitagent.literature import download_browser
+
+    urls = download_browser.ams_pdf_urls("jhm", "jhm-d-25-0219.1")
+    assert urls, "aop must produce candidates even without vol/issue"
+    assert any("/aop/" in u and u.endswith(".pdf") for u in urls)
+    # AMS paths are case-sensitive, so both casings are offered.
+    assert any("JHM-D-25-0219.1" in u for u in urls)
+
+
+def test_ams_pdf_urls_prefers_published_path():
+    from hydrolitagent.literature import download_browser
+
+    urls = download_browser.ams_pdf_urls("jhm", "jhm-d-25-0219.1", "26", "3")
+    assert "/jhm/26/3/" in urls[0]
+    assert any("/aop/" in u for u in urls)
+
+
+def test_ams_aop_article_urls_both_forms():
+    from hydrolitagent.literature import download_browser
+
+    urls = download_browser.ams_aop_article_urls("jhm", "JHM-D-25-0219.1")
+    assert urls[0].endswith("/aop/JHM-D-25-0219.1.xml")
+    assert any(u.endswith("/JHM-D-25-0219.1/JHM-D-25-0219.1.xml") for u in urls)
+
+
 def test_challenge_pending_ignores_normal_page():
     """An ordinary article page is not a challenge."""
     from hydrolitagent.literature import download_browser

@@ -300,6 +300,22 @@ Copernicus 偶有慢速/超时——curl 中断用 `wget -c` 续传，或 Python
 
 stealth 指纹过掉验证页后，用 `page.context.request.get(downloadpdf_url)`（带文章页 Referer，cookie 自动共享）直接取 PDF 字节。**不要**用 `expect_download` + `save_as`——下载触发后页面立即关闭，save 会竞速失败（TargetClosedError）。
 
+aop（录用未编排）论文的处理：
+
+- **不能只按 vol/issue 拼 PDF 路径**——aop 没有卷期，旧版本会直接报
+  `cannot determine downloadpdf URL` 放弃。现在候选按「页面上找到的 downloadpdf 链接 → 已发表路径
+  （有卷期时）→ `aop` 路径」顺序尝试；
+- AMS 路径**区分大小写**（文章页用 `JHM-D-25-0219.1`），DOI 不区分，所以两种大小写都试；
+- 探测到 404 就跳过该候选，不再为它白等一次下载超时；
+- 返回 200 但正文是 `Get Access` / `purchase` / `subscribe` 之类页面时，**判定为无权限并立即停止**，
+  不再逐个候选空跑；
+- AMS 前置的是 **AWS WAF 图片点选验证**（标题可能被本地化成「我们需要确认您是人类」），
+  `challenge_pending` 现已识别这类标题；等候时间与其他有头流程一致（`HEADED_CHALLENGE_TIMEOUT_S`，
+  300 秒），超时会明确报「人机验证未通过」而不是继续去抓验证页。
+
+所以 AMS 失败时先看日志是哪一类：404（URL 模式变了）、无权限页（订阅不含该刊）、还是验证未通过
+（在弹出窗口里点选图片后重跑）。
+
 ### science.org
 
 开放获取，但站点现已接入 Cloudflare：curl 两步法**经常直接拿到挑战页而不是 PDF**，

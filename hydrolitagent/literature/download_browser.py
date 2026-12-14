@@ -153,6 +153,12 @@ CHALLENGE_TITLE_MARKERS = ENTRY_TITLE_MARKERS + (
     # CNKI-family sites answer a too-fast request with a slider interstitial.
     "安全验证",
     "拖动滑块",
+    # AWS WAF's image-grid challenge, which AMS serves with a localized title
+    # ("我们需要确认您是人类"). Matched on the confirmation phrase rather than a
+    # whole title so the other localizations are covered too.
+    "确认您是人类",
+    "確認您是人類",
+    "verify you are human",
 )
 
 # Visible challenge DOM nodes. Deliberately Cloudflare-specific: a generic
@@ -441,7 +447,11 @@ async def fetch_pdf_bytes(ctx, url: str, dest: Path, referer: str = "",
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(body)
             return True
-        log(f"  fetch_pdf_bytes: not a complete PDF ({resp.status}, {len(body)} bytes)")
+        # Say what came back instead: a 200 with an HTML body is a landing or
+        # entitlement page, which needs a different fix than a 404.
+        snippet = " ".join(body[:180].decode("utf-8", "replace").split())
+        log(f"  fetch_pdf_bytes: not a complete PDF ({resp.status}, {len(body)} bytes, "
+            f"{resp.headers.get('content-type', '?')}; {snippet[:90]!r})")
     except Exception as e:
         log(f"  fetch_pdf_bytes: {type(e).__name__} {str(e)[:60]}")
     return False
@@ -560,20 +570,73 @@ async def wiley_flow(ctx, doi: str, dest: Path) -> bool:
     return await goto_download(page, url, dest)
 
 
+AMS_HOST = "https://journals.ametsoc.org"
+
+
+def ams_aop_article_urls(journal: str, suffix: str) -> list[str]:
+    """Article-page candidates for an AMS ahead-of-print (aop) record.
+
+    The canonical aop path carries the suffix once (``/aop/jhm-d-25-0219.1.xml``);
+    older links in the wild repeat it, so both forms are offered.
+    """
+    return [
+        f"{AMS_HOST}/view/journals/{journal}/aop/{suffix}.xml",
+        f"{AMS_HOST}/view/journals/{journal}/aop/{suffix}/{suffix}.xml",
+    ]
+
+
+def ams_pdf_urls(journal: str, suffix: str,
+                 vol: str | None = None, issue: str | None = None) -> list[str]:
+    """PDF URLs to try for an AMS article, published first then aop.
+
+    A paper that is still ahead-of-print has no volume/issue, so the published
+    path cannot be built — before this the flow simply gave up on those. The aop
+    path substitutes ``aop`` for the volume/issue segment.
+
+    AMS paths are case-sensitive while DOIs are not, so both the DOI's original
+    casing and the lowercased article id are offered (the article page itself
+    uses the uppercase form, e.g. ``JHM-D-25-0219.1``).
+    """
+    ids = list(dict.fromkeys([suffix, suffix.upper(), suffix.lower()]))
+    urls: list[str] = []
+    for article_id in ids:
+        if vol and issue:
+            urls.append(
+                f"{AMS_HOST}/downloadpdf/view/journals/{journal}/{vol}/{issue}/{article_id}.pdf")
+    for article_id in ids:
+        urls.extend([
+            f"{AMS_HOST}/downloadpdf/view/journals/{journal}/aop/{article_id}.pdf",
+            f"{AMS_HOST}/downloadpdf/view/journals/{journal}/aop/{article_id}/{article_id}.pdf",
+        ])
+    return urls
+
+
 async def ams_flow(ctx, doi: str, dest: Path) -> bool:
     """AMS journals: visit article page → find downloadpdf link → context.request bytes.
 
     Handles both aop (advance online) and published articles:
     - aop URL may redirect to published URL (e.g., aies/5/4/AIES-D-25-0069.1.xml)
     - Extract vol/issue from final URL to construct downloadpdf path
-    - Use context.request.get (shares cookies, avoids TargetClosedError from save_as)
+    - Use context.request.get (shares cookies, avoids TargetClosedError from save_as);
+      AMS's WAF answers a bare request with 405, so a navigation-triggered
+      download is the fallback for every candidate
     """
     suffix = doi.split("/", 1)[1].lower()  # e.g. aies-d-25-0113.1
     journal = suffix.split("-")[0]
-    aop_url = f"https://journals.ametsoc.org/view/journals/{journal}/aop/{suffix}/{suffix}.xml"
     page = await new_page(ctx)
-    await page.goto(aop_url, timeout=60000, wait_until="domcontentloaded")
-    await wait_challenge_clear(page)
+    for article_url in ams_aop_article_urls(journal, suffix):
+        try:
+            await page.goto(article_url, timeout=60_000, wait_until="domcontentloaded")
+            break
+        except Exception as e:
+            log(f"  AMS: article page unavailable ({type(e).__name__}: {str(e)[:60]})")
+    # AMS fronts aop pages with an AWS WAF image grid, which a human has to
+    # solve; give it the same budget as the other headed flows and say so,
+    # rather than silently proceeding to scrape the challenge page.
+    if not await wait_challenge_clear(
+            page, timeout_s=HEADED_CHALLENGE_TIMEOUT_S):
+        log("  AMS: 人机验证未通过（在弹出窗口里点选图片后会自动继续）")
+        return False
     final_url = page.url
     # Extract vol/issue from published URL (e.g., /view/journals/aies/5/4/AIES-D-25-0069.1.xml)
     m = re.search(r"/view/journals/(\w+)/(\d+)/(\d+)/", final_url)
@@ -596,22 +659,48 @@ async def ams_flow(ctx, doi: str, dest: Path) -> bool:
             return a ? a.getAttribute('href') : null;
         }"""
     )
+    candidates: list[str] = []
     if href:
-        pdf_url = href if href.startswith("http") else "https://journals.ametsoc.org" + href
-    elif vol and issue:
-        # Construct downloadpdf URL from published vol/issue
-        pdf_url = f"https://journals.ametsoc.org/downloadpdf/view/journals/{pub_journal}/{vol}/{issue}/{suffix}.pdf"
-    else:
-        log("  AMS: cannot determine downloadpdf URL")
-        return False
-    art = final_url
-    resp = await page.context.request.get(pdf_url, headers={"Referer": art})
-    body = await resp.body()
-    if not body.startswith(b"%PDF-"):
-        log(f"  AMS fetch got HTTP {resp.status}, not a PDF")
-        return False
-    dest.write_bytes(body)
-    return True
+        candidates.append(href if href.startswith("http") else AMS_HOST + href)
+    candidates.extend(ams_pdf_urls(pub_journal, suffix, vol, issue))
+
+    # AMS answers a PDF request without entitlement with HTTP 200 + an HTML
+    # purchase/sign-in page. Recognise that once and stop: walking every
+    # candidate costs a 90-second download timeout each.
+    denied = re.compile(
+        r"(get access|purchase|subscribe|sign in to|institutional access|"
+        r"access options|add to cart)", re.IGNORECASE)
+
+    for pdf_url in dict.fromkeys(candidates):
+        # Cheap first: the request API shares cookies. AMS's WAF replies 405 to
+        # it on some paths, hence the navigation retry below.
+        try:
+            probe = await ctx.request.get(pdf_url, headers={"Referer": final_url},
+                                          timeout=60_000)
+            probe_body = await probe.body()
+            probe_status = probe.status
+        except Exception:
+            probe_body = b""
+            probe_status = 0
+        if (probe_body[:5] != b"%PDF-" and probe_body
+                and denied.search(probe_body[:20000].decode("utf-8", "replace"))):
+            log("  AMS: 无访问权限（返回的是购买/登录页），停止尝试其它候选")
+            return False
+        if probe_status == 404:
+            # Wrong URL, not a blocked one: navigating would only spend a
+            # download timeout to learn the same thing.
+            log(f"  AMS: 404 {pdf_url.split('/journals/')[-1][:60]}")
+            continue
+        if await fetch_pdf_bytes(ctx, pdf_url, dest, referer=final_url):
+            log("  AMS: saved via context.request")
+            return True
+        if await goto_download(page, pdf_url, dest, timeout_ms=90_000):
+            if is_pdf_file(dest):
+                log("  AMS: saved via navigation download")
+                return True
+            dest.unlink(missing_ok=True)
+    log("  AMS: no candidate produced a PDF")
+    return False
 
 
 async def nature_flow(ctx, suffix: str, dest: Path) -> bool:
