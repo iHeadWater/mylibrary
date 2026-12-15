@@ -459,8 +459,14 @@ DEFAULT_OUT = Path(".playwright-mcp")
 
 
 def _title_key(text: str) -> str:
-    """Normalise a title for comparison: case, punctuation and spacing."""
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    """Normalise a title for comparison: case, punctuation and spacing.
+
+    Unicode-aware on purpose. Stripping everything outside ``[a-z0-9]`` turns a
+    CJK title into the empty string, and an empty key then "exactly matches"
+    every other non-Latin record — that is how a query for a Chinese journal
+    paper once resolved to an unrelated 1995 Acta Physica Sinica article.
+    """
+    return re.sub(r"[\W_]+", " ", (text or "").lower(), flags=re.UNICODE).strip()
 
 
 def search_crossref_by_title(title: str, rows: int = 8) -> list[dict]:
@@ -490,6 +496,10 @@ def pick_doi_by_title(title: str, items: list[dict],
     if not items:
         return None, []
     target = _title_key(title)
+    if not target:
+        # Nothing comparable survived (empty or punctuation-only input). Refuse
+        # instead of letting an empty key match arbitrary records.
+        return None, items[:5]
     target_tokens = set(target.split())
 
     # The same paper often has both a preprint and a journal DOI with the same

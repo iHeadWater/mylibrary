@@ -283,3 +283,5 @@ fulltext_*.txt
 # 修 Mermaid 渲染时逐页截图核对用,是本地核验材料而非仓库内容;
 # 若某张确实要进文档,应挪到 docs/assets/ 下再单独提交。
 /hp-*.png
+# 本地执行过程截图（不是仓库内容；要入库请挪到 docs/assets/）
+/carbonx-apply-start.png
