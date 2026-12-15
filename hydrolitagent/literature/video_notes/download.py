@@ -109,6 +109,7 @@ def prepare(work: Path, bv: str, *, meta: dict | None = None, log=print) -> dict
                 f"{work} 里是另一条素材（id={meta.get('id')}），请换 --work-dir"
             )
     else:
+        work.mkdir(parents=True, exist_ok=True)
         meta = write_meta(work, meta or fetch_meta(bv))
     log(f"[0] {meta['title']}  {fmt(meta['duration'])}")
 

@@ -100,18 +100,28 @@ def ensure_transcript(
     models_dir: Path,
     *,
     subs: Path | None = None,
+    cloud_asr=None,
+    duration: float | None = None,
     log=print,
 ) -> list[dict]:
     """``transcript.json`` 是逐字稿唯一事实源，已有就不再转。
 
     ``subs`` 给了就直接用字幕：人工校对过的字幕通常比 small 模型准，还省掉
-    ASR 那几十分钟。
+    ASR 那几十分钟。没有字幕时优先用 ``cloud_asr``（云端的句级/字级时间戳），
+    任一块失败就整段回退本地 faster-whisper，不混拼两家文本。
     """
     path = work / "transcript.json"
     if not path.exists():
         if subs is not None:
             log(f"[2] 用字幕 {Path(subs).name}，跳过转写")
             segs = subs_mod.load(Path(subs))
+        elif cloud_asr is not None:
+            log("[2] 云端转写…")
+            try:
+                segs = cloud_asr.transcribe(video, work, duration, log=log)
+            except Exception as exc:  # noqa: BLE001 - 云端失败必须回退
+                log(f"[2] 云端转写失败，回退本地：{exc}")
+                segs = transcribe(video, models_dir)
         else:
             log("[2] 转写…")
             segs = transcribe(video, models_dir)

@@ -519,6 +519,23 @@ def test_write_meta_never_overwrites_existing(tmp_path):
     assert download.write_meta(work, {"id": "b"})["id"] == "a"
 
 
+def test_prepare_bilibili_creates_work_dir(tmp_path, monkeypatch):
+    """首次跑一条新视频时目录还不存在，prepare 必须先建目录再写 meta。"""
+    work = tmp_path / "新视频"
+
+    def fake_download(bv, dest):
+        dest.write_bytes(b"video")
+
+    monkeypatch.setattr(download, "download_media", fake_download)
+    meta = {"id": "BV1wJK16UEjC", "title": "测试", "duration": 10}
+
+    out = download.prepare(work, "BV1wJK16UEjC", meta=meta, log=lambda _msg: None)
+
+    assert out["title"] == "测试"
+    assert (work / "meta.json").is_file()
+    assert (work / "media.mp4").is_file()
+
+
 def test_resolve_target_distinguishes_file_from_bv(tmp_path):
     video = tmp_path / "会议.mp4"
     video.write_bytes(b"")
@@ -659,3 +676,16 @@ def test_note_frontmatter_quotes_tricky_title(tmp_path):
     text, _ = assemble.build_markdown(meta, sections, written, arranged, work)
 
     assert 'title: "山洪: 水土沙 #1"' in text
+
+
+def test_configure_stdio_allows_math_symbols(monkeypatch):
+    """GBK 控制台遇到 𝒫 不能崩：入口必须把 stdio 切到 UTF-8。"""
+    import io
+    import sys
+
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="gbk")
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    vn_cli._configure_stdio()
+    print("概率 𝒫", flush=True)
+    stream.flush()

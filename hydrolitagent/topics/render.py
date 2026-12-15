@@ -1,7 +1,8 @@
 """把主题映射渲染成一张确定性的素材索引页。
 
 输出不含时间戳：同一输入必须得到同一份字节，发布层才能用哈希判断是否需要重写。
-链接一律相对 ``topics/_generated/``，与阅读层保持同一套相对路径规则。
+链接一律相对 ``topics/_generated/``（或调用方传入的 ``generated_dir``），与阅读层
+保持同一套相对路径规则。
 """
 
 from __future__ import annotations
@@ -10,8 +11,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import SubTopic, TopicMapping
-from .scan import VideoNote
+from .config import INDEX_FILENAME, Ref, TopicMapping
+from .scan import Material, ResolvedFileRef, VideoNote
 
 
 @dataclass(frozen=True)
@@ -20,14 +21,17 @@ class RenderResult:
     text: str
     missing_videos: tuple[str, ...] = ()
     missing_themes: tuple[str, ...] = ()
+    missing_files: tuple[str, ...] = ()
+    outside_files: tuple[str, ...] = ()
     conflicts: tuple[dict, ...] = ()
     video_count: int = 0
+    material_count: int = 0
 
 
 @dataclass(frozen=True)
 class _Assigned:
     video: VideoNote
-    subtopic: SubTopic | None = None
+    sub_label: str = ""
 
 
 def human_duration(seconds: int | None) -> str:
@@ -49,16 +53,36 @@ def _relative(target: Path, from_dir: Path) -> str:
         return target.as_posix()
 
 
+def _escape_text(text: str) -> str:
+    return text.replace("[", r"\[").replace("]", r"\]")
+
+
 def _link(text: str, target: Path, from_dir: Path) -> str:
-    safe = text.replace("[", r"\[").replace("]", r"\]")
-    return f"[{safe}](<{_relative(target, from_dir)}>)"
+    return f"[{_escape_text(text)}](<{_relative(target, from_dir)}>)"
+
+
+def _external_link(text: str, url: str) -> str:
+    return f"[{_escape_text(text)}](<{url}>)"
 
 
 def _theme_link(theme_id: str, target: Path, from_dir: Path) -> str:
     return f"[{theme_id}]({_relative(target, from_dir)})"
 
 
-def _resolve(mapping: TopicMapping, videos: tuple[VideoNote, ...]):
+def _sub_label(mapping: TopicMapping, slug: str) -> str:
+    if not slug:
+        return ""
+    for sub in mapping.subtopics:
+        if sub.slug == slug:
+            return sub.title
+    return slug
+
+
+def _resolve(
+    mapping: TopicMapping,
+    videos: tuple[VideoNote, ...],
+    video_refs: tuple[Ref, ...] = (),
+):
     by_key: dict[str, VideoNote] = {}
     for video in videos:
         for key in video.keys:
@@ -67,21 +91,22 @@ def _resolve(mapping: TopicMapping, videos: tuple[VideoNote, ...]):
     assigned: list[_Assigned] = []
     missing: list[str] = []
     used: set[Path] = set()
-    for ref in mapping.videos:
-        video = by_key.get(ref)
+
+    def take(value: str, sub_label: str = "") -> None:
+        video = by_key.get(value)
         if video is None:
-            missing.append(ref)
+            missing.append(value)
         elif video.path not in used:
             used.add(video.path)
-            assigned.append(_Assigned(video))
+            assigned.append(_Assigned(video, sub_label))
+
+    for ref in mapping.videos:
+        take(ref)
     for sub in mapping.subtopics:
         for ref in sub.videos:
-            video = by_key.get(ref)
-            if video is None:
-                missing.append(ref)
-            elif video.path not in used:
-                used.add(video.path)
-                assigned.append(_Assigned(video, sub))
+            take(ref, sub.title)
+    for ref in video_refs:
+        take(ref.value, _sub_label(mapping, ref.sub))
     return assigned, missing, used
 
 
@@ -99,26 +124,46 @@ def _conflicts(mapping: TopicMapping, assigned: list[_Assigned]) -> tuple[dict, 
     return tuple(result)
 
 
+def _material_groups(materials: tuple[Material, ...]) -> list[tuple[str, list[Material]]]:
+    groups: dict[str, list[Material]] = {}
+    for item in materials:
+        groups.setdefault(item.group, []).append(item)
+    # 平铺文件（group 为空）排在最前，其余按组名排序；组内保持 rel 顺序。
+    return [(name, groups[name]) for name in sorted(groups, key=lambda name: (name != "", name))]
+
+
 def render_topic(
     mapping: TopicMapping,
     videos: tuple[VideoNote, ...],
     theme_pages: dict[str, Path],
     *,
     other_referenced: frozenset[str] = frozenset(),
+    generated_dir: Path | None = None,
+    materials: tuple[Material, ...] = (),
+    file_refs: tuple[ResolvedFileRef, ...] = (),
+    link_refs: tuple[Ref, ...] = (),
+    video_refs: tuple[Ref, ...] = (),
 ) -> RenderResult:
-    from_dir = mapping.path.parent.parent / "_generated"
-    assigned, missing_videos, used = _resolve(mapping, videos)
+    from_dir = (
+        Path(generated_dir)
+        if generated_dir is not None
+        else mapping.path.parent.parent / "_generated"
+    )
+    assigned, missing_videos, used = _resolve(mapping, videos, video_refs)
     missing_themes = tuple(theme for theme in mapping.themes if theme not in theme_pages)
     conflicts = _conflicts(mapping, assigned)
 
     lines: list[str] = [
         f"# {mapping.title} · 素材索引",
         "",
-        f"> 自动生成，勿手改。来源：topics/{mapping.slug}/mapping.toml",
-        "",
-        "## 论文主题页",
-        "",
+        f"> 自动生成，勿手改。来源：{_relative(mapping.path, from_dir)}",
     ]
+    index_path = mapping.path.parent / INDEX_FILENAME
+    if index_path.is_file():
+        lines.append(f"> 学习路线：{_link('index.md', index_path, from_dir)}")
+    lines.append("")
+
+    lines.extend(["## 论文主题页", ""])
     if mapping.themes:
         for theme in mapping.themes:
             page = theme_pages.get(theme)
@@ -138,16 +183,63 @@ def render_topic(
                 detail.append(f"时长 {duration}")
             if item.video.author:
                 detail.append(item.video.author)
-            if item.subtopic is not None:
-                detail.append(f"子题：{item.subtopic.title}")
+            if item.sub_label:
+                detail.append(f"子题：{item.sub_label}")
             link = _link(item.video.title, item.video.path, from_dir)
             lines.append(" · ".join([f"- {link}", *detail]))
     else:
         lines.append("- 暂无已归类视频。")
 
+    scanned_paths = {item.path.resolve() for item in materials}
+    ok_refs: list[ResolvedFileRef] = []
+    missing_files: list[str] = []
+    outside_files: list[str] = []
+    for item in file_refs:
+        if item.status == "missing":
+            missing_files.append(item.ref.value)
+        elif item.status == "outside":
+            outside_files.append(item.ref.value)
+        elif item.path is not None and item.path.resolve() not in scanned_paths:
+            ok_refs.append(item)
+
+    material_count = len(materials) + len(ok_refs)
+    lines.extend(["", f"## 资料（{material_count}）", ""])
+    if material_count:
+        block: list[str] = []
+        for group, items in _material_groups(materials):
+            if group:
+                if block and block[-1] != "":
+                    block.append("")
+                block.extend([f"### {group}", ""])
+            for item in items:
+                block.append(f"- {_link(item.name, item.path, from_dir)}")
+        while block and block[-1] == "":
+            block.pop()
+        if block:
+            lines.extend(block)
+        if ok_refs and block:
+            lines.append("")
+        for item in ok_refs:
+            assert item.path is not None
+            detail: list[str] = []
+            if item.ref.sub:
+                detail.append(f"子题：{_sub_label(mapping, item.ref.sub)}")
+            link = _link(item.ref.title or item.path.name, item.path, from_dir)
+            lines.append(" · ".join([f"- {link}", *detail]))
+    else:
+        lines.append("- 暂无资料。")
+
+    lines.extend(["", f"## 链接（{len(link_refs)}）", ""])
+    if link_refs:
+        for ref in link_refs:
+            lines.append(f"- {_external_link(ref.title or ref.value, ref.value)}")
+    else:
+        lines.append("- 暂无链接。")
+
     own = set(mapping.videos)
     for sub in mapping.subtopics:
         own.update(sub.videos)
+    own.update(ref.value for ref in video_refs)
     excluded = own | set(other_referenced)
     unfiled = sorted(
         (
@@ -171,6 +263,10 @@ def render_topic(
         report.append(f"- 缺失主题页：{theme}")
     for item in conflicts:
         report.append(f"- 冲突：{item['message']}")
+    for ref in missing_files:
+        report.append(f"- 缺失文件引用：{ref}")
+    for ref in outside_files:
+        report.append(f"- 文件在 vault 之外，未链接：{ref}")
     if report:
         lines.extend(["", "## 报告", "", *report])
 
@@ -180,6 +276,9 @@ def render_topic(
         text="\n".join(lines),
         missing_videos=tuple(missing_videos),
         missing_themes=missing_themes,
+        missing_files=tuple(missing_files),
+        outside_files=tuple(outside_files),
         conflicts=conflicts,
         video_count=len(assigned),
+        material_count=material_count,
     )
