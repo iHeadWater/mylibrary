@@ -149,6 +149,28 @@ def test_fix_downloads_only_items_with_a_doi(monkeypatch, capsys):
     assert rc == 0
     assert seen == [("10.1/b", True, True)]
 
+
+def test_fix_skips_items_marked_pdf_unavailable(monkeypatch, capsys):
+    """A diagnosed paywall is not retried: it only feeds the publisher's WAF."""
+    blocked = _item("C", "paywalled", "2026-12-01", "10.1/c")
+    blocked["data"]["extra"] = "citationKey: X2026\nPDF: 不可用（AMS 需购买）"
+    monkeypatch.setattr(
+        missing_pdfs, "get_zotero_client",
+        lambda: _fake_zot([blocked], {}),
+    )
+    called = []
+    monkeypatch.setattr(
+        missing_pdfs, "download_paper",
+        lambda **kw: called.append(kw) or 0,
+    )
+
+    rc = missing_pdfs.main(["--fix"])
+
+    assert rc == 0
+    assert called == []
+    assert "PDF: 不可用" in capsys.readouterr().err
+
+
 def test_download_paper_cli_dispatches_missing_pdf(monkeypatch):
     """``--missing-pdf`` stays one entry point, not a second script."""
     import importlib.util

@@ -9,11 +9,11 @@
 
 ```text
 uv run python scripts/download_paper.py --doi <DOI> [--sync]
-  → 脚本用 Playwright 启动本机 Chrome（无头优先）
+  → 脚本用本机 Chrome（默认无头；ScienceDirect / sciengine / AMS / --cnki 直接有头）
   → 解析 DOI → 按出版商路由
-  → 处理验证/机构登录(需要时由人点一次)
+  → 处理验证/机构登录(需要时由人点一次；付费墙方案等最长 300 秒)
   → 触发 PDF 下载
-  → 校验 PDF 大小与头部
+  → 校验 PDF 大小与头部（只有 2 页 preview 不算全文）
   → [--sync] 拷贝到 GDrive 并写入 Zotero
 ```
 
@@ -62,8 +62,10 @@ uv run python scripts/download_paper.py --setup-check
 |---|---|
 | 开放获取（arXiv、Copernicus 等） | 1–3 秒 |
 | 付费墙，不需要人操作 | 10–20 秒 |
-| 付费墙，要你点验证或登录 | 30–60 秒，取决于你点多快 |
+| 付费墙，要你点验证或登录 | 30–60 秒，取决于你点多快；有头流程的验证等待上限为 **300 秒**（`HEADED_CHALLENGE_TIMEOUT_S`） |
 | 再加 `--sync` | 多 3–10 秒（PDF 要拷进 Google Drive） |
+
+认证失败不会自动反复重试：遇到 WAF 拦截页、无权限购买页会立即停止本次尝试并提示原因（见下文各出版商一节与「失败模式」）。
 
 ### 文件最后在哪
 
@@ -135,9 +137,18 @@ uv run python scripts/download_paper.py --doi <doi> --resolve-only   # 仅查元
 脚本按 DOI 前缀自动路由到对应出版商流程，内置 **stealth Chrome 启动器**
 （真实 Chrome 内核 + 剥离自动化标记）。首次使用需 `uv run playwright install chromium`。
 
-**无头优先**：第一次尝试不弹窗，脚本以 headless 模式静默运行。
+**默认无头优先**：第一次尝试不弹窗，脚本以 headless 模式静默运行。
 **无头只要失败，就会用可见窗口重试一次**——不要求先看到验证（ScienceDirect 在无头下会直接
 `ERR_ABORTED`，却根本不弹验证）。
+
+**直接有头的四类**（`HEADED_ONLY_PREFIXES` + `--cnki`，不做无头尝试，一上来就开可见窗口）：
+
+| 前缀 / 模式 | 原因 |
+|---|---|
+| `10.1016`（ScienceDirect） | 无头必 `ERR_ABORTED`，且必须人点验证 |
+| `10.3724`（sciengine / 部分中文刊） | 无头直接 403 |
+| `10.1175`（AMS） | 前置 AWS WAF 图片点选验证，无头尝试只是多一轮请求、加重 WAF 评分；且 AMS 优先用干净的 stealth profile（`STEALTH_FIRST_PREFIXES`，见下文 AMS 一节） |
+| `--cnki` | 知网登录态会话必须有窗口（校内 IP 自动登录时验证会自行通过） |
 
 对于**没有专用 flow** 的前缀，进入通用流程前还有一次验证检查：15 秒内
 （`HEADLESS_CHALLENGE_GRACE_S`）没能通过就提前升级。有专用 flow 的前缀
@@ -154,10 +165,11 @@ uv run python scripts/download_paper.py --doi <doi> --resolve-only   # 仅查元
 
 你**只需点验证**：出现几次就点几次，点完不用回终端，脚本会自动续上下载。
 
-**直接有头的两家**：`10.1016`（ScienceDirect，无头必 `ERR_ABORTED`，且必须人点验证）
-和 `10.3724`（sciengine，无头直接 403）不做无头尝试，一上来就开可见窗口。
-
 其他出版社如果无头失败（但没有弹出验证），脚本同样会用可见窗口重试一次，只是不会要求你点验证。
+
+**但有些失败不要重试**：遇到 CloudFront/WAF 硬拦截页（`403 ERROR / Request blocked`）、
+明确的「需购买/无权限」页、或只给 `/previewpdf/` 2 页样张时，脚本会立即停止本次尝试并提示原因；
+继续重试只会把 WAF 评分推高（详见「失败模式」）。
 
 **方式二：agent + Playwright MCP 浏览器**（脚本无法覆盖的出版商或需人工登录时）
 
@@ -238,13 +250,13 @@ HTTP 200
 | **Nature** | 机构 | WAYF → 机构 SSO → 点击 "Download PDF" |
 | **Wiley** | 任意 | `pdfdirect?download=true` URL 触发原生下载 |
 | **AGU** | 任意 | 同 Wiley（`agupubs.onlinelibrary.wiley.com`） |
-| **AMS** | 机构/IP | aop→published redirect → `context.request` 取 PDF 字节 |
+| **AMS** | 机构/IP | `/doi/<doi>` 跳文章页（期刊代码与 DOI 前缀不同，如 `jhm`→`hydr`）→ 页面 PDF 候选 → `context.request`；`/previewpdf/` 仅 2 页样张不算全文，无权限或 WAF 拦截立即停 |
 | **Elsevier (ScienceDirect)** | SSO 自动识别 | 导航 → "View PDF" → 新标签页(可能经安全校验)→ 同源 `<a download>` 锚点 → 原生下载 |
 | **Copernicus (ESSD 等)** | 开放获取 | 直链 `curl -L` 下载(静态 PDF 锚点无效) |
 | **science.org** | 开放获取 | curl 两步法优先；被 Cloudflare 拦截时回退浏览器（无头优先） |
 | **SSRN** | 免费下载 | 浏览器访问摘要页 → 无头优先，必要时弹窗过一次验证 → 点击下载 |
 | **其他（未列出的前缀）** | 视出版社 | 通用 flow：读 `citation_pdf_url` / PDF 锚点 → 导航触发下载 |
-| **中文期刊（CNKI DOI）** | 站点公开 PDF | Crossref 无记录 → `chndoi.org` 解析页 + 刊社 `citation_*` → 打开刊社文章页取 PDF；定位不到时用 `--landing-url` / `--pdf-url` |
+| **中文期刊（CNKI DOI）** | 站点公开 PDF 或 CNKI 登录会话 | Crossref 无记录 → `chndoi.org` 解析页 + 刊社 `citation_*` → 打开刊社文章页取 PDF；定位不到时用 `--landing-url` / `--pdf-url`；知网独家刊用 `--cnki` 走已登录会话 |
 
 ## 工作原理
 
@@ -299,6 +311,57 @@ Copernicus 偶有慢速/超时——curl 中断用 `wget -c` 续传，或 Python
 ### AMS
 
 stealth 指纹过掉验证页后，用 `page.context.request.get(downloadpdf_url)`（带文章页 Referer，cookie 自动共享）直接取 PDF 字节。**不要**用 `expect_download` + `save_as`——下载触发后页面立即关闭，save 会竞速失败（TargetClosedError）。
+
+入口与候选顺序：
+
+- **入口是 `/doi/<doi>`**，让 AMS 自己跳到文章页：URL 路径里的期刊代码**不是** DOI 前缀
+  （DOI 的 `jhm` 在路径里是 `hydr`，`aes`→`aies` 等同理），手工拼 `/view/journals/<DOI前缀>/…`
+  会 404。跳转后等页面真正落到 `/view/journals/` 再解析卷期、页面 PDF 链接；
+- 候选顺序：**页面上的 `downloadpdf` 链接 → 页面提供的其它 PDF 候选（`citation_pdf_url`、
+  `rel=alternate`、`*.pdf`、Download PDF 链接）→ 已发表卷期路径（有 vol/issue 时）→ `aop` 路径
+  （`/aop/<id>.pdf` 等变体）**；
+- aop（录用未编排）论文没有卷期：旧版本会直接报 `cannot determine downloadpdf URL` 放弃，现在按上述
+  `aop` 变体兜底；
+- AMS 路径**区分大小写**（文章页用 `JHM-D-25-0219.1`），DOI 不区分，所以原样/全大写/全小写都试；
+- 探测到 404 就跳过该候选，不再为它白等一次下载超时；
+- 返回 200 但正文是 `Get Access` / `purchase` / `subscribe` 之类页面时，**判定为无权限并立即停止**，
+  不再逐个候选空跑；
+- AMS 前置的是 **AWS WAF 图片点选验证**（标题可能被本地化成「我们需要确认您是人类」），
+  `challenge_pending` 现已识别这类标题；等候时间与其他有头流程一致（`HEADED_CHALLENGE_TIMEOUT_S`，
+  300 秒），超时会明确报「人机验证未通过」而不是继续去抓验证页。
+
+所以 AMS 失败时先看日志是哪一类：
+
+| 日志 | 含义 | 怎么办 |
+|---|---|---|
+| `AMS: 404 ...` | 该候选 URL 不存在（多为期刊代码猜错或路径改版） | 现版本先走 `/doi/<doi>` 让站点自己跳到文章页，404 只作兜底 |
+| 无访问权限（购买/登录页） | 订阅不含该刊 | 换来源；重试无意义 |
+| `AMS: 无全文权限（页面只提供 2 页 preview，需购买；不挂预览件）` | 站点只给 `/previewpdf/` 的 2 页样张，全文要购买 | 条目只留元数据；若已在 `extra` 写 `PDF: 不可用` 则 `--missing-pdf --fix` 会跳过；**不要**把预览件当论文 PDF 挂上，也不要重试 |
+| 人机验证未通过 | 300 秒内没人点图片 | 重跑一次，在弹出窗口里点选 |
+| `⛔ CloudFront 拦截页（403 Request blocked）` | **不是权限问题**：站点按机器人评分把本会话拒了 | 停手，等几分钟到十几分钟再试一次；本版本 AMS 已自动优先 stealth profile（见下） |
+
+最后这条值得单独说：AMS 在 CloudFront + AWS WAF 后面，连续自动化请求会被判成机器人并整体
+封掉一段时间——此时连验证页都打不开，只会返回 `403 ERROR / Request blocked`。旧版本会把这种
+页面当成普通失败，继续遍历其余候选、再跑一遍无头/有头流程，**每轮 15~25 个请求**，等于一边被
+封一边加重。现在 `waf_blocked()` / `page_blocked()` 一旦识别到拦截页就立即结束本次尝试并提示等待。
+配套地，AMS 已列入"直接有头"（`HEADED_ONLY_PREFIXES`），不再白跑一轮无头。
+
+**被标记的是 profile，不只是 IP**：实测 MCP profile 连续拿到 403 时，stealth profile 仍能正常
+过验证并打开文章页——WAF 记住了该浏览器 profile 的指纹/cookie。所以 `10.1175` 列入
+`STEALTH_FIRST_PREFIXES`，AMS 优先用干净的 stealth profile。（换 profile 只解决「被封」，
+不解决「无权限」：无订阅时站点仍只给 2 页 preview，见上表。）
+
+**排查顺序**：先看是 404、无权限页还是拦截页；拦截页就等，别的重试只会延长封锁。
+
+另外两点：
+
+- **`/previewpdf/` 不是全文**：AMS 对无订阅的读者给 2 页样张。旧版会直接把它当论文 PDF
+  挂到 Zotero（2 页、8 MB 也能通过 `%PDF-` 校验），下游精读会读到残篇。现在预览地址单独归类，
+  只在没有全文候选时作为「无权限」信号：抛 `_NoAccess` 并提示需购买。
+- **已判断无权限的条目前不会再被 `--missing-pdf --fix` 重试**：代码不会自动写这个标记，需要你在
+  条目的 `extra` 里手工加一行 `PDF: 不可用（原因）`。普通的 `--missing-pdf` / `--verify` 扫描仍会
+  列出它（所以你看得到这个缺口），但 `--missing-pdf --fix` 会自动跳过并提示；删掉该行即可重新尝试。
+  这是为了不再对已拒绝的出版商反复发请求——重复请求会把会话直接推进 CloudFront 的硬封锁。
 
 ### science.org
 
@@ -399,14 +462,71 @@ uv run python scripts/download_paper.py --doi <中文DOI> --pdf-url https://<xxx
 
 - 页面编码依次回退：`Content-Type` → `<meta charset>` → UTF-8 → `gb18030`，老刊的 GBK 页可读；
 - 滑块/验证页（标题含 `安全验证`、`拖动滑块`）按挑战页处理，沿用无头→有头的升级逻辑；
-- 自动路径下 Zotero 条目为 `journalArticle`、`language=zh`，中文作者写成 `family=全名, given=""`，
+- 自动路径下 Zotero 条目为 `journalArticle`、`language=zh`（题名含中文时 `paper_to_zotero`
+  写 `zh`；`--add-from-pdf` 的 CJK 题名写 `zh-CN`），中文作者写成 `family=全名, given=""`，
   卷期页与中文刊名取自刊社页面。
-- **手工兜底同样带着元数据入库**：`download_paper` 把已解析的记录经环境变量
-  `source_meta` 直接传给进程内的 `zotero_sync`，所以 `--landing-url` 解析出的
-  刊名/卷/期/页不会丢。早期版本会重解析一次，导致这条路径只挂上 PDF、卷期页缺失，已修。
+- **手工兜底同样带着元数据入库**：`download_paper` 把已解析的记录直接传给进程内的
+  `zotero_sync`（单独跑 CLI 时仍可用环境变量 `MYLIBRARY_SOURCE_META`），所以 `--landing-url`
+  解析出的刊名/卷/期/页不会丢。早期版本会重解析一次，导致这条路径只挂上 PDF、卷期页缺失，已修。
 
 `--sync` 的两个条目冲突开关也可直接透传（此前只能手工跑 `zotero_sync`）：
 `--replace`（同名附件内容不同时覆盖）与 `--skip-existing`（DOI 已存在则整篇跳过）。
+
+#### `--cnki`：走已登录的知网会话
+
+校内 IP（或已登录的机构账号）下，`--cnki` 用浏览器读取文章页 `#pdfDown` 的下载直链并取 PDF
+（点按钮只是拿不到直链时的兜底）：
+
+```bash
+uv run python scripts/download_paper.py --doi 10.13243/j.cnki.slxb.2013.01.012 --cnki --sync
+```
+
+实现上**不是**等「download 事件」——知网把文件交给新窗口，Playwright 永远等不到那个事件
+（历史版本由此稳定超时 120 秒）。正确做法是读 `#pdfDown` 的 `href`：它本身就是带一次性
+令牌的 `bar.cnki.net/bar/download/order` 直链，用同源 cookie 的 `context.request` 取一次，
+网关会 302 到 `docdown.cnki.net` 并返回 PDF 字节。令牌是页面水合后才签发的，所以先等页面
+稳定、读不到 PDF 时重读 href 再试（最多 3 次），全部失败才回落到旧的点击路径。
+
+失败时脚本会用 `cnki_hosts_hint()` 对比系统解析与 AliDNS，若下载网关被解析到错误节点就打印
+可粘贴的 hosts 行——这种故障的表现是「页面正常、点下去没反应」。
+
+**不知道中文 DOI 时不要用 `--title` 猜。** Crossref 没有 CNKI 记录，标题检索会把中文题名
+配到毫不相干的英文/旧文献（实测把一篇 2013 年《水利学报》论文配到了 1995 年《物理学报》）。
+现在标题匹配遇到「归一化后为空」的查询或零重合候选会**拒绝**并列出候选，提示改用 `--doi`。
+确认 CNKI DOI 的办法是按刊期逐条比对 chndoi 解析页的题名，或直接看知网条目页底部的 DOI。
+
+### 没有 DOI / arXiv 号的 PDF（实验室报告、公司 PDF）
+
+有些来源只发一份 PDF：实验室技术报告（`AGL-TR-*`）、OpenAI 报告、alphaXiv 独家预印本。
+它们没有标识符可解析，`--add-from-pdf` 直接从 PDF 本身取题名，其余字段由你显式给出：
+
+```bash
+uv run python scripts/download_paper.py --add-from-pdf report.pdf \
+    --pdf-title "GPT-6 as a Universal Foundation Model for Protein Biology" \
+    --pdf-authors "Masatoshi Uehara;Edward Zhou" --pdf-date 2026-11-24 \
+    --pdf-item-type report --pdf-institution "OpenAI" \
+    --pdf-source-url https://cdn.openai.com/pdf/....pdf
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--pdf-title` | 题名；省略则读 PDF 的 `/Title`，再退到首页首行 |
+| `--pdf-authors` | 分号分隔，按**单字段姓名**存储（中文/联合署名不会被拆错） |
+| `--pdf-item-type` | `report`（默认）/ `preprint` / `journalArticle` / … |
+| `--pdf-date` / `--pdf-venue` / `--pdf-abstract` | 日期、来源（repository/journal/publisher）、摘要 |
+| `--pdf-institution` / `--pdf-report-number` | 报告类条目的机构与编号 |
+| `--pdf-tags` | 分号分隔标签 |
+| `--pdf-filename` / `--pdf-source-url` | GDrive 文件名、条目上记录的来源 URL |
+| `--pdf-allow-duplicate` | 同名条目已存在时仍新建。用于库里已有同名 `blogPost`（从项目页存下来的）而真正要存的是论文本身 |
+| `--dry-run` | 只解析，不写 Zotero、不拷文件 |
+
+行为约定：PDF 拷进 `GDRIVE_PAPERS_PATH` 并建 `linked_file` 附件（与 DOI 条目一致，Zotero
+只存指针）；按**题名全等**去重，重跑报 `already in Zotero as <KEY>`；题名含中日韩字符时
+自动写 `language=zh-CN`；文件名由题名生成，纯中文题名退化为 `paper-<hash>.pdf` 以保证
+跨系统可用。读不出题名时报错要求 `--pdf-title`，不会存占位标题。
+
+若同名条目是别的东西（例如项目页存下来的 `blogPost`），默认去重会命中它而不会建论文条目；
+这时加 `--pdf-allow-duplicate` 新建正确类型的条目。
 
 ### SSRN
 
@@ -425,7 +545,7 @@ SSRN 预印本免费下载。Cloudflare 挑战在 MCP 浏览器 profile 下自�
 | 裸 Playwright Chromium 反复被 Cloudflare 拦 | `navigator.webdriver` 指纹暴露；用 stealth 启动器（`channel="chrome"` + 去 automation 标记） |
 | `context.request` 拉 ScienceDirect 签名 PDF | assets CDN 对非浏览器 TLS 指纹返回 403（AMS 可用，SD 不可用） |
 | main.pdf URL 一出现就注入锚点 | 二次重定向会摧毁执行上下文——先等 URL 稳定 |
-| 浏览器上下文长时间运行后崩溃 | 约 8 次导航后 stealth temp profile 不稳定；用 MCP profile（脚本已自动优先） |
+| 浏览器上下文长时间运行后崩溃 | 约 8 次导航后 stealth temp profile 不稳定；用 MCP profile（脚本默认优先；例外：`10.1175` AMS 优先 stealth，见 AMS 一节） |
 | science.org 浏览器报 `ERR_TOO_MANY_REDIRECTS` | 旧版无头浏览器被 bot 检测拦下；curl 两步法优先，失败时脚本回退到**真实 Chrome**（导航到 `/doi/pdf/` 触发下载），已实测可用 |
 
 ## 命令参考
@@ -439,6 +559,26 @@ uv run python scripts/download_paper.py --doi <doi> --resolve-only   # 仅查元
 # 中文期刊（CNKI DOI）解析不到刊社站点时手工指定
 uv run python scripts/download_paper.py --doi <doi> --landing-url <文章页> [--sync]
 uv run python scripts/download_paper.py --doi <doi> --pdf-url <PDF 直链> [--sync]
+
+# 知网独家刊、已登录机构会话（校内 IP 自动登录即可）
+uv run python scripts/download_paper.py --doi <CNKI doi> --cnki --sync
+
+# 没有 DOI / arXiv 号的 PDF：从文件本身取题名，其余字段手给
+uv run python scripts/download_paper.py --add-from-pdf <file.pdf> \
+    [--pdf-title T] [--pdf-authors "A;B"] [--pdf-date D] [--pdf-item-type report] \
+    [--pdf-venue V] [--pdf-institution I] [--pdf-report-number N] \
+    [--pdf-tags "a;b"] [--pdf-filename F] [--pdf-source-url U] \
+    [--pdf-allow-duplicate] [--dry-run]
+
+# 补全缺口：扫描最近入库但没有可读 PDF 的条目；--fix 会对有 DOI 的条目重跑下载
+uv run python scripts/download_paper.py --missing-pdf [--since YYYY-MM-DD] [--limit N] [--json] [--verify]
+uv run python scripts/download_paper.py --missing-pdf --fix [--cnki]
+
+# 本地已有 PDF，只挂到已有条目（不下载）；用于手工补上缺的 PDF
+uv run python scripts/download_paper.py --attach <file.pdf> --doi <doi> [--replace]
+
+# 批量清单：每行一个 DOI / arXiv id / 标题（裸 arXiv 号，不要写 10.48550/arXiv.*）
+uv run python scripts/download_paper.py --batch <list.txt> --sync
 
 # --sync 的条目冲突开关（透传给 zotero_sync）
 uv run python scripts/download_paper.py --doi <doi> --sync --replace         # 覆盖同名但内容不同的附件
@@ -475,6 +615,15 @@ uv run python -m hydrolitagent.literature.download_pdf verify <pdf>
 | Zotero 同步失败 | 凭据/网络/GDrive 拷贝问题 | 脚本打印 `PDF saved at ...; Zotero sync failed` 并返回退出码 3；单独重跑 `python -m hydrolitagent.literature.zotero_sync <pdf> <doi>` |
 | 浏览器流程崩溃 | 流程内部异常 | 退出码 1，只打印一行 `FAILED: browser flow crashed (...)`，不再吐 traceback |
 | ScienceDirect 签名 URL 重导航后跳回文章页 | 签名 URL 一次性 | 回文章页重点 "View PDF" 获取新 URL |
+| `--cnki` 报「下载失败 Timeout」 | 知网把文件交给新窗口，等不到 download 事件；或页面上的下载令牌已过期 | 现版本改为读 `#pdfDown` 的 href 直取（重试 3 次），仍失败说明会话未登录——先在浏览器登录学校账号再重跑 |
+| `--cnki` 报「安全验证未通过」 | 知网滑块未过 | 在弹出窗口里拖一次滑块，程序会自行续跑 |
+| `--title` 把中文题名配到了无关文献 | Crossref 没有 CNKI 记录，且旧归一化把非拉丁字符抹成空串 | 现版本拒绝空键/零重合的匹配并列出候选；改用 `--doi`（CNKI DOI 可用 chndoi 解析页核对） |
+| `--add-from-pdf` 报「could not read a title」 | PDF 无 `/Title`、首页也取不到文本（纯扫描件） | 补 `--pdf-title`（扫描件没有文本层，题名只能手给） |
+| `--add-from-pdf` 报 `already in Zotero as <KEY>`，但那个条目是 `blogPost` 之类不是论文 | 标题去重命中了项目页/博客存档的同名条目 | 加 `--pdf-allow-duplicate` 新建论文条目（旧条目按需清理） |
+| AMS 日志 `只有 2 页 preview，需购买` / 附件只有 2 页 | 无订阅时只拿到 `/previewpdf/` 样张，不是全文 | 条目保持元数据；在 `extra` 写 `PDF: 不可用（原因）`，以后 `--missing-pdf --fix` 会自动跳过；不要反复重试 |
+| `--missing-pdf --fix` 报 `SKIP ... PDF marked unavailable` | 条目的 `extra` 里有 `PDF: 不可用` 行 | 这是有意的跳过：确认要重试时删掉该行即可；普通 `--missing-pdf` 扫描仍会列出该条 |
+| `⛔ WAF/CDN 拦截（HTTP 403）` / 页面是 `403 ERROR Request blocked` | 站点（AMS 等 CloudFront+WAF 站点）按机器人评分封了本会话，不是没权限 | 停手等几分钟到十几分钟；连续重跑只会延长封锁。现版本识别到拦截页会立即结束本次尝试；AMS 还会自动优先 stealth profile（`STEALTH_FIRST_PREFIXES`） |
+| 同一篇反复失败、日志里 403 与验证页交替出现 | 连续自动化请求把 WAF 评分推高（profile 会被标记） | 一次可见尝试即可；失败就等，不要在同一分钟内重试 |
 | `拒绝不安全地址：拒绝非公网地址：<域名> -> 198.18.0.x` | 本机代理开了 fake-IP 模式，所有域名都被解析到基准测试网段（RFC 2544 / RFC 5180） | 升级到识别 `198.18.0.0/15` 与 `2001:2::/48` 的版本——全部解析结果都落在该网段时放行，混入真实私网地址仍然拒绝；或临时关掉 fake-IP |
 | `ITEM_NOT_FOUND`（条目刚建好） | `--sync` 写的是 Web API，Desktop 尚未同步 | 在 Zotero 里点一次同步，见上文「`--sync` 之后还要等 Desktop 同步」 |
 | `PermissionError 13` 写 GDrive 失败（`--sync` 退出码 3，文字里 `code 4`），或命令长时间无输出像卡死 | 进程被降为 Low 完整性（Windows 沙箱给工作区打了标签），写不了仓库外目录 | 跑 `uv run hydrolitagent paths --check`，按[环境排障](../getting-started/troubleshooting.md)修复 |
