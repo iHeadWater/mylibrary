@@ -44,7 +44,9 @@ switch on URL pattern → follow publisher-specific steps → save PDF.
 
 `scripts/download_paper.py` packages every publisher flow below into one command.
 It prefers the **MCP browser profile** (stable, rich cookies) and falls back to the
-stealth temp profile when MCP is unavailable. Try this first; fall back to the
+stealth temp profile when MCP is unavailable. Exception: `10.1175` (AMS) prefers the
+stealth profile first (`STEALTH_FIRST_PREFIXES`) — WAF can flag the MCP profile so it
+keeps getting 403 while stealth still passes. Try this first; fall back to the
 MCP-browser phases only when it can't run.
 
 ```bash
@@ -69,21 +71,24 @@ uv run python scripts/download_paper.py --missing-pdf --since 2026-11-25
 uv run python scripts/download_paper.py --missing-pdf --json --verify   # 顺带 pypdf 校验
 
 # 对缺 PDF 且有 DOI 的条目直接跑下载（会真实写入 GDrive/Zotero）
+# 已判定无权限的条目：在 Zotero 条目 extra 里写一行 `PDF: 不可用（原因）`，
+# --fix 会自动跳过（普通扫描仍会列出；删掉该行即可重试）
 uv run python scripts/download_paper.py --missing-pdf --since 2026-11-25 --fix
 
 # 本地已有 PDF，只想挂附件（不下载）
 uv run python scripts/download_paper.py --attach path/to.pdf --doi <doi>
 
-# 批量清单：每行一个 DOI / arXiv id / 标题
+# 批量清单：每行一个 DOI / 裸 arXiv id（`2611.15488`，不要写 10.48550/arXiv.*）/ 标题
 uv run python scripts/download_paper.py --batch list.txt --sync
 
-# 知网独家收录的中文刊：走已登录机构会话，点文章页的 PDF 下载按钮
+# 知网独家收录的中文刊：走已登录机构会话（读 #pdfDown href 直取，失败才点按钮）
 uv run python scripts/download_paper.py --doi <cnki-doi> --cnki
 
-# 没有 DOI / arXiv 号的 PDF（实验室报告、公司 PDF）：按题名去重后入库
+# 没有 DOI / arXiv 号的 PDF（实验室报告、公司 PDF）：按题名去重后入库；
+# 同名条目是 blogPost 之类非论文时加 --pdf-allow-duplicate 强制新建
 uv run python scripts/download_paper.py --add-from-pdf report.pdf \
     --pdf-title "..." --pdf-authors "A;B" --pdf-item-type report \
-    --pdf-institution "OpenAI" [--pdf-source-url <URL>] [--dry-run]
+    --pdf-institution "OpenAI" [--pdf-source-url <URL>] [--pdf-allow-duplicate] [--dry-run]
 ```
 
 退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
@@ -96,14 +101,16 @@ uv run python scripts/download_paper.py --add-from-pdf report.pdf \
   `linked_file → attachments:<file>.pdf`、PDF 已在 `GDRIVE_PAPERS_PATH`(= Zotero Desktop 的 Linked Attachment Base Directory)。
 
 Routing: `10.5194` Copernicus → curl · `10.1126` science.org → curl two-step，失败回退浏览器 ·
-`10.1016` → SD flow（**直接有头**） · `10.1029`/`10.1002` → Wiley pdfdirect · `10.1175` → AMS ·
+`10.1016` → SD flow（**直接有头**） · `10.1029`/`10.1002` → Wiley pdfdirect · `10.1175` → AMS
+（**直接有头**，stealth 优先；`/doi/<doi>` 跳文章页后取页面 PDF 候选；`/previewpdf/` 仅 2 页样张不算全文） ·
 `10.1038` → Nature · `10.2139` → SSRN · `10.3724` → sciengine：**有头**，点页面上的
 「预览PDF」，记录 `application/pdf` 响应的 URL 再用上下文回取（等控件渲染 20s、最多等 300s、
 回取限 180s、45s 无反应再点一次）·
 else → 通用 flow（先试响应捕获，再试 `citation_pdf_url` / PDF 锚点 → 导航下载）。
 
-脚本优先用**无头**浏览器；**无头只要失败就用可见窗口重试一次**（不要求先看到验证，
-ScienceDirect 无头下直接 ERR_ABORTED 且不弹验证）。`10.1016` 与 `10.3724` **直接有头**。
+脚本默认**无头**；**无头失败就用可见窗口重试一次**（不要求先看到验证，
+ScienceDirect 无头下直接 ERR_ABORTED 且不弹验证）。**直接有头**：`10.1016`、`10.3724`、`10.1175`
+（AWS WAF 图片验证）与 `--cnki`。
 只有**没有专用 flow** 的前缀才做入口验证检查（`HEADLESS_CHALLENGE_GRACE_S`，默认 15s）；
 有专用 flow 的前缀不做入口预导航——第二次 `goto` 会打断它们的重定向链。
 
@@ -150,7 +157,7 @@ await browser.add_init_script(
 )
 ```
 
-Per-publisher script flows (all validated end-to-end; `10.1016` 与 `10.3724` 直接有头):
+Per-publisher script flows (all validated end-to-end; `10.1016`、`10.3724`、`10.1175` 直接有头):
 
 - **ScienceDirect**: `goto article → wait 2s 让工具栏加载 → 点文章自带的 "View PDF"（点不动才回退 goto pdfft） →
   poll until 'main.pdf' in URL → STABILIZE URL (poll until unchanged ×2 — secondary
@@ -158,11 +165,18 @@ Per-publisher script flows (all validated end-to-end; `10.1016` 与 `10.3724` �
   save_as`. Details below in Phase 1 / Failure table.
 - **Wiley/AGU**: wrap `goto pdfdirect?download=true` in `expect_download`; the goto itself
   throws ERR_ABORTED (navigation became the download) — catch and ignore it.
-- **AMS**: stealth fingerprint passes the verification page; visit the aop URL which
-  redirects to the published article (e.g., `aies/5/4/AIES-D-25-0069.1.xml`). Extract
-  vol/issue from the final URL, construct the downloadpdf path, then use
-  `page.context.request.get(downloadpdf_url, headers={'Referer': article_url})` to fetch
-  PDF bytes directly. Do NOT use `expect_download` + `save_as` — the page closes mid-save.
+- **AMS**: open `https://journals.ametsoc.org/doi/<doi>` — the site redirects to the
+  article page (`/view/journals/<code>/<vol>/<issue>/<id>.xml`). **The journal code in the
+  URL is not the DOI prefix** (`jhm` → `hydr`), so do not construct `/view/journals/<doi
+  prefix>/...` URLs. Harvest the page's PDF candidates (its `downloadpdf` link,
+  `citation_pdf_url`, `*.pdf`), then published vol/issue path, then `aop` variants; AMS paths
+  are case-sensitive, so try original/upper/lower. Use `page.context.request.get(pdf_url,
+  headers={'Referer': article_url})` to fetch PDF bytes directly; on 200 purchase page or
+  WAF block stop immediately (do not walk other candidates), on 404 skip the candidate.
+  **`/previewpdf/` is a 2-page sample, not the full article** — if only preview is
+  available, treat as no full-text entitlement (`_NoAccess`) and never attach it. Prefer the
+  stealth profile for 10.1175; do NOT use `expect_download` + `save_as` — the page closes
+  mid-save.
 - **SSRN**: Cloudflare auto-passes with MCP profile; visit abstract page, wait for challenge
   to clear, click the download button, save_as.
 - **Nature**: check `[data-test="entitlement-box-main"]` text first; if it contains
@@ -492,14 +506,16 @@ The script uses Zotero's portable `attachments:<filename>` scheme. Zotero resolv
 | `page.goto` to a `.pdf` direct link times out / `networkidle` never fires | Same PDF-viewer connection issue as ScienceDirect. Don't navigate — use `curl -L` on the PDF URL. |
 | **脚本浏览器反复弹人机验证（手动通过后下次导航又被拦）** | 自动化指纹被识别，不是 IP 封禁。用 stealth launcher（`channel="chrome"` + 去 `--enable-automation` + mask `webdriver`），见 Fast Path 节。 |
 | **ScienceDirect 锚点注入报 "Execution context was destroyed"** | main.pdf URL 出现后仍有二次重定向。先等 URL 连续两次轮询不变再注入锚点，并用 expect_download + 重试循环（×4, 间隔 6s）包裹。 |
-| **AMS `expect_download` + `save_as` 报 TargetClosedError** | 下载触发后页面即关闭，save 竞速失败。改用 `page.context.request.get(pdf_url, Referer=article)` 直接取字节（cookie 已共享，AMS 对此不设防）。 |
+| **AMS `expect_download` + `save_as` 报 TargetClosedError** | 下载触发后页面即关闭，save 竞速失败。改用 `page.context.request.get(pdf_url, Referer=article)` 直接取字节（cookie 已共享）。 |
+| **AMS 返回 `/previewpdf/` 的 2 页 PDF** | 站点只给无订阅读者的样张，不是全文。脚本现已单独识别并抛 `_NoAccess`；不要把它挂成论文附件，也不要反复重试。在条目 `extra` 写 `PDF: 不可用（原因）` 后 `--missing-pdf --fix` 会跳过。 |
+| **AMS `⛔ CloudFront 拦截页（403 Request blocked）`** | 被 WAF 按机器人评分封了，不是没权限；profile 会被记住。脚本识别拦截页会立即停手；`10.1175` 优先 stealth profile（`STEALTH_FIRST_PREFIXES`）。停手等几分钟再试，不要连跑。 |
 | **`context.request.get` 签名 main.pdf 返回 403（832KB 错误页）** | sciencedirectassets CDN 对非浏览器 TLS 指纹拦截。SD 必须走页面内锚点下载；context.request 只对 AMS 可用。 |
 | **pdfft goto 后 `expect_download` 超时** | pdfft 不触发下载事件——它进 security-verification → 签名 main.pdf 查看器。等 URL 变 main.pdf 后再注入锚点。 |
 | **脚本启动报 Playwright 浏览器缺失** | `uv run playwright install chromium`。之后仍优先 `channel="chrome"`（本机真 Chrome），失败再回退 bundled Chromium。 |
 | **机构访问在脚本浏览器中失效（显示 preview）** | 机构会话存在 MCP profile（`%LOCALAPPDATA%/ms-playwright-mcp/mcp-chrome-*`）或走 IP。先看 entitlement 文案；"is not available" = 机构不订阅该刊（如 Nature Reviews 系列），查 Unpaywall 后放弃或换 OA 副本，勿反复重试触发风控。 |
 | **arXiv 多作者条目作者被拆错** | 只有 `verify_pdf` 解析 PDF `/Author` 时才按 `;` 拆分（`build_item` 从 Crossref/arXiv 直接构造 creators，不受影响）。用 `paper_to_zotero.fetch_arxiv`（注意其 `authors` 是 `"First Last"` 字符串列表，非 dict）拼 creators 后走 `_create_zotero_item`。 |
-| **stealth profile 长时间运行后浏览器上下文崩溃** | 约 8 次以上导航后 stealth temp profile 不稳定（TargetClosedError 级联）。改用 MCP profile（`%LOCALAPPDATA%/ms-playwright-mcp/mcp-chrome-*`）；脚本已自动优先选 MCP。 |
-| **AMS aop URL 返回 403** | 文章已发表，aop 不再可用。重定向到 published URL（如 `aies/5/4/...`），从中提取 vol/issue 构造 downloadpdf 路径。脚本 `ams_flow()` 已处理。 |
+| **stealth profile 长时间运行后浏览器上下文崩溃** | 约 8 次以上导航后 stealth temp profile 不稳定（TargetClosedError 级联）。默认改用 MCP profile（`%LOCALAPPDATA%/ms-playwright-mcp/mcp-chrome-*`）；例外：`10.1175`（AMS）优先 stealth，因为被 WAF 标记的 MCP profile 会持续 403。 |
+| **AMS aop URL 返回 403** | 文章已发表，aop 不再可用。脚本从 `/doi/<doi>` 进入，让站点自己跳到 published URL（如 aies/5/4/...）并等 `page.url` 落到 `/view/journals/` 再解析。 |
 | **science.org 浏览器无限重定向** | 旧的裸 Chromium 会被 bot 检测拦成 ERR_TOO_MANY_REDIRECTS。curl 两步法仍是首选；失败时脚本回退到真实 Chrome + `expect_download`（2026-10-18 实测于 `10.1126/sciadv.aeb1692`）。 |
 
 ## Deterministic Patterns (for agents)
@@ -553,7 +569,8 @@ These are the ONLY patterns to use. Do not deviate.
 ```
 1. uv run python scripts/download_paper.py --doi <doi> [--sync]     # auto-routes by prefix
 2. 10.5194 → curl; 10.1126 → curl 失败回退浏览器; 10.1016 → SD flow（直接有头）;
-   10.1029/10.1002 → pdfdirect; 10.1175 → AMS context.request;
+   10.1029/10.1002 → pdfdirect; 10.1175 → AMS（直接有头，stealth 优先，`/doi/<doi>` → 页面
+   PDF 候选；`/previewpdf/` 仅 2 页样张不算全文）;
    10.1038 → Nature download-pdf click; 10.2139 → SSRN;
    10.3724 → sciengine（直接有头，点「预览PDF」并捕获 application/pdf 响应）;
    else → 通用 flow（响应捕获 → 候选 URL → anchor）
@@ -582,9 +599,16 @@ These are the ONLY patterns to use. Do not deviate.
    Pass the journal's own article page; citation_pdf_url is then used first:
    uv run python scripts/download_paper.py --doi <中文DOI> \
        --landing-url <journal article page> --sync
-3. Reruns are idempotent: "already attached (identical content)", no duplicate item.
-   Resolved metadata reaches the sync subprocess via MYLIBRARY_SOURCE_META, so
-   刊名/卷/期/页 survive even on the --landing-url path.
+3. CNKI-only journals (no publisher landing): use `--cnki` with the logged-in
+   institutional session (campus IP auto-login works):
+   uv run python scripts/download_paper.py --doi <CNKI doi> --cnki --sync
+   It reads the `#pdfDown` href (one-shot token bar.cnki.net → docdown.cnki.net)
+   through the same-cookie request context, retries the href 3×, falls back to click.
+4. Reruns are idempotent: "already attached (identical content)", no duplicate item.
+   Resolved metadata is passed to sync in-process (the CLI still honours
+   MYLIBRARY_SOURCE_META), so 刊名/卷/期/页 survive even on the --landing-url path.
+5. Do NOT use `--title` for a Chinese title: Crossref has no CNKI record and it can
+   match an unrelated paper. Use --doi (verify on the chndoi resolution page).
 ```
 
 ### Batch papers (titles list)
