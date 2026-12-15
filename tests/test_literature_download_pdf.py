@@ -935,6 +935,16 @@ def test_ams_pdf_urls_covers_ahead_of_print():
     assert any("JHM-D-25-0219.1" in u for u in urls)
 
 
+def test_ams_is_preview_url_distinguishes_sample_from_full():
+    """Only /previewpdf/ is the 2-page sample; /downloadpdf is the full PDF."""
+    from hydrolitagent.literature import download_browser
+
+    assert download_browser.ams_is_preview_url(
+        "https://journals.ametsoc.org/previewpdf/view/journals/hydr/27/12/X.xml")
+    assert not download_browser.ams_is_preview_url(
+        "https://journals.ametsoc.org/downloadpdf/view/journals/hydr/27/12/X.pdf")
+
+
 def test_ams_pdf_urls_prefers_published_path():
     from hydrolitagent.literature import download_browser
 
@@ -1241,7 +1251,7 @@ def test_attempt_headless_uses_short_challenge_grace(tmp_path, monkeypatch):
     async def fake_import():
         return FakePW
 
-    async def fake_launch(pw, out, *, headless):
+    async def fake_launch(pw, out, *, headless, **_kw):
         return FakeContext()
 
     async def fake_scripted(ctx, prefix, doi, meta, dest, **kwargs):
@@ -1290,7 +1300,7 @@ def test_attempt_falls_back_to_generic_when_scripted_flow_crashes(tmp_path, monk
     async def fake_import():
         return FakePW
 
-    async def fake_launch(pw, out, *, headless):
+    async def fake_launch(pw, out, *, headless, **_kw):
         return FakeContext()
 
     async def boom(ctx, prefix, doi, meta, dest, **kwargs):
@@ -2033,6 +2043,33 @@ def test_launch_context_falls_back_to_stealth(monkeypatch, tmp_path):
     assert isinstance(ctx, FakeContext)
 
 
+def test_launch_context_prefer_stealth_uses_it_first(monkeypatch, tmp_path):
+    """AMS remembers a WAF-flagged MCP profile; stealth must be tried first."""
+    from hydrolitagent.literature import download_browser
+
+    tried = []
+
+    async def mcp(pw, out, *, headless):
+        tried.append("mcp")
+        return FakeContext()
+
+    async def stealth(pw, out, *, headless):
+        tried.append("stealth")
+        return FakeContext()
+
+    monkeypatch.setattr(download_browser, "launch_mcp", mcp)
+    monkeypatch.setattr(download_browser, "launch_stealth", stealth)
+
+    asyncio.run(download_browser._launch_context(
+        object(), tmp_path, headless=True, prefer_stealth=True))
+    assert tried == ["stealth"]
+
+    tried.clear()
+    asyncio.run(download_browser._launch_context(
+        object(), tmp_path, headless=True))
+    assert tried == ["mcp"]
+
+
 def test_attempt_closes_context(tmp_path, monkeypatch):
     """The browser context is closed before any retry can grab the profile."""
     from hydrolitagent.literature import download_browser
@@ -2049,7 +2086,7 @@ def test_attempt_closes_context(tmp_path, monkeypatch):
     async def fake_import():
         return FakePW
 
-    async def fake_launch(pw, out, *, headless):
+    async def fake_launch(pw, out, *, headless, **_kw):
         return ctx
 
     async def fake_scripted(*a):
@@ -2090,7 +2127,7 @@ def _wire_attempt(monkeypatch, page, ctx, *, scripted=None, generic=None):
     async def fake_import():
         return FakePW
 
-    async def fake_launch(pw, out, *, headless):
+    async def fake_launch(pw, out, *, headless, **_kw):
         return ctx
 
     record = {"scripted": 0, "generic": 0}
@@ -2191,7 +2228,7 @@ def test_attempt_propagates_no_access_without_generic_fallback(tmp_path, monkeyp
     async def fake_import():
         return FakePW
 
-    async def fake_launch(pw, out, *, headless):
+    async def fake_launch(pw, out, *, headless, **_kw):
         return FakeContext()
 
     async def no_access(*a, **k):

@@ -92,6 +92,12 @@ HEADLESS_FIRST = True
 # WAF's bot scoring before the visible attempt runs.
 HEADED_ONLY_PREFIXES = frozenset({"10.1016", "10.3724", "10.1175"})
 
+# AMS (CloudFront + AWS WAF) also remembers a flagged browser profile: once the
+# MCP profile trips the WAF, that profile keeps getting the 403 block page even
+# after the rate limit cools down, while the clean stealth profile still passes
+# the verification and loads the article. Prefer stealth for these prefixes.
+STEALTH_FIRST_PREFIXES = frozenset({"10.1175"})
+
 # Prefixes known to render their content client-side. Only these pay the
 # toolbar-render wait; every other site must not be slowed down by it.
 SPA_PREFIXES = frozenset({"10.3724"})
@@ -632,6 +638,11 @@ def ams_aop_article_urls(journal: str, suffix: str) -> list[str]:
     ]
 
 
+def ams_is_preview_url(url: str) -> bool:
+    """True for AMS's 2-page sample, which is NOT the full article PDF."""
+    return "/previewpdf/" in (url or "").lower()
+
+
 def ams_pdf_urls(journal: str, suffix: str,
                  vol: str | None = None, issue: str | None = None) -> list[str]:
     """PDF URLs to try for an AMS article, published first then aop.
@@ -769,14 +780,17 @@ async def ams_flow(ctx, doi: str, dest: Path) -> bool:
         }"""
     )
     candidates: list[str] = []
+    preview_urls: list[str] = []
     if href:
-        candidates.append(href if href.startswith("http") else AMS_HOST + href)
+        href_abs = href if href.startswith("http") else AMS_HOST + href
+        (preview_urls if ams_is_preview_url(href_abs) else candidates).append(href_abs)
     # aop pages do not always label the link "downloadpdf"; harvest whatever PDF
     # links the page actually offers (citation_pdf_url, rel=alternate, *.pdf,
     # "Download PDF") before falling back to guessed paths.
     try:
         for found in await page.evaluate(PDF_CANDIDATES_JS) or []:
-            candidates.append(found)
+            (preview_urls if ams_is_preview_url(found)
+             else candidates).append(found)
     except Exception:
         pass
     candidates.extend(ams_pdf_urls(pub_journal, suffix, vol, issue))
@@ -825,6 +839,12 @@ async def ams_flow(ctx, doi: str, dest: Path) -> bool:
                 log("  AMS: saved via navigation download")
                 return True
             dest.unlink(missing_ok=True)
+    if preview_urls:
+        # AMS serves a 2-page sample at /previewpdf/ to readers without a
+        # subscription. Attaching that as *the paper's PDF* is wrong: it is
+        # truncated, not a failed rendering of the full article.
+        log("  AMS: 无全文权限（页面只提供 2 页 preview，需购买；不挂预览件）")
+        raise _NoAccess("AMS: only a 2-page preview is available; full text needs purchase")
     log("  AMS: no candidate produced a PDF")
     return False
 
@@ -919,11 +939,15 @@ class _NoAccess(Exception):
     """The publisher says there is no entitlement and no open-access copy."""
 
 
-async def _launch_context(pw, downloads_dir: Path, *, headless: bool):
+async def _launch_context(pw, downloads_dir: Path, *, headless: bool,
+                          prefer_stealth: bool = False):
     """Launch the MCP profile, falling back to the stealth profile, retrying on profile locks."""
     last: Exception | None = None
+    order = ((launch_stealth, "stealth profile"), (launch_mcp, "MCP profile"))
+    if not prefer_stealth:
+        order = tuple(reversed(order))
     for _ in range(3):
-        for launcher, label in ((launch_mcp, "MCP profile"), (launch_stealth, "stealth profile")):
+        for launcher, label in order:
             try:
                 ctx = await launcher(pw, downloads_dir, headless=headless)
                 log(f"  browser: {label}{'' if headless else ' (visible)'}")
@@ -1355,7 +1379,9 @@ async def _attempt(*, headless: bool, out_dir: Path, prefix: str, doi: str, meta
     grace = HEADLESS_CHALLENGE_GRACE_S if headless else HEADED_CHALLENGE_TIMEOUT_S
     apw = await _import_playwright()
     async with apw() as pw:
-        ctx = await _launch_context(pw, out_dir, headless=headless)
+        ctx = await _launch_context(
+            pw, out_dir, headless=headless,
+            prefer_stealth=prefix in STEALTH_FIRST_PREFIXES)
         try:
             if prefix not in SCRIPTED_PREFIXES and not meta.get("landing_url"):
                 # No flow to defer to, so check the challenge here. Scripted

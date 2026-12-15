@@ -170,6 +170,15 @@ def main(argv=None) -> int:
             skipped += 1
             print(f"SKIP {row['key']}: no DOI", file=sys.stderr)
             continue
+        # An item already diagnosed as paywalled is left alone: re-running the
+        # whole download flow for it only adds requests to publishers that
+        # have already said no (and can get the session WAF-blocked).
+        if "PDF: 不可用" in (row.get("extra") or ""):
+            skipped += 1
+            print(f"SKIP {row['key']}: PDF marked unavailable "
+                  f"(PDF: 不可用) — remove that line from extra to retry",
+                  file=sys.stderr)
+            continue
         print(f"\n=== {row['key']} {doi}", flush=True)
         rc = download_paper(doi=doi, sync=True, replace=True,
                             out_dir=args.out, cnki=args.cnki,
