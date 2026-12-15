@@ -53,6 +53,12 @@ video-notes = [
   # 顺带把 ndarray 这条路的类型写明。ctranslate2 本来也会带上 numpy。
   "numpy",
 ]
+ocr = [
+    "rapidocr-onnxruntime>=1.4",
+]
+layout = [
+    "docling>=2.100",
+]
 
 [dependency-groups]
 dev = [
