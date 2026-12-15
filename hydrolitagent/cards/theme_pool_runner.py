@@ -46,7 +46,11 @@ from hydrolitagent.cards.domain.reading_repair import (
 )
 from hydrolitagent.cards.domain import theme_prose
 from hydrolitagent.cards.domain.sentence_index import annotate, inventory
-from hydrolitagent.cards.domain.source_access import MARKDOWN_PREPARED
+from hydrolitagent.cards.domain.source_access import (
+    MARKDOWN_PREPARED,
+    PARTIAL_READING_MIN_COVERAGE,
+    PARTIAL_READING_MIN_QUOTES,
+)
 from hydrolitagent.cards.ports.paper import ConversionFailure
 from hydrolitagent.cards.ports.runner import CardRunRequest
 from hydrolitagent.cards.progress import report_progress
@@ -306,6 +310,12 @@ def refinement_input(options, action, child, focused, existing):
         "change_kind": action["kind"], "change_reason": action["reason"]}
 
 
+# Shared with the source-access gate, so the record and its later re-check use
+# the same floors.
+THEME_PARTIAL_MIN_COVERAGE = PARTIAL_READING_MIN_COVERAGE
+THEME_PARTIAL_MIN_QUOTES = PARTIAL_READING_MIN_QUOTES
+
+
 def _audit_reading(prepared, output):
     """Ground one reading and report every problem instead of the first one.
 
@@ -323,13 +333,30 @@ def _audit_reading(prepared, output):
         raise core.ThemeError("THEME_READING_PAGE_COUNT_MISMATCH",
                               "模型页数与已转换 Markdown 的页锚点数不一致",
                               declared=declared_pages, actual=prepared.page_count)
-    return audit_reading_output(output, markdown, prepared.page_anchors)
+    return audit_reading_output(
+        output, markdown, prepared.page_anchors, max_failed_quotes=None,
+    )
 
 
-def _reading_access(prepared, reading):
+def _reading_access(prepared, audit):
     """Project a verified reading into the ``source_access`` record."""
 
-    return {
+    reading = audit.reading
+    if reading is None:
+        raise core.ThemeError("THEME_READING_NOT_VERIFIED",
+                              "定向精读的引文覆盖率不足，未作为主题证据保存",
+                              reading=None)
+    reading_body = reading.as_dict()
+    warnings: list[str] = []
+    if not reading.accepted:
+        if (reading.quote_coverage < THEME_PARTIAL_MIN_COVERAGE
+                or reading.verified_quotes < THEME_PARTIAL_MIN_QUOTES):
+            raise core.ThemeError("THEME_READING_NOT_VERIFIED",
+                                  "定向精读的引文覆盖率不足，未作为主题证据保存",
+                                  reading=reading_body)
+        reading_body["partial_accepted"] = True
+        warnings.append(f"THEME_READING_PARTIAL:{reading.quote_coverage}")
+    return ({
         "method": MARKDOWN_PREPARED,
         "source_pdf_sha256": prepared.source.pdf_sha256,
         "markdown_sha256": prepared.markdown_sha256,
@@ -337,8 +364,28 @@ def _reading_access(prepared, reading):
         "page_count": prepared.page_count,
         "converter_id": prepared.converter_id,
         "converter_version": prepared.converter_version,
-        "reading": reading.as_dict(),
-    }
+        "reading": reading_body,
+        "excluded_quote_count": len(audit.excluded),
+    }, warnings)
+
+
+def _partial_reading_acceptable(audit):
+    """Whether a reading that ran out of repair rounds can still be stored.
+
+    The same bounded floors as the source-access gate. A long report may be
+    stored as PARTIAL evidence (never as a full-coverage pass) when it covers
+    enough body pages with enough verified quotes.
+    """
+
+    reading = getattr(audit, "reading", None)
+    if reading is None:
+        return False
+    if reading.accepted:
+        return True
+    return (
+        reading.quote_coverage >= THEME_PARTIAL_MIN_COVERAGE
+        and reading.verified_quotes >= THEME_PARTIAL_MIN_QUOTES
+    )
 
 
 def _raise_reading_violation(audit):
@@ -356,7 +403,7 @@ def _raise_reading_violation(audit):
 
 
 def run_stage_calls(*, stage, base_prompt, invoke, examine=None, max_repairs=0,
-                    progress=None, subject="精读"):
+                    progress=None, subject="精读", acceptable=None):
     """Call the model until the answer is usable, or until the rounds run out.
 
     ``invoke(prompt)`` makes one call and returns the payload; ``examine(payload)``
@@ -396,6 +443,8 @@ def run_stage_calls(*, stage, base_prompt, invoke, examine=None, max_repairs=0,
         if repairs >= max_repairs:
             if request.violations:
                 _raise_reading_violation(audit)
+            if acceptable is not None and acceptable(audit):
+                return payload, audit
             raise core.ThemeError(
                 "THEME_READING_NOT_VERIFIED",
                 "定向精读的引文覆盖率不足，未作为主题证据保存",
@@ -598,9 +647,16 @@ def run(config, report, *, progress, pipeline, delivery_preparer, remaining_seco
             max_repairs=options.max_repairs if examine is not None else 0,
             progress=progress,
             subject=subject,
+            acceptable=_partial_reading_acceptable if prepared is not None else None,
         )
         if prepared is not None:
-            payload["source_access"] = _reading_access(prepared, audit.reading)
+            access, access_warnings = _reading_access(prepared, audit)
+            payload["source_access"] = access
+            payload["warnings"].extend(access_warnings)
+            if access.get("excluded_quote_count"):
+                payload["warnings"].append(
+                    f"QUOTE_UNVERIFIED_TOLERATED:{access['excluded_quote_count']}"
+                )
         return payload
 
     existing = existing_themes(config, state)

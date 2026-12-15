@@ -20,7 +20,6 @@ hydrolitagent/
 ├── literature/              # 文献深度处理（从 dailyinfo 迁入）
 │   ├── _paths.py            # 路径助手
 │   ├── bilibili_upload.py   # B 站发布
-│   ├── zotero_notebooklm.py # Zotero → NotebookLM
 │   └── wechat/              # 公众号（figure/polish/push）
 ├── graph/                   # graphify 知识图谱
 ├── query/                   # 图查询
@@ -45,7 +44,7 @@ skills/
 ├── paper-to-zotero/         # 论文入库 Skill（详细版）
 ├── run-paper-to-zotero/     # 论文入库 Skill（简化版）
 ├── weekly-review/           # 每周文献综述（从 dailyinfo 迁入）
-├── zotero-notebooklm/       # Zotero → NotebookLM（迁入）
+├── paper-video/             # 单篇论文动画课
 ├── weekly-report-skill/     # 公众号周报（迁入）
 ├── figure-skill-v2/         # 配图/封面（迁入）
 ├── bilibili-upload/         # B 站发布（迁入）
@@ -53,7 +52,7 @@ skills/
 └── literature-cards/        # 文献卡与主题卡的 skill 入口
 
 outputs/
-└── weekly-review/{date}/    # 精读产物（cards/article/podcast）
+└── weekly-review/{date}/    # 精读产物（cards/article）
 
 papers/                      # 按主题组织的文献库（知识库核心资产）
 tests/                       # pytest（含迁入的 test_literature_*）
@@ -181,7 +180,7 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 
 | 线 | 做什么 | 代码 / 数据 | 用户入口 |
 |---|---|---|---|
-| **工具链** | 入库与消费：DOI/arXiv/标题 → PDF → Zotero 条目；读库、精读、知识图谱、公众号/播客/B 站 | `hydrolitagent/`、`scripts/`、`skills/`（12 个技能） | [MCP Server 工具](../user-guide/mcp-tools.md) |
+| **工具链** | 入库与消费：DOI/arXiv/标题 → PDF → Zotero 条目；读库、精读、知识图谱、公众号/论文动画课/B 站 | `hydrolitagent/`、`scripts/`、`skills/`（12 个技能） | [MCP Server 工具](../user-guide/mcp-tools.md) |
 | **文献卡与主题卡** | 从自己 Zotero 的一篇论文 → 主体卡草稿 → 代码校验 → 若干文献卡 → 候选主题（默认 PDF→Markdown，跨平台，不需要 Poppler） | `hydrolitagent/cards/`、`skills/literature-cards/` | [文献卡与主题卡](../user-guide/cards/index.md) |
 | **证据卡与主题综合** | 来源 → 证据卡 → 初步主题 → **人工筛选门** → 既定主题 → Claim 准入 → 万字综合 | `skills/hydrology-evidence-cards/`、`skills/hydrology-theme-synthesis/`、[模板资产](../user-guide/cards/templates.md) | [模板资产](../user-guide/cards/templates.md) |
 
@@ -217,3 +216,14 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 | `证据卡/`、`主题/`、`运行记录/`、`文献链接/` | 科研产物（**路径可配**，默认在此，不入 Git） |
 | `_legacy/` | 专利/项目 Excel 统计（论文部分已迁至 `hydrolitagent/scholars/`） |
 | `equation_from_data/`、`google_floodhub/` | 论文复现 |
+
+## 知识图谱
+
+`graphify` 把目录转成带社区检测的知识图谱，产出三样东西：交互式 `graph.html`、GraphRAG 用的 `graph.json`、以及 `GRAPH_REPORT.md`。
+`graphify update <path>` 对**代码**走 AST 抽取，不需要模型；**论文/卡片**这类语料要先做一次语义抽取 —— 可以调模型，也可以由当前 agent 在 session 里按 `.claude/skills/graphify/references/extraction-spec.md` 的规范读原文写抽取 JSON，再交给 `graphify cluster-only` 聚类出图（这条路上没有外部模型调用）。
+
+下图是**文献概念图谱**：把 `outputs/cards/` 里 16 张证据卡抽成 55 个节点（论文 16、概念 35、主题 4）、114 条边，聚成 11 个社区 —— 城市级联、泥沙输运、溃决与堤防、灾害链网络、语料抽取、知识图谱与 RAG 等；社区名按内容命名，右侧是各社区的成员数。
+
+![文献概念图谱：16 张卡抽出的 55 个概念与 11 个社区](../assets/screenshots/literature-graph.webp){width=820}
+
+同一套工具对代码也能出图（节点变成文件/类/函数，2,518 节点 / 5,795 边 / 165 社区）；那张图看的是模块边界，不是文献关系。文献之间的关系也可以用 Obsidian 自带的关系图谱看：打开产物根按 `Ctrl+G`，见[在 Obsidian 里读产物](../user-guide/cards/reading-in-obsidian.md)。

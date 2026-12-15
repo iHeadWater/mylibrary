@@ -324,7 +324,11 @@ class ThemeTests(unittest.TestCase):
         self.assertIn("原主题需要收窄", self.calls("theme_synthesis")[0].prompt)
         self.assertTrue(Path(item["revised_path"]).exists())
         self.assertTrue(Path(item["initial_path"]).exists())
-        self.assertTrue(Path(item["readings"][0]["path"]).is_relative_to(self.f.package))
+        # 两边都 resolve：macOS 的 tmp 目录是 /var → /private/var 软链，
+        # 平台写出去的路径已经 resolve 过，直接比字符串会误判（Linux 上无此问题）。
+        self.assertTrue(
+            Path(item["readings"][0]["path"]).resolve().is_relative_to(self.f.package.resolve())
+        )
         self.assertEqual(protected, {p: p.read_bytes() for p in protected})
         self.assertFalse((self.config.paths.themes_dir / "confirmed").exists())
         again = self.run_theme()
@@ -542,10 +546,16 @@ class ThemeTests(unittest.TestCase):
         def fabricate(request, output):
             if request.role != "focused_reading":
                 return None
-            return {**output, "source_locations": [{
-                "anchor": "P2",
-                "quote": "Peak error fell by 92 percent under every tested scenario.",
-                "pdf_page": 2, "section": None, "figure": None, "table": None}]}
+            # Two invented quotes exceed the one-quote layout tolerance, so the
+            # reading is still rejected as fabricated rather than merely partial.
+            return {**output, "source_locations": [
+                {"anchor": "P2",
+                 "quote": "Peak error fell by 92 percent under every tested scenario.",
+                 "pdf_page": 2, "section": None, "figure": None, "table": None},
+                {"anchor": "P2",
+                 "quote": "Another invented sentence that is nowhere in the paper at all.",
+                 "pdf_page": 2, "section": None, "figure": None, "table": None},
+            ]}
         self.answer_hooks.append(fabricate)
         result = self.run_theme()
         self.assertEqual(result["themes"][0]["error"]["code"], "QUOTE_NOT_FOUND")
@@ -652,6 +662,15 @@ class ThemeTests(unittest.TestCase):
         with self.assertRaises(ThemeError):
             _publish(path, "two")
 
+    def test_publish_falls_back_when_hard_links_are_unsupported(self):
+        import hydrolitagent.cards.themes as themes_module
+
+        path = self.root / "no-hardlink.md"
+        with patch.object(themes_module.os, "link",
+                          side_effect=OSError(1, "Incorrect function")):
+            _publish(path, "content")
+        self.assertEqual(path.read_text(encoding="utf-8"), "content")
+
 
 class ThemeConfigTests(unittest.TestCase):
     def test_config_inheritance_and_invalid_values(self):
@@ -663,7 +682,11 @@ class ThemeConfigTests(unittest.TestCase):
             data["theme_pipeline"] = {"enabled": True, "research_goal": "灾害链", "assets_dir": "custom-themes"}
             path.write_text(json.dumps(data), encoding="utf-8")
             config = load_config(path)
-            self.assertEqual(config.theme_pipeline.assets_dir, root / "custom-themes")
+            # 同上：相对 assets_dir 会被解析成 resolve 过的绝对路径，
+            # 与未 resolve 的 tmp 路径（macOS 的 /private/var）比不相等。
+            self.assertEqual(
+                config.theme_pipeline.assets_dir.resolve(), (root / "custom-themes").resolve()
+            )
             self.assertIsNone(config.theme_pipeline.model)
             for value in ({"enabled": "yes"}, {"unknown": 1}, {"timeout_seconds": 0}, {"timeout_seconds": float("inf")}, {"reasoning_effort": "bad"}):
                 data["theme_pipeline"] = value

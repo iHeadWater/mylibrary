@@ -1,0 +1,126 @@
+"""Tests for ``scripts/download_paper.py`` dispatch: --attach and --batch."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+def _load_cli():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "download_paper.py"
+    spec = importlib.util.spec_from_file_location("download_paper_cli", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_attach_calls_sync_pdf_in_process(monkeypatch, tmp_path):
+    cli = _load_cli()
+    calls = {}
+
+    def fake_sync_pdf(pdf, doi, **kwargs):
+        calls.update(pdf=pdf, doi=doi, **kwargs)
+        return 0
+
+    monkeypatch.setattr(
+        "hydrolitagent.literature.zotero_sync.sync_pdf", fake_sync_pdf
+    )
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.7\n")
+
+    assert cli.main(["--attach", str(pdf), "--doi", "10.1/x"]) == 0
+    assert calls["doi"] == "10.1/x"
+    assert str(calls["pdf"]) == str(pdf)
+
+
+def test_attach_sync_failure_returns_3(monkeypatch, tmp_path, capsys):
+    cli = _load_cli()
+    monkeypatch.setattr(
+        "hydrolitagent.literature.zotero_sync.sync_pdf",
+        lambda *a, **k: 2,
+    )
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.7\n")
+
+    assert cli.main(["--attach", str(pdf), "--doi", "10.1/x"]) == 3
+    assert "failed" in capsys.readouterr().err.lower()
+
+
+def test_batch_classifies_each_line(monkeypatch, tmp_path):
+    cli = _load_cli()
+    seen = []
+
+    def fake_download(**kwargs):
+        seen.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli, "download_paper", fake_download)
+    batch = tmp_path / "list.txt"
+    batch.write_text(
+        "# comment\n\n10.1234/abc\n2608.18495\nSome Paper Title\n", encoding="utf-8"
+    )
+
+    assert cli.main(["--batch", str(batch)]) == 0
+    assert [entry.get("doi") for entry in seen] == ["10.1234/abc", None, None]
+    assert seen[1]["arxiv"] == "2608.18495"
+    assert seen[2]["title"] == "Some Paper Title"
+
+
+def test_batch_returns_1_when_any_entry_fails(monkeypatch, tmp_path):
+    cli = _load_cli()
+    monkeypatch.setattr(cli, "download_paper", lambda **kwargs: 1)
+    batch = tmp_path / "list.txt"
+    batch.write_text("10.1234/abc\n", encoding="utf-8")
+
+    assert cli.main(["--batch", str(batch)]) == 1
+
+def test_batch_reads_bom_and_gbk_lists(monkeypatch, tmp_path):
+    cli = _load_cli()
+    seen = []
+    monkeypatch.setattr(cli, "download_paper",
+                        lambda **kw: (seen.append(kw) or 0))
+
+    bom = tmp_path / "bom.txt"
+    bom.write_text("10.1234/abc\n", encoding="utf-8-sig")
+    assert cli.main(["--batch", str(bom)]) == 0
+    assert seen[0]["doi"] == "10.1234/abc"
+
+    gbk = tmp_path / "gbk.txt"
+    gbk.write_text("中文标题投稿\n", encoding="gbk")
+    assert cli.main(["--batch", str(gbk)]) == 0
+    assert seen[1]["title"] == "中文标题投稿"
+
+
+def test_batch_normalizes_doi_urls_and_arxiv_versions(monkeypatch, tmp_path):
+    cli = _load_cli()
+    seen = []
+    monkeypatch.setattr(cli, "download_paper",
+                        lambda **kw: (seen.append(kw) or 0))
+    batch = tmp_path / "list.txt"
+    batch.write_text(
+        "https://doi.org/10.1234/abc\n"
+        "doi: 10.1234/def.\n"
+        "arXiv:2608.18495v2\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["--batch", str(batch)]) == 0
+    assert seen[0]["doi"] == "10.1234/abc"
+    assert seen[1]["doi"] == "10.1234/def"
+    assert seen[2]["arxiv"] == "2608.18495"
+
+
+def test_attach_forces_utf8_stdio(monkeypatch, tmp_path):
+    cli = _load_cli()
+    called = {}
+    from hydrolitagent.literature import download_pdf
+
+    monkeypatch.setattr(download_pdf, "_ensure_utf8_stdio",
+                        lambda: called.setdefault("yes", True))
+    monkeypatch.setattr("hydrolitagent.literature.zotero_sync.sync_pdf",
+                        lambda *a, **k: 0)
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.7\n")
+
+    assert cli.main(["--attach", str(pdf), "--doi", "10.1/x"]) == 0
+    assert called.get("yes") is True

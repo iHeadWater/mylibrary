@@ -22,6 +22,7 @@ Environment variables::
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -457,52 +458,13 @@ def _existing_key(zot, doi: str, gdrive_dir: str | Path, refresh: bool) -> str |
     return items.get(doi)
 
 
-def main():
-    """Console script entry point — argparse CLI matching ``download_pdf.py`` style."""
-    import argparse
+def _run(args, *, source_meta=None):
+    """Execute one sync given already-parsed arguments.
 
-    parser = argparse.ArgumentParser(
-        description="Sync a downloaded PDF to Zotero as a linked_file attachment.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""Examples:
-  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471
-  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471 --dry-run
-  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471 --json""",
-    )
-    parser.add_argument("pdf_path", help="Path to the downloaded PDF file")
-    parser.add_argument(
-        "doi", help="DOI of the paper (e.g. 10.1016/j.jhydrol.2024.132471)"
-    )
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Preview without creating Zotero item"
-    )
-    parser.add_argument(
-        "--json", action="store_true", help="Output result as JSON"
-    )
-    parser.add_argument(
-        "--allow-duplicate",
-        action="store_true",
-        help="Create a new item even if one with this DOI already exists",
-    )
-    parser.add_argument(
-        "--skip-existing",
-        action="store_true",
-        help="Restore the old behaviour: exit without attaching when the DOI exists",
-    )
-    parser.add_argument(
-        "--replace",
-        action="store_true",
-        help="Overwrite the GDrive PDF when the attachment already in this slot "
-        "has different content (default: report a conflict and change nothing)",
-    )
-    parser.add_argument(
-        "--refresh-index",
-        action="store_true",
-        help="Rebuild the local DOI index from a full server scan before checking",
-    )
-
-    args = parser.parse_args()
-
+    ``source_meta`` is the Crossref-shaped record the download pipeline resolved
+    (it can see ``--landing-url``); the CLI leaves it ``None`` and falls back to
+    ``MYLIBRARY_SOURCE_META`` from the environment.
+    """
     # -- Validate inputs --------------------------------------------------
     pdf_path = Path(args.pdf_path)
     if not pdf_path.exists():
@@ -539,11 +501,11 @@ def main():
     }
 
     # The download pipeline resolves Chinese journals through a publisher page
-    # it had to locate itself (--landing-url); this subprocess only sees the
-    # DOI, so it is handed the already-resolved Crossref-shaped record instead
-    # of re-resolving (which would drop 刊名/卷/期/页).
-    source_meta = None
-    raw_source = os.environ.get("MYLIBRARY_SOURCE_META")
+    # it had to locate itself (--landing-url); when it calls in-process it hands
+    # the record over directly. The CLI only has the DOI, so it can be given the
+    # same record through MYLIBRARY_SOURCE_META instead.
+    raw_source = None if source_meta is not None else os.environ.get(
+        "MYLIBRARY_SOURCE_META")
     if raw_source:
         try:
             parsed = json.loads(raw_source)
@@ -722,6 +684,83 @@ def main():
         print(f"  DOI:        {doi}")
         print(f"  Attachment: linked_file → attachments:{dest_filename}")
         print(f"  PDF copied: {gdrive_path}")
+
+
+def main():
+    """Console script entry point — argparse CLI matching ``download_pdf.py`` style."""
+    from hydrolitagent.literature.download_pdf import _ensure_utf8_stdio
+
+    _ensure_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description="Sync a downloaded PDF to Zotero as a linked_file attachment.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471
+  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471 --dry-run
+  python scripts/zotero_sync.py paper.pdf 10.1016/j.jhydrol.2024.132471 --json""",
+    )
+    parser.add_argument("pdf_path", help="Path to the downloaded PDF file")
+    parser.add_argument(
+        "doi", help="DOI of the paper (e.g. 10.1016/j.jhydrol.2024.132471)"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Preview without creating Zotero item"
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="Output result as JSON"
+    )
+    parser.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="Create a new item even if one with this DOI already exists",
+    )
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Restore the old behaviour: exit without attaching when the DOI exists",
+    )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Overwrite the GDrive PDF when the attachment already in this slot "
+        "has different content (default: report a conflict and change nothing)",
+    )
+    parser.add_argument(
+        "--refresh-index",
+        action="store_true",
+        help="Rebuild the local DOI index from a full server scan before checking",
+    )
+
+    _run(parser.parse_args())
+
+
+def sync_pdf(pdf_path, doi, *, replace: bool = False, skip_existing: bool = False,
+             allow_duplicate: bool = False, refresh_index: bool = False,
+             dry_run: bool = False, json_out: bool = False,
+             source_meta: dict | None = None) -> int:
+    """Run one sync in-process and return its exit code instead of raising.
+
+    ``download_pdf.sync_to_zotero`` used to shell out to ``uv run python -m``,
+    which fails outright when ``uv`` cannot sync its cache (restricted
+    environments) — after the PDF was already downloaded. Calling ``_run``
+    directly keeps the two steps independent and lets the caller report which
+    one failed. SystemExit raised by ``_run`` is the exit code, by design.
+    """
+    args = argparse.Namespace(
+        pdf_path=str(pdf_path),
+        doi=doi,
+        dry_run=dry_run,
+        json=json_out,
+        allow_duplicate=allow_duplicate,
+        skip_existing=skip_existing,
+        replace=replace,
+        refresh_index=refresh_index,
+    )
+    try:
+        _run(args, source_meta=source_meta)
+    except SystemExit as e:
+        return int(e.code or 0)
+    return 0
 
 
 if __name__ == "__main__":

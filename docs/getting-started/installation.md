@@ -7,7 +7,11 @@
 **打开本项目文件夹，用一个编码 agent 让它替你干活。**
 
 「本项目文件夹」就是你 `git clone` 下来的 `mylibrary` 目录。在**这个目录里**开一个编码 agent ——
-**Claude Code · Codex · workbuddy**，你顺手哪个都行 —— 然后**说人话**：
+**推荐 Claude Code**；其它编码助手也能用 —— 然后**说人话**：
+
+> **Windows + Codex：** 其沙箱可能给工作区目录打 Low 完整性标签，导致写不了仓库外的产物目录
+> （同步盘、GDrive）。配好后先跑 `uv run hydrolitagent paths --check`，
+> 详见[环境排障](troubleshooting.md)。
 
 > 「把 10.1038/s41586-024-07145-1 下载并入库」 · 「把《某某》这篇做成卡」 · 「看看能聚出哪些主题」
 
@@ -45,7 +49,8 @@ uv sync --all-packages
 | **下载 + 入 Zotero**（入库） | 上面那条 + **GDrive 论文目录** + Zotero 里对应的「**链接附件根目录**」设置 | `.env`：`GDRIVE_PAPERS_PATH` |
 | **机构访问下载 PDF** | **Playwright 浏览器**（首机一次 `uv run playwright install chromium`）+ 任意有订阅的机构会话 | 见 [论文 PDF 下载](../user-guide/download-pdf.md) |
 | **文献卡与主题卡** | Zotero Desktop **正在运行**且**允许其他应用通信**；`direct` 执行者需要 **DeepSeek API key**（或其它 OpenAI 兼容 endpoint）。PDF 由 Python（PyMuPDF）先转换成 Markdown，**不需要 Poppler**；`cards run` 的 `in_session` 路径不需要任何 key | `.env`：`DEEPSEEK_API_KEY`（`direct`）；`in_session` 不需要 —— **都不进 Git** |
-| **深度处理**（精读 / 公众号 / 播客） | 看产出而定：**智谱**（配图）、**微信公众号**（发布）、**NotebookLM** | `.env`：`ZHIPUAI_API_KEY` · `WECHAT_APPID` + `WECHAT_APPSECRET` 等 |
+| **深度处理**（精读 / 公众号） | 看产出而定：**智谱**（配图）、**微信公众号**（发布） | `.env`：`ZHIPUAI_API_KEY` · `WECHAT_APPID` + `WECHAT_APPSECRET` 等 |
+| **论文动画课** | `uv sync --locked --extra paper-video`，另装 Node.js 20+（含 npm）和 FFmpeg（含 FFprobe），再按[论文动画课指南](../user-guide/paper-video.md)运行配置命令 | 默认 Edge 配音无需 API key |
 | **只做离线校验** | **以上额外项都不需要** | — |
 
 逐字段的环境变量清单见[配置参考](../user-guide/config.md)。
@@ -91,8 +96,11 @@ GDRIVE_PAPERS_PATH=G:\我的云端硬盘\Documents\Papers\Zotero_Papers
 
 ```bash
 uv run python -c "import pyzotero; print('pyzotero OK')"    # 依赖装好了吗
+uv run hydrolitagent paths --check                          # 产物根能不能写（Windows 沙箱自查）
 uv run python scripts/download_paper.py --setup-check       # 入库链路自检（.env / API / GDrive）
 ```
+
+`paths --check` 失败时按[环境排障](troubleshooting.md)处理 —— 那里给出原因判定与修复命令。
 
 文献卡那条线的自检不需要你的论文或模型账号，见[文献卡与主题卡](../user-guide/cards/index.md)。
 

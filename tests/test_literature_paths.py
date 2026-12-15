@@ -2,7 +2,7 @@
 
 分三组:
 - 解析优先级(环境变量 → configs/paths.toml → 内置默认);
-- 模块常量必须可 monkeypatch —— zotero_notebooklm 的三个测试依赖这一点;
+- 模块常量必须可 monkeypatch;
 - CLI 的 ``paths`` 子命令。
 
 解析类测试一律显式注入 ``env=`` / ``dotenv=``,不依赖进程真实环境:仓库根有活的
@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -112,8 +114,7 @@ def test_external_root_via_env_var_needs_no_second_switch(tmp_path):
 def test_env_var_in_env_file_is_honoured(tmp_path):
     """`.env` 里的产物根必须生效。
 
-    回归守卫:literature/ 下的模块(download_pdf / bilibili_upload /
-    zotero_notebooklm)都不调用 load_dotenv,只读 os.environ 会让写在
+    回归守卫:literature/ 下的模块(download_pdf / bilibili_upload)都不调用 load_dotenv,只读 os.environ 会让写在
     .env 里的配置静默失效。
     """
     from_dotenv = tmp_path / "from-dotenv"
@@ -235,10 +236,7 @@ def test_read_dotenv_values_handles_missing_file(tmp_path):
 
 
 def test_output_root_is_a_module_level_path():
-    """zotero_notebooklm 的三个测试依赖这个形状。
-
-    它若变成函数,`monkeypatch.setattr(zn, "OUTPUT_ROOT", tmp_path)` 就废了。
-    """
+    """The configured output root remains an absolute Path."""
     assert isinstance(paths_mod.OUTPUT_ROOT, type(paths_mod.PROJECT_ROOT))
     assert paths_mod.OUTPUT_ROOT.is_absolute()
 
@@ -248,18 +246,6 @@ def test_subdirectory_constants_derive_from_output_root():
     for name in ("WEEKLY_REVIEW_DIR", "PAPERS_DIR", "BILIBILI_DIR", "ZOTERO_DIR"):
         path = getattr(paths_mod, name)
         assert path.parent == paths_mod.OUTPUT_ROOT, f"{name} 不在产物根下"
-
-
-def test_zotero_notebooklm_output_dir_is_still_patchable(monkeypatch, tmp_path):
-    """三个现有测试的写法,这里再钉一遍:patch OUTPUT_ROOT 必须改得动落点。"""
-    import datetime as dt
-
-    from hydrolitagent.literature import zotero_notebooklm as zn
-
-    monkeypatch.setattr(zn, "OUTPUT_ROOT", tmp_path)
-    paths = zn.make_paths(dt.date(2026, 9, 10))
-
-    assert paths.output_dir == tmp_path / "zotero" / "2026-09-10"
 
 
 def test_bilibili_output_dir_is_still_patchable(monkeypatch, tmp_path):
@@ -404,3 +390,177 @@ def test_paths_subcommand_prints_human_readable(capsys):
     out = capsys.readouterr().out
     assert "产物根" in out
     assert "周报产物" in out
+
+
+# ---------------------------------------------------------------- paths --check
+from hydrolitagent import _env  # noqa: E402
+
+
+def test_paths_check_writable_root(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path)
+    args = cli.build_parser().parse_args(["paths", "--check", "--json"])
+
+    code = cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert code == 0
+    assert payload["writable"] is True
+    assert payload["diagnosis"] is None
+
+
+def test_paths_check_unwritable_root_exits_3(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        _env, "probe_writable",
+        lambda _p: _env.WriteProbe(ok=False, error_type="PermissionError", error="[Errno 13] denied"),
+    )
+    args = cli.build_parser().parse_args(["paths", "--check", "--json"])
+
+    code = cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert code == 3
+    assert payload["writable"] is False
+    assert payload["write_error_type"] == "PermissionError"
+
+
+def test_paths_check_diagnoses_low_integrity_external_root(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path / "outside")
+    monkeypatch.setattr(paths_mod, "PROJECT_ROOT", tmp_path / "repo")
+    monkeypatch.setattr(_env, "process_integrity_level", lambda: "low")
+    monkeypatch.setattr(
+        _env, "probe_writable",
+        lambda _p: _env.WriteProbe(ok=False, error_type="PermissionError", error="[Errno 13] denied"),
+    )
+    args = cli.build_parser().parse_args(["paths", "--check", "--json"])
+
+    code = cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert code == 3
+    assert payload["integrity"] == "low"
+    assert payload["diagnosis"]["code"] == "LOW_INTEGRITY_EXTERNAL_ROOT"
+    assert "setintegritylevel" in payload["diagnosis"]["fix"]
+
+
+def test_paths_check_no_sandbox_diagnosis_inside_repo(tmp_path, monkeypatch, capsys):
+    """仓库内不可写不是沙箱问题 —— 不能误报。"""
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", repo / "outputs")
+    monkeypatch.setattr(paths_mod, "PROJECT_ROOT", repo)
+    monkeypatch.setattr(_env, "process_integrity_level", lambda: "low")
+    monkeypatch.setattr(
+        _env, "probe_writable",
+        lambda _p: _env.WriteProbe(ok=False, error_type="PermissionError", error="denied"),
+    )
+    args = cli.build_parser().parse_args(["paths", "--check", "--json"])
+
+    cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["diagnosis"] is None
+
+
+def test_paths_check_human_output_shows_fix(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path / "outside")
+    monkeypatch.setattr(paths_mod, "PROJECT_ROOT", tmp_path / "repo")
+    monkeypatch.setattr(_env, "process_integrity_level", lambda: "low")
+    monkeypatch.setattr(
+        _env, "probe_writable",
+        lambda _p: _env.WriteProbe(ok=False, error_type="PermissionError", error="denied"),
+    )
+    args = cli.build_parser().parse_args(["paths", "--check"])
+
+    cli._print_paths(as_json=args.json, check=args.check)
+    out = capsys.readouterr().out
+
+    assert "不可写" in out
+    assert "setintegritylevel" in out
+
+
+def test_paths_without_check_keeps_payload_shape(capsys):
+    """不加 --check 时不做探测，也不新增字段 —— 保持既有契约。"""
+    args = cli.build_parser().parse_args(["paths", "--json"])
+
+    cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert "writable" not in payload
+    assert args.check is False
+
+
+# ---------------------------------------------------------------- 评审回归
+def test_paths_check_main_exits_3(tmp_path, monkeypatch):
+    """走 main() 才覆盖 sys.exit —— 只断言 _print_paths 返回值挡不住派发漂移。"""
+    # main() 会 _load_dotenv()，把仓库真实 .env 重新载入并撤销 delenv；
+    # 不停掉它，探针会打到真实 GDrive 上。
+    monkeypatch.setattr(cli, "_load_dotenv", lambda: None)
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        _env, "probe_writable",
+        lambda _p: _env.WriteProbe(ok=False, error_type="PermissionError", error="denied"),
+    )
+    monkeypatch.setattr(sys, "argv", ["hydrolitagent", "paths", "--check", "--json"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 3
+
+
+def test_paths_check_main_exits_zero_when_writable(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "_load_dotenv", lambda: None)
+    monkeypatch.delenv("GDRIVE_PAPERS_PATH", raising=False)
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["hydrolitagent", "paths", "--check", "--json"])
+
+    # 成功路径不 sys.exit，main 正常返回
+    cli.main()
+
+
+def test_paths_payload_keys_unchanged_without_check(capsys):
+    """钉住完整键集，而不是只断言少一个键。"""
+    expected = {
+        "project_root", "literature_root", "external",
+        "weekly_review", "weekly_review_exists",
+        "papers", "papers_exists",
+        "bilibili", "bilibili_exists",
+        "zotero", "zotero_exists",
+    }
+    args = cli.build_parser().parse_args(["paths", "--json"])
+    cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert set(payload) == expected
+
+
+def test_paths_check_probes_gdrive_papers_path(tmp_path, monkeypatch, capsys):
+    """产物根在仓库内、GDrive 论文目录在外时，也必须探到后者。"""
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(paths_mod, "OUTPUT_ROOT", repo / "outputs")
+    monkeypatch.setattr(paths_mod, "PROJECT_ROOT", repo)
+    monkeypatch.setenv("GDRIVE_PAPERS_PATH", str(tmp_path / "gdrive"))
+    monkeypatch.setattr(_env, "process_integrity_level", lambda: "low")
+
+    real_probe = _env.probe_writable
+
+    def probe(path):
+        if Path(path).name == "gdrive":
+            return _env.WriteProbe(ok=False, error_type="PermissionError", error="denied")
+        return real_probe(path)
+
+    monkeypatch.setattr(_env, "probe_writable", probe)
+    args = cli.build_parser().parse_args(["paths", "--check", "--json"])
+
+    code = cli._print_paths(as_json=args.json, check=args.check)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert code == 3
+    assert payload["writable"] is True          # 产物根本身可写
+    assert payload["gdrive_papers_writable"] is False
+    assert payload["diagnosis"]["code"] == "LOW_INTEGRITY_EXTERNAL_ROOT"

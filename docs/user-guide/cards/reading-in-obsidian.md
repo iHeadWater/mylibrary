@@ -8,14 +8,15 @@ uv run hydrolitagent cards index          # 首次打开或手动重建时生成
 uv run hydrolitagent cards index --json   # 机器可读报告（含断链自检）
 ```
 
-**日常不用手动跑**：`cards run finalize` 成功（主题流程要走到 `COMPLETED`）与 `themes-run`
-成功之后，平台会自动刷新同一层阅读物；`--no-index` 可关掉。手动跑 `cards index` 的场合是：
+**日常不用手动跑**：`evidence-validate` 校验通过（`PASS`）、`card-save` 保存成功、
+`cards run finalize` 成功（主题流程要走到 `COMPLETED`）与 `themes-run` 成功之后，平台会
+自动刷新同一层阅读物；`--no-index` 可关掉。手动跑 `cards index` 的场合是：
 第一次把产物根当 vault 打开、清理过产物、或想强制重建。阅读层永远可以从机器原稿重建。
 
 ## 打开步骤（照做即可）
 
-1. 首次打开时先在仓库根跑一次 `uv run hydrolitagent cards index`（之后由 finalize /
-   themes-run 自动维护；也可以随时手动重建）。
+1. 首次打开时先在仓库根跑一次 `uv run hydrolitagent cards index`（之后由
+   evidence-validate / card-save / finalize / themes-run 自动维护；也可以随时手动重建）。
 2. 打开 Obsidian → **Open folder as vault**（打开文件夹作为仓库）。
 3. 选择**产物根**本身 —— 默认是仓库下的 `outputs/`，**不是**仓库根，也不要点进 `outputs/zotero/`。
 4. 在文件列表最外层打开 `HOME.md`；需要的话在设置里把它设为起始页。
@@ -30,17 +31,21 @@ uv run hydrolitagent cards index --json   # 机器可读报告（含断链自检
   cards/<条目Key>/card.md              阅读版卡片（YAML 头 + 状态 + 正文 + 来源/主题/精读/图）
   cards/<条目Key>/figures/*.png        从转换缓存复制的论文插图
   reading/themes/<主题编号>.md          当前主题版本的阅读页（来源链接已按新布局重算）
+  .reading-layer.json                  生成清单：本层写过哪些文件（用于清理旧页）
   zotero/ themes/ evidence-packs/      机器原稿：**不改**
 ```
 
 `cards index` **只写**上面标为阅读层的路径。`zotero/`、`themes/`、`evidence-packs/` 和
 `themes/_registry.json` 属于哈希链，生成器只读不写；主题页里历史版本的「粗卡」链接保持原样。
 
+重建时只删除清单里记录过、这次不再生成的文件（已删除的草稿、已退休的主题）。你在 `cards/`
+或 `reading/` 下自己放的笔记不在清单里，不会被删。
+
 ## 现在的卡片长什么样
 
-下面是用真实产物（`cards/86N8CEZ5`）截的图；在 Obsidian 里打开效果一致，公式由 Obsidian 原生渲染。
+下面几张图是把产物根当 vault 打开后的 Obsidian 截图（阅读视图；左侧边栏已收起），产物是 `cards/82K3JP4F`、`cards/E7ZTFJZJ` 与主题 `TH-877103b1db3d0e741b1577ae`。
 
-**卡片顶部**：YAML 属性、按 `validation.json` 写的真实状态、标题与正文开头。
+**卡片顶部**：属性、按 `validation.json` 写的真实状态（`PASS` / `REJECTED`）、标题与正文开头。
 
 ![卡片顶部](../../assets/screenshots/card-top.png){width=760}
 
@@ -52,9 +57,19 @@ uv run hydrolitagent cards index --json   # 机器可读报告（含断链自检
 
 ![主题阅读页](../../assets/screenshots/theme-page.png){width=760}
 
-**卡片索引**：每篇论文只列当前选中的一份草稿，并写明选择依据。
+**阅读层首页**：`HOME.md` 一篇卡一行，点进去就是卡片；全部卡片另见 `cards/INDEX.md`（每篇只列当前选中的一份草稿，并写明选择依据）。
 
-![卡片索引](../../assets/screenshots/cards-index.png){width=760}
+![阅读层首页](../../assets/screenshots/reading-layer-home.png){width=760}
+
+**关系图谱**：Obsidian 自带的关系图谱，画的就是这一层生成的链接 —— 蓝点是文献卡，绿点是定向精读页，橙点是主题页（`reading/themes/`），深灰点是主题候选版本与综述这类附属页；`HOME`、`INDEX` 是度数最高的两个枢纽。
+
+![阅读层的关系图谱：卡片、主题与精读页的链接网络](../../assets/screenshots/obsidian-graph.png){width=760}
+
+**裸尖括号会被转义**：正文里的 `<CLASS>`、`<METHOD>` 这类模型写的占位符，在阅读层
+写成 `&lt;CLASS&gt;`。原因是 Obsidian 的 **Live Preview** 会把未知的未闭合 HTML 标签
+当成 HTML 块的开头，从此整段不再按 Markdown 渲染；阅读视图（Reading view）更宽容，
+所以同一个文件看起来「忽有忽无」。转义只发生在生成的阅读层，机器原稿保持原文。代码块、
+公式、行内代码和链接目标里的尖括号不受影响。
 
 ## 阅读层是生成物
 

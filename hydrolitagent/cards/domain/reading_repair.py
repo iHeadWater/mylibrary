@@ -163,7 +163,8 @@ def repair_request(audit: Any) -> RepairRequest | None:
             return None
         return RepairRequest(violations, _coverage_dict(audit))
     reading = getattr(audit, "reading", None)
-    if reading is not None and not reading.verified:
+    accepted = getattr(reading, "accepted", getattr(reading, "verified", False))
+    if reading is not None and not accepted:
         # No violation to point at: every quote is right and there are simply
         # too few pages. Only the coverage block can carry that.
         return RepairRequest((), _coverage_dict(audit))

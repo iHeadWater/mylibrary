@@ -17,10 +17,12 @@ The flows here are the battle-tested publisher automations:
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from hydrolitagent.literature.download_pdf import (
     copernicus_pdf_urls,
@@ -31,8 +33,52 @@ from hydrolitagent.literature.download_pdf import (
     unpaywall_is_oa,
 )
 
-PROFILE_DIR = Path(tempfile.gettempdir()) / "pw-download-paper-profile"
+REPO_ROOT = Path(__file__).resolve().parents[2]
 MCP_BASE = Path.home() / "AppData/Local/ms-playwright-mcp"
+
+# Headless Chromium advertises "HeadlessChrome" in its UA; sciengine and CNKI
+# answer that with an empty page shell, so override it while staying headless.
+_HEADLESS_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+def _temp_dir_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".write-probe-{os.getpid()}"
+        probe.write_bytes(b"x")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def ensure_browser_temp() -> Path:
+    """Return a temp dir Playwright can actually create its scratch files in.
+
+    Sandboxed runs can hand the process a read-only or non-existent ``TEMP``;
+    Playwright then dies with ``EPERM``/``ENOENT`` on ``mkdtemp`` before the
+    browser starts. Playwright reads ``TEMP`` directly, so checking
+    ``tempfile.gettempdir()`` alone is not enough — the environment has to be
+    writable too. Fall back to ``<repo>/.cache/pw-tmp`` (gitignored) and point
+    the environment there.
+    """
+    candidates = [Path(os.environ[key]) for key in ("TEMP", "TMP", "TMPDIR")
+                  if os.environ.get(key)]
+    candidates.append(Path(tempfile.gettempdir()))
+    for candidate in candidates:
+        if _temp_dir_writable(candidate):
+            for key in ("TEMP", "TMP", "TMPDIR"):
+                os.environ[key] = str(candidate)
+            tempfile.tempdir = str(candidate)
+            return candidate
+    fallback = REPO_ROOT / ".cache" / "pw-tmp"
+    fallback.mkdir(parents=True, exist_ok=True)
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        os.environ[key] = str(fallback)
+    tempfile.tempdir = str(fallback)
+    log(f"  browser temp fallback: {fallback}")
+    return fallback
 
 # First attempt runs headless (no window); only a challenge that does not clear
 # escalates to a visible window with one instruction for the human.
@@ -41,7 +87,16 @@ HEADLESS_FIRST = True
 # Publishers whose flow cannot work without a visible, human-verified session.
 # ScienceDirect answers a headless navigation with ERR_ABORTED and never shows
 # a challenge, so a headless attempt is pure waiting — go straight to headed.
-HEADED_ONLY_PREFIXES = frozenset({"10.1016", "10.3724"})
+# 10.1175 (AMS) fronts every page with an AWS WAF image grid, so a headless
+# attempt is not a real try — it only adds requests that count against the
+# WAF's bot scoring before the visible attempt runs.
+HEADED_ONLY_PREFIXES = frozenset({"10.1016", "10.3724", "10.1175"})
+
+# AMS (CloudFront + AWS WAF) also remembers a flagged browser profile: once the
+# MCP profile trips the WAF, that profile keeps getting the 403 block page even
+# after the rate limit cools down, while the clean stealth profile still passes
+# the verification and loads the article. Prefer stealth for these prefixes.
+STEALTH_FIRST_PREFIXES = frozenset({"10.1175"})
 
 # Prefixes known to render their content client-side. Only these pay the
 # toolbar-render wait; every other site must not be slowed down by it.
@@ -107,6 +162,12 @@ CHALLENGE_TITLE_MARKERS = ENTRY_TITLE_MARKERS + (
     # CNKI-family sites answer a too-fast request with a slider interstitial.
     "安全验证",
     "拖动滑块",
+    # AWS WAF's image-grid challenge, which AMS serves with a localized title
+    # ("我们需要确认您是人类"). Matched on the confirmation phrase rather than a
+    # whole title so the other localizations are covered too.
+    "确认您是人类",
+    "確認您是人類",
+    "verify you are human",
 )
 
 # Visible challenge DOM nodes. Deliberately Cloudflare-specific: a generic
@@ -170,11 +231,12 @@ STEALTH_ARGS = [
 async def launch_stealth(playwright, downloads_dir: Path, *, headless: bool = True):
     """Launch a persistent context that Cloudflare/AMS verification auto-passes."""
     kwargs = dict(
-        user_data_dir=str(PROFILE_DIR),
+        user_data_dir=str(ensure_browser_temp() / "pw-download-paper-profile"),
         headless=headless,
         ignore_default_args=["--enable-automation"],
         downloads_path=str(downloads_dir),
         viewport={"width": 1280, "height": 900},
+        user_agent=_HEADLESS_UA if headless else None,
         args=STEALTH_ARGS,
     )
     try:
@@ -191,12 +253,14 @@ async def launch_stealth(playwright, downloads_dir: Path, *, headless: bool = Tr
 
 async def launch_mcp(playwright, downloads_dir: Path, *, headless: bool = True):
     """Launch using the MCP browser profile (stable, rich cookies, no webdriver mask needed)."""
+    ensure_browser_temp()
     mcp_profile = find_mcp_profile()
     if not mcp_profile:
         raise FileNotFoundError("MCP profile not found")
     return await playwright.chromium.launch_persistent_context(
         user_data_dir=str(mcp_profile),
         headless=headless,
+        user_agent=_HEADLESS_UA if headless else None,
         downloads_path=str(downloads_dir),
         viewport={"width": 1280, "height": 900},
         args=["--disable-blink-features=AutomationControlled"],
@@ -377,12 +441,40 @@ async def capture_pdf_response(ctx, page, dest: Path, *,
 PDF_FETCH_TIMEOUT_MS = 180_000  # large files over a slow link take minutes
 
 
-async def fetch_pdf_bytes(ctx, url: str, dest: Path, referer: str = "",
-                          timeout_ms: int = 60_000) -> bool:
-    """Fetch the PDF through the browser context (shares cookies).
+#: Bodies a WAF/CDN serves when it has decided this client is a bot. CloudFront's
+#: "Request blocked" is what AMS returns once its rules have tripped; Cloudflare
+#: equivalents carry the challenge markers handled by ``challenge_pending``.
+WAF_BLOCK_MARKERS = (
+    "request could not be satisfied",
+    "generated by cloudfront",
+    "request blocked",
+    "error 403",
+)
 
-    Needed when the PDF is served inline: navigating to it opens the viewer
-    instead of firing a download event.
+
+def waf_blocked(status: int, body: bytes) -> bool:
+    """True when the response is a CDN/WAF block rather than a real answer.
+
+    Retrying after a block makes it last longer: the block is rate/fingerprint
+    based, so every extra probe (and every extra candidate URL) feeds it. Callers
+    must stop the attempt instead of walking the remaining candidates.
+    """
+    if body[:5] == b"%PDF-":
+        return False
+    head = body[:4000].decode("utf-8", "replace").lower()
+    if any(marker in head for marker in WAF_BLOCK_MARKERS):
+        return True
+    # A bare 403 without a block page is usually just "wrong URL" — the caller
+    # should still try the navigation fallback. 429 is a hard rate limit though.
+    return status == 429
+
+
+async def fetch_pdf_bytes_ex(ctx, url: str, dest: Path, referer: str = "",
+                             timeout_ms: int = 60_000) -> tuple[bool, bool]:
+    """Fetch through the browser context; returns ``(ok, blocked)``.
+
+    ``blocked`` is True when a CDN/WAF refused the request — the caller should
+    abandon the attempt rather than try more URLs.
     """
     try:
         headers = {"Referer": referer} if referer else None
@@ -391,11 +483,31 @@ async def fetch_pdf_bytes(ctx, url: str, dest: Path, referer: str = "",
         if body.startswith(b"%PDF") and b"%%EOF" in body[-8192:]:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(body)
-            return True
-        log(f"  fetch_pdf_bytes: not a complete PDF ({resp.status}, {len(body)} bytes)")
+            return True, False
+        if waf_blocked(resp.status, body):
+            snippet = " ".join(body[:150].decode("utf-8", "replace").split())
+            log(f"  ⛔ WAF/CDN 拦截（HTTP {resp.status}）：{snippet[:80]!r}")
+            return False, True
+        # Say what came back instead: a 200 with an HTML body is a landing or
+        # entitlement page, which needs a different fix than a 404.
+        snippet = " ".join(body[:180].decode("utf-8", "replace").split())
+        log(f"  fetch_pdf_bytes: not a complete PDF ({resp.status}, {len(body)} bytes, "
+            f"{resp.headers.get('content-type', '?')}; {snippet[:90]!r})")
     except Exception as e:
         log(f"  fetch_pdf_bytes: {type(e).__name__} {str(e)[:60]}")
-    return False
+    return False, False
+
+
+async def fetch_pdf_bytes(ctx, url: str, dest: Path, referer: str = "",
+                          timeout_ms: int = 60_000) -> bool:
+    """Fetch the PDF through the browser context (shares cookies).
+
+    Needed when the PDF is served inline: navigating to it opens the viewer
+    instead of firing a download event.
+    """
+    ok, _blocked = await fetch_pdf_bytes_ex(ctx, url, dest, referer=referer,
+                                            timeout_ms=timeout_ms)
+    return ok
 
 
 async def anchor_download(page, dest: Path, timeout_ms: int = 60_000) -> bool:
@@ -511,21 +623,141 @@ async def wiley_flow(ctx, doi: str, dest: Path) -> bool:
     return await goto_download(page, url, dest)
 
 
+AMS_HOST = "https://journals.ametsoc.org"
+
+
+def ams_aop_article_urls(journal: str, suffix: str) -> list[str]:
+    """Article-page candidates for an AMS ahead-of-print (aop) record.
+
+    The canonical aop path carries the suffix once (``/aop/jhm-d-25-0219.1.xml``);
+    older links in the wild repeat it, so both forms are offered.
+    """
+    return [
+        f"{AMS_HOST}/view/journals/{journal}/aop/{suffix}.xml",
+        f"{AMS_HOST}/view/journals/{journal}/aop/{suffix}/{suffix}.xml",
+    ]
+
+
+def ams_is_preview_url(url: str) -> bool:
+    """True for AMS's 2-page sample, which is NOT the full article PDF."""
+    return "/previewpdf/" in (url or "").lower()
+
+
+def ams_pdf_urls(journal: str, suffix: str,
+                 vol: str | None = None, issue: str | None = None) -> list[str]:
+    """PDF URLs to try for an AMS article, published first then aop.
+
+    A paper that is still ahead-of-print has no volume/issue, so the published
+    path cannot be built — before this the flow simply gave up on those. The aop
+    path substitutes ``aop`` for the volume/issue segment.
+
+    AMS paths are case-sensitive while DOIs are not, so both the DOI's original
+    casing and the lowercased article id are offered (the article page itself
+    uses the uppercase form, e.g. ``JHM-D-25-0219.1``).
+    """
+    ids = list(dict.fromkeys([suffix, suffix.upper(), suffix.lower()]))
+    urls: list[str] = []
+    for article_id in ids:
+        if vol and issue:
+            urls.append(
+                f"{AMS_HOST}/downloadpdf/view/journals/{journal}/{vol}/{issue}/{article_id}.pdf")
+    for article_id in ids:
+        urls.extend([
+            f"{AMS_HOST}/downloadpdf/view/journals/{journal}/aop/{article_id}.pdf",
+            f"{AMS_HOST}/downloadpdf/view/journals/{journal}/aop/{article_id}/{article_id}.pdf",
+        ])
+    return urls
+
+
+async def page_blocked(page) -> bool:
+    """True when the loaded page itself is a CDN/WAF block page.
+
+    CloudFront answers with a plain "403 ERROR / Request blocked" document whose
+    title is the only structural hint; without this the flow sits on it until a
+    timeout, which is exactly the extra traffic that keeps the block alive.
+    """
+    try:
+        title = (await page.title() or "").lower()
+    except Exception:
+        title = ""
+    if "403 error" in title or "request blocked" in title:
+        return True
+    try:
+        text = (await page.inner_text("body"))[:1500].lower()
+    except Exception:
+        return False
+    return any(marker in text for marker in WAF_BLOCK_MARKERS)
+
+
+async def _ams_wait_article(page, timeout_s: int = 45) -> str:
+    """Wait until the AMS page has settled on a real article URL.
+
+    ``/doi/<doi>`` first serves the bot challenge, then redirects client-side to
+    ``/view/journals/<journal>/<vol>/<issue>/<id>.xml``. Reading ``page.url`` in
+    between gives the redirect shell, where neither the volume/issue parse nor
+    the PDF-link harvest can work.
+    """
+    deadline = time.time() + timeout_s
+    url = getattr(page, "url", "") or ""
+    while time.time() < deadline:
+        url = getattr(page, "url", "") or ""
+        if "/view/journals/" in url:
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=10_000)
+            except Exception:
+                pass
+            return url
+        await asyncio.sleep(1)
+    return url
+
+
 async def ams_flow(ctx, doi: str, dest: Path) -> bool:
     """AMS journals: visit article page → find downloadpdf link → context.request bytes.
 
     Handles both aop (advance online) and published articles:
     - aop URL may redirect to published URL (e.g., aies/5/4/AIES-D-25-0069.1.xml)
     - Extract vol/issue from final URL to construct downloadpdf path
-    - Use context.request.get (shares cookies, avoids TargetClosedError from save_as)
+    - Use context.request.get (shares cookies, avoids TargetClosedError from save_as);
+      AMS's WAF answers a bare request with 405, so a navigation-triggered
+      download is the fallback for every candidate
     """
     suffix = doi.split("/", 1)[1].lower()  # e.g. aies-d-25-0113.1
     journal = suffix.split("-")[0]
-    aop_url = f"https://journals.ametsoc.org/view/journals/{journal}/aop/{suffix}/{suffix}.xml"
     page = await new_page(ctx)
-    await page.goto(aop_url, timeout=60000, wait_until="domcontentloaded")
-    await wait_challenge_clear(page)
-    final_url = page.url
+    # Resolve the article page through the DOI: the journal code in the URL path
+    # is NOT the DOI suffix prefix ("jhm" in the DOI is "hydr" in the path), so
+    # constructed /view/journals/<code>/aop/... URLs 404. Letting AMS redirect
+    # yields both the real path (with volume/issue once published) and the page's
+    # own citation_pdf_url.
+    loaded = False
+    for article_url in ([f"{AMS_HOST}/doi/{doi}"]
+                        + ams_aop_article_urls(journal, suffix)):
+        try:
+            await page.goto(article_url, timeout=60_000, wait_until="domcontentloaded")
+            loaded = True
+            break
+        except Exception as e:
+            log(f"  AMS: article page unavailable ({type(e).__name__}: {str(e)[:60]})")
+    if not loaded:
+        log("  AMS: no article page could be opened")
+        return False
+    # AMS fronts aop pages with an AWS WAF image grid, which a human has to
+    # solve; give it the same budget as the other headed flows and say so,
+    # rather than silently proceeding to scrape the challenge page.
+    if not await wait_challenge_clear(
+            page, timeout_s=HEADED_CHALLENGE_TIMEOUT_S):
+        log("  AMS: 人机验证未通过（在弹出窗口里点选图片后会自动继续）")
+        return False
+    if await page_blocked(page):
+        log("  ⛔ AMS: 打开的就是 CloudFront 拦截页（403 Request blocked）。"
+            "这不是权限问题，是站点把本会话当机器人了；等几分钟再试")
+        return False
+    # ``/doi/<doi>`` answers the challenge before its client-side redirect to the
+    # article page finishes, and "no challenge" is therefore not yet "article
+    # loaded": wait for the real URL, otherwise the volume/issue parse and the
+    # PDF-link harvest both run against the redirect shell.
+    final_url = await _ams_wait_article(page)
+    log(f"  AMS: landed on {final_url[:110]}")
     # Extract vol/issue from published URL (e.g., /view/journals/aies/5/4/AIES-D-25-0069.1.xml)
     m = re.search(r"/view/journals/(\w+)/(\d+)/(\d+)/", final_url)
     if m:
@@ -547,22 +779,74 @@ async def ams_flow(ctx, doi: str, dest: Path) -> bool:
             return a ? a.getAttribute('href') : null;
         }"""
     )
+    candidates: list[str] = []
+    preview_urls: list[str] = []
     if href:
-        pdf_url = href if href.startswith("http") else "https://journals.ametsoc.org" + href
-    elif vol and issue:
-        # Construct downloadpdf URL from published vol/issue
-        pdf_url = f"https://journals.ametsoc.org/downloadpdf/view/journals/{pub_journal}/{vol}/{issue}/{suffix}.pdf"
-    else:
-        log("  AMS: cannot determine downloadpdf URL")
-        return False
-    art = final_url
-    resp = await page.context.request.get(pdf_url, headers={"Referer": art})
-    body = await resp.body()
-    if not body.startswith(b"%PDF-"):
-        log(f"  AMS fetch got HTTP {resp.status}, not a PDF")
-        return False
-    dest.write_bytes(body)
-    return True
+        href_abs = href if href.startswith("http") else AMS_HOST + href
+        (preview_urls if ams_is_preview_url(href_abs) else candidates).append(href_abs)
+    # aop pages do not always label the link "downloadpdf"; harvest whatever PDF
+    # links the page actually offers (citation_pdf_url, rel=alternate, *.pdf,
+    # "Download PDF") before falling back to guessed paths.
+    try:
+        for found in await page.evaluate(PDF_CANDIDATES_JS) or []:
+            (preview_urls if ams_is_preview_url(found)
+             else candidates).append(found)
+    except Exception:
+        pass
+    candidates.extend(ams_pdf_urls(pub_journal, suffix, vol, issue))
+
+    # AMS answers a PDF request without entitlement with HTTP 200 + an HTML
+    # purchase/sign-in page. Recognise that once and stop: walking every
+    # candidate costs a 90-second download timeout each.
+    denied = re.compile(
+        r"(get access|purchase|subscribe|sign in to|institutional access|"
+        r"access options|add to cart)", re.IGNORECASE)
+
+    for pdf_url in dict.fromkeys(candidates):
+        # Cheap first: the request API shares cookies. AMS's WAF replies 405 to
+        # it on some paths, hence the navigation retry below.
+        try:
+            probe = await ctx.request.get(pdf_url, headers={"Referer": final_url},
+                                          timeout=60_000)
+            probe_body = await probe.body()
+            probe_status = probe.status
+        except Exception:
+            probe_body = b""
+            probe_status = 0
+        if (probe_body[:5] != b"%PDF-" and probe_body
+                and denied.search(probe_body[:20000].decode("utf-8", "replace"))):
+            log("  AMS: 无访问权限（返回的是购买/登录页），停止尝试其它候选")
+            return False
+        if waf_blocked(probe_status, probe_body):
+            log("  ⛔ AMS: CloudFront/WAF 已拦截本会话；停止本次尝试。"
+                "请等几分钟再试，连续重跑会延长封锁")
+            return False
+        if probe_status == 404:
+            # Wrong URL, not a blocked one: navigating would only spend a
+            # download timeout to learn the same thing.
+            log(f"  AMS: 404 {pdf_url.split('/journals/')[-1][:60]}")
+            continue
+        ok, blocked = await fetch_pdf_bytes_ex(ctx, pdf_url, dest, referer=final_url)
+        if blocked:
+            log("  ⛔ AMS: CloudFront/WAF 已拦截本会话；停止本次尝试。"
+                "请等几分钟再试，连续重跑会延长封锁")
+            return False
+        if ok:
+            log("  AMS: saved via context.request")
+            return True
+        if await goto_download(page, pdf_url, dest, timeout_ms=90_000):
+            if is_pdf_file(dest):
+                log("  AMS: saved via navigation download")
+                return True
+            dest.unlink(missing_ok=True)
+    if preview_urls:
+        # AMS serves a 2-page sample at /previewpdf/ to readers without a
+        # subscription. Attaching that as *the paper's PDF* is wrong: it is
+        # truncated, not a failed rendering of the full article.
+        log("  AMS: 无全文权限（页面只提供 2 页 preview，需购买；不挂预览件）")
+        raise _NoAccess("AMS: only a 2-page preview is available; full text needs purchase")
+    log("  AMS: no candidate produced a PDF")
+    return False
 
 
 async def nature_flow(ctx, suffix: str, dest: Path) -> bool:
@@ -655,11 +939,15 @@ class _NoAccess(Exception):
     """The publisher says there is no entitlement and no open-access copy."""
 
 
-async def _launch_context(pw, downloads_dir: Path, *, headless: bool):
+async def _launch_context(pw, downloads_dir: Path, *, headless: bool,
+                          prefer_stealth: bool = False):
     """Launch the MCP profile, falling back to the stealth profile, retrying on profile locks."""
     last: Exception | None = None
+    order = ((launch_stealth, "stealth profile"), (launch_mcp, "MCP profile"))
+    if not prefer_stealth:
+        order = tuple(reversed(order))
     for _ in range(3):
-        for launcher, label in ((launch_mcp, "MCP profile"), (launch_stealth, "stealth profile")):
+        for launcher, label in order:
             try:
                 ctx = await launcher(pw, downloads_dir, headless=headless)
                 log(f"  browser: {label}{'' if headless else ' (visible)'}")
@@ -672,6 +960,84 @@ async def _launch_context(pw, downloads_dir: Path, *, headless: bool):
         "If Chromium is missing: uv run playwright install chromium\n"
         "If the profile is locked, close the Playwright MCP browser and retry."
     )
+
+
+_SCIENGINE_PDF_PATH = re.compile(r"/(\d{4}-\d{3}[\dX])/([A-Za-z0-9]+)\.pdf$")
+
+
+def sciengine_pdf_urls(urls: list[str]) -> list[str]:
+    """Rewrite sciengine page-host PDF paths to the files host that serves them.
+
+    sciengine advertises ``citation_pdf_url`` as ``/<issn>/<id>.pdf`` (or
+    ``/cfs/files/pdfs/view/<issn>/<id>.pdf``); both 404 on the page host. The
+    bytes live at ``https://files.sciengine.com/pdfs/<issn>/<id>.pdf``.
+    """
+    fixed: list[str] = []
+    for url in urls:
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            continue
+        host = (parts.hostname or "").lower()
+        if not (host == "sciengine.com" or host.endswith(".sciengine.com")):
+            continue
+        match = _SCIENGINE_PDF_PATH.search(parts.path or "")
+        if not match:
+            continue
+        direct = (f"https://files.sciengine.com/pdfs/{match.group(1)}/"
+                  f"{match.group(2)}.pdf")
+        if direct not in fixed:
+            fixed.append(direct)
+    return fixed
+
+
+def _is_sciengine_page(page) -> bool:
+    try:
+        host = (urlsplit(getattr(page, "url", "") or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "sciengine.com" or host.endswith(".sciengine.com")
+
+
+async def _capture_preview_open(ctx, page, dest: Path) -> bool:
+    """Click the preview control and fetch whatever URL its handler opens.
+
+    Some sciengine journals serve ``files.sciengine.com/pdfs/<issn>/<hash>-
+    <timestamp>.pdf``; the timestamp cannot be derived from the article page,
+    so the only reliable source is the URL the page itself opens.
+    """
+    try:
+        await page.evaluate(
+            "() => { window.__mylibraryOpened = [];"
+            " const original = window.open;"
+            " window.open = function (u) {"
+            "   window.__mylibraryOpened.push(String(u || ''));"
+            "   return null; }; }"
+        )
+        control = await _find_pdf_control(page)
+        if control is None:
+            return False
+        await control.click(timeout=10_000)
+        deadline = time.time() + 10
+        opened = ""
+        while time.time() < deadline:
+            opened = await page.evaluate(
+                "() => (window.__mylibraryOpened || []).slice(-1)[0] || ''"
+            ) or ""
+            if opened:
+                break
+            await asyncio.sleep(0.5)
+        if not opened:
+            return False
+        if opened.startswith("/"):
+            origin = "/".join((getattr(page, "url", "") or "").split("/")[:3])
+            opened = origin + opened
+        log(f"  preview control opened: {opened[:100]}")
+        return await fetch_pdf_bytes(ctx, opened, dest, referer=page.url,
+                                     timeout_ms=PDF_FETCH_TIMEOUT_MS)
+    except Exception as e:
+        log(f"  preview capture: {type(e).__name__} {str(e)[:60]}")
+        return False
 
 
 async def _pdf_url_candidates(page, doi: str, *, wait_s: float = 12.0,
@@ -702,7 +1068,8 @@ async def _pdf_url_candidates(page, doi: str, *, wait_s: float = 12.0,
     given = [u for u in (extra or []) if isinstance(u, str) and u.startswith("http")]
     # Keep the DOI-layout fallbacks in the budget: a page that advertises many
     # PDF-ish anchors must not crowd out the URLs that actually work.
-    urls = given + page_urls + [
+    advertised = given + page_urls
+    urls = advertised + sciengine_pdf_urls(advertised) + [
         f"{origin}/doi/pdf/{doi}?download=true",
         f"{origin}/doi/pdfdirect/{doi}?download=true",
     ]
@@ -712,6 +1079,157 @@ async def _pdf_url_candidates(page, doi: str, *, wait_s: float = 12.0,
         if u not in seen:
             seen.append(u)
     return seen[:4]
+
+
+CNKI_PDF_SELECTOR = "#pdfDown"
+CNKI_DOWNLOAD_TIMEOUT_MS = 120_000
+#: How many times to re-read #pdfDown's (short-lived) download token.
+CNKI_HREF_ATTEMPTS = 3
+
+
+def _cnki_shim_target(body: bytes) -> str | None:
+    """Extract the URL a CNKI gateway shim page forwards to, if it is one.
+
+    ``bar.cnki.net`` sometimes answers with a tiny HTML page that redirects by
+    script or meta refresh instead of streaming the file.
+    """
+    if not body or b"%PDF-" in body[:64]:
+        return None
+    text = body[:8192].decode("utf-8", "replace")
+    for pattern in (
+        r"""location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""",
+        r"""location\.replace\(\s*['"]([^'"]+)['"]\s*\)""",
+        r"""<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>\s]+)""",
+    ):
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            target = match.group(1).strip()
+            if target.startswith("//"):
+                return "https:" + target
+            if target.startswith("/"):
+                return "https://bar.cnki.net" + target
+            if target.startswith("http"):
+                return target
+    return None
+
+
+async def cnki_flow(ctx, doi: str, meta: dict, dest: Path) -> bool:
+    """Download a CNKI article PDF through the logged-in browser session.
+
+    CNKI hands the file to two download gateways (``bar.cnki.net`` →
+    ``docdown.cnki.net``) that reject non-browser clients, so the request must
+    carry the article session's cookies.  ``#pdfDown`` is an ``<a>`` whose href
+    already points at the gateway with a one-shot token, so fetching that href
+    through ``ctx.request`` (same cookie jar) is both simpler and more reliable
+    than clicking and waiting for a download event: CNKI opens the transfer in a
+    new window, and then no Playwright download event ever fires.
+    """
+    landing = meta.get("landing_url") or f"https://link.cnki.net/doi/{doi}"
+    page = await new_page(ctx)
+    try:
+        await page.goto(landing, timeout=60_000, wait_until="domcontentloaded")
+    except Exception as e:
+        log(f"  cnki: article page unavailable ({type(e).__name__}: {str(e)[:60]})")
+        return False
+
+    if not await wait_challenge_clear(page, timeout_s=HEADED_CHALLENGE_TIMEOUT_S):
+        log("  cnki: 安全验证未通过（需要在浏览器里人工完成滑块）")
+        return False
+
+    control = None
+    deadline = time.time() + 45
+    while control is None and time.time() < deadline:
+        try:
+            loc = page.locator(CNKI_PDF_SELECTOR)
+            for i in range(await loc.count()):
+                candidate = loc.nth(i)
+                if await candidate.is_visible():
+                    control = candidate
+                    break
+            if control is not None:
+                break
+        except Exception:
+            pass
+        await asyncio.sleep(1)
+    if control is None:
+        log("  cnki: PDF 下载按钮未出现（页面结构或权限变化）")
+        return False
+
+    dest.unlink(missing_ok=True)
+    # The download token behind ``#pdfDown`` is minted after the page finishes
+    # hydrating (and after the institutional auto-login sets its cookies), so a
+    # href read the instant the button appears can be stale. Let the page settle,
+    # then retry a few times before falling back to clicking.
+    try:
+        await page.wait_for_load_state("networkidle", timeout=10_000)
+    except Exception:
+        pass
+    await asyncio.sleep(2)
+
+    for attempt in range(1, CNKI_HREF_ATTEMPTS + 1):
+        href = None
+        try:
+            href = await control.evaluate("e => e.getAttribute('href')")
+        except Exception:
+            href = None
+        if not (href and href.startswith("http")):
+            break  # nothing to fetch; the click path below is the only option
+        try:
+            resp = await ctx.request.get(href, headers={"Referer": page.url},
+                                         max_redirects=10, timeout=120_000)
+            body = await resp.body()
+        except Exception as e:
+            log(f"  cnki: 直链抓取失败 [{attempt}] "
+                f"({type(e).__name__}: {str(e)[:70]})")
+            body = b""
+        if body[:5] == b"%PDF-":
+            dest.write_bytes(body)
+            if b"%%EOF" not in dest.read_bytes()[-8192:]:
+                log("  cnki: PDF 不完整（缺少 %%EOF）")
+                dest.unlink(missing_ok=True)
+                return False
+            log(f"  cnki: saved {dest.name} ({dest.stat().st_size} bytes)")
+            return True
+        # A gateway that answers with HTML is usually an intermediate redirect
+        # page or a "not authorised yet" notice; say which so the log is actionable.
+        snippet = " ".join(body[:200].decode("utf-8", "replace").split())
+        log(f"  cnki: 直链第 {attempt} 次未返回 PDF "
+            f"(ctype={resp.headers.get('content-type', '?')}; {snippet[:90]!r})")
+        # Follow a JS/meta redirect once — CNKI sometimes hands out a shim page.
+        redirect = _cnki_shim_target(body)
+        if redirect:
+            try:
+                resp = await ctx.request.get(redirect,
+                                             headers={"Referer": page.url},
+                                             max_redirects=10, timeout=120_000)
+                body = await resp.body()
+                if body[:5] == b"%PDF-":
+                    dest.write_bytes(body)
+                    log(f"  cnki: saved {dest.name} ({dest.stat().st_size} bytes)")
+                    return True
+            except Exception as e:
+                log(f"  cnki: 跳转页抓取失败 ({type(e).__name__}: {str(e)[:60]})")
+        await asyncio.sleep(3)
+    log("  cnki: 直链未返回 PDF，改走点击下载")
+
+    try:
+        async with page.expect_download(timeout=CNKI_DOWNLOAD_TIMEOUT_MS) as info:
+            await control.click(timeout=10_000)
+        download = await info.value
+        await download.save_as(dest)
+    except Exception as e:
+        log(f"  cnki: 下载失败 ({type(e).__name__}: {str(e)[:80]})")
+        return False
+
+    if not dest.exists() or not is_pdf_file(dest):
+        log("  cnki: 下载结果不是 PDF")
+        return False
+    if b"%%EOF" not in dest.read_bytes()[-8192:]:
+        log("  cnki: PDF 不完整（缺少 %%EOF）")
+        dest.unlink(missing_ok=True)
+        return False
+    log(f"  cnki: saved {dest.name}")
+    return True
 
 
 async def generic_flow(ctx, doi: str, meta: dict, dest: Path, *,
@@ -750,6 +1268,10 @@ async def generic_flow(ctx, doi: str, meta: dict, dest: Path, *,
     if not await wait_challenge_clear(page, timeout_s=challenge_timeout_s):
         log("  generic: challenge not cleared")
         return False
+    if await page_blocked(page):
+        log("  ⛔ generic: 打开的就是 CDN/WAF 拦截页；停止本次尝试，"
+            "等几分钟再试，连续重跑会延长封锁")
+        return False
 
     # Sites that only expose a "preview/download PDF" button are authoritative:
     # their URL candidates are unguessable, so trying them first just burns
@@ -774,7 +1296,12 @@ async def generic_flow(ctx, doi: str, meta: dict, dest: Path, *,
         candidates = await _pdf_url_candidates(page, doi)
     for url in candidates:
         # Bytes first: an inline PDF opens the viewer and never fires a download.
-        if await fetch_pdf_bytes(ctx, url, dest, referer=page.url):
+        ok, blocked = await fetch_pdf_bytes_ex(ctx, url, dest, referer=page.url)
+        if blocked:
+            log("  ⛔ generic: CDN/WAF 拦截，停止遍历剩余候选"
+                "（继续请求只会延长封锁）")
+            return False
+        if ok:
             return True
         if await goto_download(page, url, dest, GENERIC_DOWNLOAD_TIMEOUT_MS):
             if is_pdf_file(dest):
@@ -789,6 +1316,11 @@ async def generic_flow(ctx, doi: str, meta: dict, dest: Path, *,
                 dest.unlink(missing_ok=True)
                 return False
 
+    if _is_sciengine_page(page) and await _capture_preview_open(ctx, page, dest):
+        if is_pdf_file(dest):
+            return True
+        dest.unlink(missing_ok=True)
+
     if await anchor_download(page, dest) and is_pdf_file(dest):
         return True
     dest.unlink(missing_ok=True)
@@ -802,8 +1334,12 @@ async def _any_challenge_pending(ctx) -> bool:
     return False
 
 
-async def _run_scripted(ctx, prefix: str, doi: str, meta: dict, dest: Path) -> bool:
+async def _run_scripted(ctx, prefix: str, doi: str, meta: dict, dest: Path,
+                        *, cnki: bool = False) -> bool:
     """Run the publisher-specific flow, if one exists. Never raises SystemExit."""
+    if cnki:
+        log("  CNKI flow")
+        return await cnki_flow(ctx, doi, meta, dest)
     suffix = meta["suffix"]
     if prefix == "10.1016":
         pii = meta.get("pii")
@@ -836,14 +1372,16 @@ async def _run_scripted(ctx, prefix: str, doi: str, meta: dict, dest: Path) -> b
 
 
 async def _attempt(*, headless: bool, out_dir: Path, prefix: str, doi: str, meta: dict,
-                   dest: Path) -> tuple[bool, bool]:
+                   dest: Path, cnki: bool = False) -> tuple[bool, bool]:
     """One download attempt. Returns (succeeded, challenge_still_pending)."""
     # Headless has nobody to solve a challenge, so do not stall on it: the
     # pre-check below is the single place a human-visible wait can happen.
     grace = HEADLESS_CHALLENGE_GRACE_S if headless else HEADED_CHALLENGE_TIMEOUT_S
     apw = await _import_playwright()
     async with apw() as pw:
-        ctx = await _launch_context(pw, out_dir, headless=headless)
+        ctx = await _launch_context(
+            pw, out_dir, headless=headless,
+            prefer_stealth=prefix in STEALTH_FIRST_PREFIXES)
         try:
             if prefix not in SCRIPTED_PREFIXES and not meta.get("landing_url"):
                 # No flow to defer to, so check the challenge here. Scripted
@@ -871,7 +1409,7 @@ async def _attempt(*, headless: bool, out_dir: Path, prefix: str, doi: str, meta
                     log("  verification still showing; letting the flow handle it")
 
             try:
-                ok = await _run_scripted(ctx, prefix, doi, meta, dest)
+                ok = await _run_scripted(ctx, prefix, doi, meta, dest, cnki=cnki)
             except _NoAccess:
                 raise
             except Exception as e:
@@ -879,14 +1417,15 @@ async def _attempt(*, headless: bool, out_dir: Path, prefix: str, doi: str, meta
                 # the generic fallback may still find the PDF.
                 log(f"  scripted flow crashed ({type(e).__name__}: {str(e)[:80]})")
                 ok = False
-            if not (ok and is_pdf_file(dest)):
+            if not (ok and is_pdf_file(dest)) and not cnki:
                 ok = await generic_flow(ctx, doi, meta, dest, challenge_timeout_s=grace)
             return bool(ok and is_pdf_file(dest)), await _any_challenge_pending(ctx)
         finally:
             await ctx.close()
 
 
-async def download_with_browser(doi: str, meta: dict, out_dir: Path) -> Path | None:
+async def download_with_browser(doi: str, meta: dict, out_dir: Path, *,
+                                cnki: bool = False) -> Path | None:
     prefix, suffix = meta["prefix"], meta["suffix"]
     slug = doi.replace("/", ".")
     dest = out_dir / f"{slug}.pdf"
@@ -908,9 +1447,11 @@ async def download_with_browser(doi: str, meta: dict, out_dir: Path) -> Path | N
         log("  science.org curl failed; trying browser")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    kwargs = dict(out_dir=out_dir, prefix=prefix, doi=doi, meta=meta, dest=dest)
+    kwargs = dict(out_dir=out_dir, prefix=prefix, doi=doi, meta=meta, dest=dest,
+                  cnki=cnki)
 
-    first_headless = HEADLESS_FIRST and prefix not in HEADED_ONLY_PREFIXES
+    first_headless = (HEADLESS_FIRST and prefix not in HEADED_ONLY_PREFIXES
+                      and not cnki)
     try:
         ok, challenged = await _attempt(headless=first_headless, **kwargs)
         if ok and is_pdf_file(dest):

@@ -31,7 +31,11 @@ from hydrolitagent.cards.domain.paper import (
     MARKDOWN_FILENAME,
     PageAnchor,
 )
-from hydrolitagent.cards.domain.source_access import MARKDOWN_PREPARED
+from hydrolitagent.cards.domain.source_access import (
+    MARKDOWN_PREPARED,
+    PARTIAL_READING_MIN_COVERAGE,
+    PARTIAL_READING_MIN_QUOTES,
+)
 from hydrolitagent.cards.pdf_delivery import prepare_pdf_delivery
 from hydrolitagent.cards.publication import text_hash
 
@@ -703,7 +707,9 @@ def _save_reading(config, run_dir, session, context, step, request, output) -> d
             raise core.ThemeError("THEME_READING_PAGE_COUNT_MISMATCH",
                                   "模型页数与已转换 Markdown 的页锚点数不一致",
                                   declared=declared, actual=expected_pages)
-        audit = audit_reading_output(output, markdown, _anchors_for(request))
+        audit = audit_reading_output(
+            output, markdown, _anchors_for(request), max_failed_quotes=None,
+        )
         if audit.violations:
             # This executor answers one step at a time, so it cannot ask the
             # model again by itself: the rejection travels back as a structured
@@ -718,14 +724,24 @@ def _save_reading(config, run_dir, session, context, step, request, output) -> d
                             "found_page": audit.detail.get("found_page")},
             )
         reading = audit.reading
+        if reading is None:
+            raise core.ThemeError("THEME_READING_NOT_VERIFIED",
+                                  "定向精读的引文覆盖率不足，未作为主题证据保存",
+                                  reading=None)
+        reading_body = reading.as_dict()
         # ``accepted`` accepts OCR_ASSISTED as well as VERIFIED (#72): a scanned
         # paper is weaker evidence, not unusable evidence, and the reading block
         # already says which pages a human must check.
         if not reading.accepted:
-            raise core.ThemeError("THEME_READING_NOT_VERIFIED",
-                                  "定向精读的引文覆盖率不足，未作为主题证据保存",
-                                  reading=reading.as_dict(),
-                                  coverage=audit.coverage.as_dict() if audit.coverage else None)
+            # Long reports cannot reach the default page coverage; the same
+            # bounded floors as the direct runner apply here.
+            if (reading.quote_coverage < PARTIAL_READING_MIN_COVERAGE
+                    or reading.verified_quotes < PARTIAL_READING_MIN_QUOTES):
+                raise core.ThemeError("THEME_READING_NOT_VERIFIED",
+                                      "定向精读的引文覆盖率不足，未作为主题证据保存",
+                                      reading=reading_body,
+                                      coverage=audit.coverage.as_dict() if audit.coverage else None)
+            reading_body["partial_accepted"] = True
         access = {
             "method": MARKDOWN_PREPARED,
             "source_pdf_sha256": request["source_pdf_sha256"],
@@ -734,7 +750,7 @@ def _save_reading(config, run_dir, session, context, step, request, output) -> d
             "page_count": request["page_count"],
             "converter_id": request["converter_id"],
             "converter_version": request["converter_version"],
-            "reading": reading.as_dict(),
+            "reading": reading_body,
         }
         record = _write_record(record_path, request["binding"], output,
                                _execution(context, source_access=access))

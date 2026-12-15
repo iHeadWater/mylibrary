@@ -4,7 +4,7 @@ Literature knowledge base for AI-driven hydrology and water resources research.
 
 ## 定位 (Role)
 
-mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入库 → 精读分析卡 → 主题分类 → 公众号文章/播客 → 知识库积累。**Zotero 库是文献库的起点**,深度处理典型地以 Zotero 库为文献来源(通过 Zotero MCP 读库);**Zotero 论文入库也是本仓库能力**(`run_paper_pipeline.sh`/`paper_to_zotero.py`)。上游 dailyinfo 负责进入 Zotero 之前的情报采集(资讯流、原始下载)。
+mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入库 → 精读分析卡 → 主题分类 → 公众号文章/论文动画课 → 知识库积累。**Zotero 库是文献库的起点**,深度处理典型地以 Zotero 库为文献来源(通过 Zotero MCP 读库);**Zotero 论文入库也是本仓库能力**(`run_paper_pipeline.sh`/`paper_to_zotero.py`)。上游 dailyinfo 负责进入 Zotero 之前的情报采集(资讯流、原始下载)。
 
 **Zotero 是文献库的事实层。** 深度处理的输入来自 Zotero MCP(读库);本仓库不维护自己的 Zotero 镜像,不读 dailyinfo 的输出文件。
 
@@ -26,9 +26,9 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 
 | Skill | 功能 | Zotero 工具 |
 |-------|------|-------------|
-| `weekly-review` | 每周文献综述:精读全文→8段分析卡→主题聚类→公众号文章→NotebookLM 播客 | 读库全套 |
-| `zotero-notebooklm` | Zotero 论文 → NotebookLM 中文简报/音频/视频 | 读库 |
-| `weekly-report-generator` | NotebookLM 输出 → 公众号周报 MD | 无 |
+| `weekly-review` | 每周文献综述:精读全文→8段分析卡→主题聚类→公众号文章 | 读库全套 |
+| [`paper-video`](skills/paper-video/SKILL.md) | 单篇 Zotero 论文或 PDF → 中文动画课 | `cards paper-input` |
+| `weekly-report-skill` | 周报初稿 → 公众号周报 MD | 无 |
 | `figure-skill-v2` | 从 Zotero PDF 提图/配图/封面 | 读附件 |
 | `bilibili-upload` | podcast 音频 → MP4 → B 站上传 | 无 |
 | `download-pdf` | 论文 PDF 下载(机构访问) | 无 |
@@ -73,7 +73,11 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - **下载+入库 canonical（裸 host / 本仓库直跑）**:`uv run python scripts/download_paper.py --arxiv <id> --sync` / `--doi <doi> --sync` / `--title "<标题>" --sync`(无 DOI 时自动检索;歧义则列候选并退出码 2);新机器先 `uv run python scripts/download_paper.py --setup-check`
   - 建条目统一由 `paper_to_zotero.build_item()` 生成（arXiv → preprint + 摘要 + `archiveID`）;同 DOI 重跑会**补挂**到既有条目（条目在、缺 PDF 的常见情形），已挂同内容才幂等跳过
   - arXiv 与 OA DOI 走 curl 无需 playwright;付费墙（SD/Wiley/Nature）需浏览器 + 机构会话
-  - **中文期刊（CNKI 注册 DOI，如 `10.14042`）**:Crossref/DataCite 都没有记录,自动走 `chndoi.org` + 刊社页面 `citation_*`;若解析页只给 CNKI 链接(该站证书不匹配 + 418),下载会**秒级失败**并提示补 `--landing-url <刊社文章页>`(或 `--pdf-url`)。`--sync` 另有 `--replace` / `--skip-existing` 透传
+  - **中文期刊（CNKI 注册 DOI，如 `10.14042`）**:Crossref/DataCite 都没有记录,自动走 `chndoi.org` + 刊社页面 `citation_*`;若解析页只给 CNKI 链接(该站证书不匹配 + 418),下载会**秒级失败**并提示补 `--landing-url <刊社文章页>`(或 `--pdf-url`);知网独家刊加 `--cnki` 走已登录机构会话(校内 IP 自动登录即可)。`--cnki` 读 `#pdfDown` 的 href(带一次性令牌的 `bar.cnki.net` 直链)用同源 cookie 取 PDF——知网把文件交给新窗口,等 download 事件会稳定超时。`--sync` 另有 `--replace` / `--skip-existing` 透传
+  - **`--title` 不猜**:中文题名在 Crossref 里没有对应记录,归一化后的空键曾把一篇 2013《水利学报》配到 1995《物理学报》;现在空键/零重合候选一律拒绝并列出候选,提示改用 `--doi`
+  - **没有 DOI/arXiv 号的 PDF**:`--add-from-pdf <file.pdf>` + `[--pdf-title/--pdf-authors/--pdf-date/--pdf-item-type/--pdf-venue/--pdf-abstract/--pdf-institution/--pdf-report-number/--pdf-tags/--pdf-filename/--pdf-source-url]`,按题名去重、拷进 GDrive、建 `linked_file`;**读不出题名就报错,不存占位标题**;同名条目是 blogPost 等非论文时加 `--pdf-allow-duplicate` 强制新建
+  - **补全缺口**:`--missing-pdf [--since YYYY-MM-DD] [--verify] [--fix]` 扫描最近入库条目里没有可读 PDF 的（`--fix` 会对有 DOI 的条目跑下载）;条目 `extra` 里含 `PDF: 不可用` 时 `--fix` 自动跳过（普通扫描仍列出，删掉该行即可重试）;`--attach <pdf> --doi <doi>` 直接挂本地 PDF;`--batch <list.txt>` 每行一个 DOI/裸 arXiv 号/标题（arXiv 不要写成 `10.48550/arXiv.*`）
+  - 退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
 - **下载+入库 canonical（myopenclaw hermes 容器 / 爱码士）**:`docker compose exec hermes-coder /opt/hermes/scripts/run-paper-pipeline.sh "<DOI|arXiv|title>"`（该脚本在 build 时从本仓库 `scripts/` 拷入镜像;详见 `skills/paper-to-zotero` 双模式说明）
 - Add paper by DOI (仅元数据):`uv run python -m hydrolitagent.zotero.paper_to_zotero --metadata-only "<DOI>"`
 - Paper pipeline (旧,需 paper-fetch):`bash scripts/run_paper_pipeline.sh "<DOI|arXiv|title>"`
@@ -84,22 +88,30 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 ### Literature CLI (hydrolitagent/literature — 从 dailyinfo 迁入)
 用 `uv run python -m` 调用(与全仓库一致,不依赖 console_scripts):
 - B 站上传:`uv run python -m hydrolitagent.literature.bilibili_upload <audio> --title "..." --tags "..." [--dry-run]`
-- NotebookLM 简报/音频:`uv run python -m hydrolitagent.literature.zotero_notebooklm --collection <name> --artifact audio`
+- 论文动画课首次配置和更新：`uv run --locked --extra paper-video python scripts/paper_video.py setup`。生成时按 [paper-video](skills/paper-video/SKILL.md) 执行。
 - 公众号发布:`uv run python -m hydrolitagent.literature.wechat.push <md_file> [--thumb <media_id>]`
 - 公众号润色:`uv run python -m hydrolitagent.literature.wechat.polish <md_file>`
 - 配图/封面:`uv run python -m hydrolitagent.literature.wechat.figure <md_file>` (需 ZHIPUAI_API_KEY)
+- 视频笔记（B 站 BV 号或本地音视频 → 中文笔记）:`uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup|run <BV号|文件>|import <同左> --into-vault|migrate`。生成只是草稿，人工看过再 `import --into-vault` 写进 `sources/videos/`；纯音频暂不支持（#90）。详见 `docs/user-guide/video-notes.md`。
+- 主题素材索引:`uv run hydrolitagent topics build --json [--dry-run] [--topic <slug>]`。读 `topics/<slug>/mapping.toml`，只写 `topics/_generated/`；不碰 `themes/`、`reading/`、`cards/`。详见 `docs/user-guide/topics.md`。
 
 ### 文献卡与主题卡 (hydrolitagent cards)
 
-**用你自己的 Zotero 文献生成文献卡与主题卡**的最小核心:从一篇指定论文出发生成主体卡草稿、用代码校验,再由若干文献卡形成候选主题。不是交互式问答,也不做批量扫描或无人值守。运行时 **Windows-only**。命令一律从**仓库根**执行,共 5 条:
+**用你自己的 Zotero 文献生成文献卡与主题卡**的最小核心:从一篇指定论文出发生成主体卡草稿、用代码校验,再由若干文献卡形成候选主题。不是交互式问答,也不做批量扫描或无人值守。运行时 **Windows-only**。命令一律从**仓库根**执行,核心 5 条:
 
 - 单篇输入(选一篇自己的论文):`uv run hydrolitagent cards paper-input --user-library --item-key ABCD1234 --json`
-- 生成主体卡草稿:`uv run hydrolitagent cards evidence-generate --paper-input paper-input.json --ai-provider codex --json`
+- 生成主体卡草稿:`uv run hydrolitagent cards evidence-generate --paper-input paper-input.json --ai-provider direct --json`
 - 离线校验主体卡:`uv run hydrolitagent cards evidence-validate --draft <草稿目录>/draft.json --paper-input paper-input.json --json`
 - 生成候选主题:`uv run hydrolitagent cards themes-run --json`(`--dry-run` 只读预览)
 - 只读自查模型与产物根:`uv run hydrolitagent cards ai-config --json`
 
-全部 5 个子命令:`uv run hydrolitagent cards --help`。
+主题池维护 3 条(注册表是唯一事实源,`candidates/` 里可能有未提交的孤儿):
+
+- 只读审计:`uv run hydrolitagent cards themes-audit --json`
+- 归档孤儿:`uv run hydrolitagent cards themes-prune --json`(默认 dry-run;`--apply` 只移动不删除)
+- 退役同证据重复主题:`uv run hydrolitagent cards themes-merge --canonical TH-... --retire TH-... --reason "..." --json`
+
+全部 13 个子命令:`uv run hydrolitagent cards --help`。
 
 不要直接读写平台的状态文件与主题池注册表(`themes/_registry.json`),也不要手工编辑生成的文献卡/主题文件——平台原子写入并校验哈希,手改会被判为漂移。完整说明在 `docs/user-guide/cards/`,实现细节在 `docs/development/platform/`。
 
@@ -120,6 +132,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 ### General
 - Run tests: `uv run pytest`
 - Install CLI: `uv pip install -e .`
+- 产物路径与可写性自查:`uv run hydrolitagent paths [--json] [--check]`。`--check` 真实探测产物根能不能写,不可写退出 3 并给出原因与修复命令。**写 GDrive 报 `PermissionError 13` 或命令像卡死时先跑它** —— 常见根因是 Windows 沙箱给工作区打了 Low 完整性标签,详见 `docs/getting-started/troubleshooting.md`。
 
 ## Project Structure
 
@@ -139,11 +152,12 @@ hydrolitagent/       # Knowledge graph toolkit (graphify integration)
 configs/             # 配置:graph_prompts.toml · paths.toml(精读产物根的默认值)
 scripts/             # run_paper_pipeline.sh, chunk_fulltext.py (weekly-review 辅助)
 skills/              # Agent skills (zotero-query, paper-to-zotero, 及迁入的 weekly-review 等 6 个)
-outputs/             # 精读产物(默认落点,可配置):weekly-review/{date}/{cards,article,podcast}
+outputs/             # 精读产物(默认落点,可配置):weekly-review/{date}/{cards,article}
 papers/              # 按主题组织的文献库(10 主题, 约 4000 篇);知识库核心资产
 docs/                # Documentation site (mkdocs-material)
 hydrolitagent/cards/ # 文献卡与主题卡(消费侧:自己的 Zotero → 文献卡 → 主题卡)
                      #   代码(5 条核心命令) · assets/ 只读资产(模板 / prompt / schema / 示例 / 配置);生成产物落仓库根自建
+hydrolitagent/topics/ # 主题素材索引:人工 topics/<slug>/mapping.toml → 生成 topics/_generated/
 tests/               # pytest (test_zotero_server.py, test_paper_to_zotero.py)
 
 equation_from_data/  # Paper reproduction: equation discovery from data

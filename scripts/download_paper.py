@@ -17,6 +17,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -41,6 +43,61 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--title",
                    help="Paper title; resolved to a DOI via Crossref (refuses "
                         "ambiguous matches and lists the candidates instead)")
+    g.add_argument("--missing-pdf", action="store_true",
+                   help="List recent Zotero items that have no readable PDF "
+                        "instead of downloading one paper")
+    g.add_argument("--batch", type=Path,
+                   help="File with one DOI / arXiv id / title per line; each "
+                        "entry is downloaded in this process")
+    g.add_argument("--add-from-pdf", type=Path, metavar="PDF",
+                   help="Zotero-ingest a local PDF that has no DOI/arXiv id "
+                        "(lab reports, company PDFs); metadata comes from the "
+                        "file unless --pdf-* overrides are given")
+    ap.add_argument("--attach", type=Path,
+                    help="Attach this local PDF to the item for --doi instead "
+                         "of downloading anything")
+    # Metadata overrides for --add-from-pdf (a PDF-only source has no registry
+    # record to read these from).
+    ap.add_argument("--pdf-title", help="With --add-from-pdf: item title")
+    ap.add_argument("--pdf-authors",
+                    help="With --add-from-pdf: authors, semicolon separated "
+                         "(stored as single-field names)")
+    ap.add_argument("--pdf-date", help="With --add-from-pdf: date, e.g. 2026-11-24")
+    ap.add_argument("--pdf-item-type", default="report",
+                    help="With --add-from-pdf: Zotero item type (default report)")
+    ap.add_argument("--pdf-venue",
+                    help="With --add-from-pdf: repository / journal / publisher")
+    ap.add_argument("--pdf-abstract", help="With --add-from-pdf: abstract text")
+    ap.add_argument("--pdf-institution",
+                    help="With --add-from-pdf: institution (report items)")
+    ap.add_argument("--pdf-report-number",
+                    help="With --add-from-pdf: report number, e.g. AGL-TR-2026-04")
+    ap.add_argument("--pdf-tags",
+                    help="With --add-from-pdf: tags, semicolon separated")
+    ap.add_argument("--pdf-filename",
+                    help="With --add-from-pdf: filename to use in GDrive")
+    ap.add_argument("--pdf-allow-duplicate", action="store_true",
+                    help="With --add-from-pdf: create the item even when an "
+                         "item with the same title exists (e.g. a blogPost "
+                         "saved from the project page)")
+    ap.add_argument("--pdf-source-url",
+                    help="With --add-from-pdf: source URL recorded on the item")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="With --add-from-pdf: resolve metadata, write nothing")
+    ap.add_argument("--cnki", action="store_true",
+                    help="Download through the logged-in browser session "
+                         "(CNKI article page → download control)")
+    ap.add_argument("--since",
+                    help="With --missing-pdf: only items added on/after YYYY-MM-DD")
+    ap.add_argument("--limit", type=int,
+                    help="With --missing-pdf: stop after N items")
+    ap.add_argument("--json", action="store_true",
+                    help="With --missing-pdf: machine-readable output")
+    ap.add_argument("--verify", action="store_true",
+                    help="With --missing-pdf: check the GDrive copies with pypdf")
+    ap.add_argument("--fix", action="store_true",
+                    help="With --missing-pdf: run the download pipeline for "
+                         "entries that carry a DOI")
     ap.add_argument("--setup-check", action="store_true",
                     help="Verify .env / Zotero API / GDrive dir, print next steps")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output directory")
@@ -61,14 +118,149 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+_DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+_DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/[^\s]+")
+_ARXIV_RE = re.compile(r"^(?:arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?$", re.IGNORECASE)
+
+
+def _read_batch_lines(path: Path) -> list[str]:
+    """Decode a batch list as UTF-8 (BOM tolerated) or GBK, whichever fits."""
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            return raw.decode(encoding).splitlines()
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"cannot decode batch list: {path}")
+
+
+def _classify_target(line: str) -> dict:
+    """Turn one batch line into download_paper kwargs (DOI → arXiv → title)."""
+    text = line.strip()
+    if text.lower().startswith(("http", "doi:")):
+        match = _DOI_IN_TEXT.search(text)
+        if match:
+            return {"doi": match.group(0).rstrip(".,;)]}")}
+    doi = text.rstrip(".,;")
+    if _DOI_RE.match(doi):
+        return {"doi": doi}
+    match = _ARXIV_RE.match(text)
+    if match:
+        # arXiv versions are not part of the DOI; drop the vN suffix.
+        return {"arxiv": match.group(1)}
+    return {"title": text}
+
+
+def _run_batch(path: Path, args) -> int:
+    ok = failed = 0
+    for raw in _read_batch_lines(path):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        print(f"=== {line}", flush=True)
+        rc = download_paper(
+            **_classify_target(line),
+            out_dir=args.out,
+            sync=args.sync,
+            replace=args.replace,
+            skip_existing=args.skip_existing,
+            cnki=args.cnki,
+        )
+        if rc == 0:
+            ok += 1
+        else:
+            failed += 1
+            print(f"FAILED: {line} (code {rc})", file=sys.stderr)
+    print(f"\ndone: ok={ok} failed={failed}")
+    return 0 if failed == 0 else 1
+
+
 def main(argv=None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
     if args.setup_check:
         return setup_check()
+    if args.add_from_pdf:
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature.local_pdf import add_local_pdf
+
+        download_pdf_module._ensure_utf8_stdio()
+        split = lambda s: [p for p in (s or "").split(";") if p.strip()]
+        try:
+            result = add_local_pdf(
+                args.add_from_pdf,
+                title=args.pdf_title,
+                authors=split(args.pdf_authors),
+                date=args.pdf_date,
+                item_type=args.pdf_item_type,
+                venue=args.pdf_venue,
+                abstract=args.pdf_abstract,
+                institution=args.pdf_institution,
+                report_number=args.pdf_report_number,
+                tags=split(args.pdf_tags),
+                filename=args.pdf_filename,
+                url=args.pdf_source_url,
+                allow_duplicate=args.pdf_allow_duplicate,
+                dry_run=args.dry_run,
+            )
+        except ValueError as e:
+            print(f"FAILED: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        elif result["action"] == "existing":
+            print(f"OK — already in Zotero as {result['zotero_key']}")
+        elif result["action"] == "dry-run":
+            print(f"[dry-run] {result['title']}")
+            print(f"  type: {result['item_type']} | creators: {result['creators']}")
+            print(f"  pdf would land at: {result['gdrive_path']}")
+        else:
+            print("OK — Zotero item created")
+            print(f"  Key:        {result['zotero_key']}")
+            print(f"  Title:      {result['title']}")
+            print(f"  Attachment: {result['attachment_key']} "
+                  f"(linked_file -> {Path(result['gdrive_path']).name})")
+        return 0
+    if args.attach:
+        if not args.doi:
+            ap.error("--attach requires --doi")
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature.zotero_sync import sync_pdf
+
+        download_pdf_module._ensure_utf8_stdio()
+        rc = sync_pdf(args.attach, args.doi, replace=args.replace,
+                      skip_existing=args.skip_existing)
+        if rc:
+            print(f"FAILED: Zotero sync failed (code {rc})", file=sys.stderr)
+            return 3
+        return 0
+    if args.batch:
+        return _run_batch(args.batch, args)
+    if args.missing_pdf:
+        from hydrolitagent.zotero.missing_pdfs import main as missing_main
+
+        missing_argv = []
+        if args.since:
+            missing_argv += ["--since", args.since]
+        if args.limit:
+            missing_argv += ["--limit", str(args.limit)]
+        if args.json:
+            missing_argv.append("--json")
+        if args.verify:
+            missing_argv.append("--verify")
+        if args.out:
+            missing_argv += ["--out", str(args.out)]
+        if args.cnki:
+            missing_argv.append("--cnki")
+        if args.skip_existing:
+            missing_argv.append("--skip-existing")
+        if args.fix:
+            missing_argv.append("--fix")
+        return missing_main(missing_argv)
     if not (args.doi or args.arxiv or args.title):
-        ap.error("one of --doi / --arxiv / --title / --setup-check is required")
+        ap.error("one of --doi / --arxiv / --title / --missing-pdf / "
+                 "--setup-check is required")
 
     return download_paper(
         doi=args.doi,
@@ -81,6 +273,7 @@ def main(argv=None) -> int:
         pdf_url=args.pdf_url,
         replace=args.replace,
         skip_existing=args.skip_existing,
+        cnki=args.cnki,
     )
 
 
