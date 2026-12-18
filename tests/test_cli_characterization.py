@@ -72,9 +72,11 @@ PAPER_INPUT_ITEM_KEYS = {
     "item_type",
     "title",
     "creators",
+    "authors_full",
     "date",
     "doi",
     "url",
+    "venue",
     "child_count",
 }
 PAPER_INPUT_PDF_KEYS = {

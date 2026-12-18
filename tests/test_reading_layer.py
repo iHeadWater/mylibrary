@@ -61,7 +61,8 @@ def _draft(*, draft_id: str, parent_key: str, title: str, date: str, doi: str,
                 "creators": "作者 等",
                 "date": date,
                 "doi": doi,
-                "url": None,
+                "url": f"https://example.test/{parent_key}",
+                "venue": "测试期刊",
                 "child_count": 1,
             },
         },
@@ -211,6 +212,9 @@ def test_selects_pass_verified_draft_and_writes_reading_edition(product_root: Pa
     assert 'title: "论文 A"' in card
     assert 'zotero_key: "AAAA1111"' in card
     assert "year: 2020" in card
+    assert 'venue: "测试期刊"' in card
+    assert 'url: "https://example.test/AAAA1111"' in card
+    assert "https://example.test/AAAA1111" in card
     assert 'status: "PASS"' in card
     assert "reading_verified: true" in card
     assert "当前草稿：`draft-pass`" in card

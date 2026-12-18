@@ -44,7 +44,16 @@ uv run hydrolitagent cards run finalize --theme --run-dir <运行目录> --json
 uv run hydrolitagent cards doctor --json
 ```
 
-完整清单：`uv run hydrolitagent cards --help`（当前 13 个子命令；`run` 含 `prepare` / `finalize` 两个阶段）。
+完整清单：`uv run hydrolitagent cards --help`（当前 14 个子命令；`run` 含 `prepare` / `finalize` 两个阶段）。
+
+**轻量快读卡**（非证据卡，适合快速过目、先了解行情）：
+
+```bash
+uv run hydrolitagent cards brief --paper-input paper-input.json --body quick.md --json
+```
+
+`--body` 是当前 agent 写的短正文（如 `## 一句话`、`## 行情坐标`），不要自带 H1/题录；题录与 YAML 属性由代码从 `paper-input` 读取并生成。产物是
+`briefs/<条目Key>/brief.json` 与 `cards/<条目Key>/card_brief.md`，与证据卡 `card.md` 同目录并存。快读卡不做页码引用和证据校验，也不写 `PASS`；详见[在 Obsidian 里读产物](reading-in-obsidian.md)。
 
 **阅读层自动刷新**：`evidence-validate` 校验通过（`PASS`）、`card-save` 保存成功、
 `run finalize` 成功、主题流程走到 `COMPLETED`、以及 `themes-run` 成功

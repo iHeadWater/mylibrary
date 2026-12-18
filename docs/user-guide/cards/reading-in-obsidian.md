@@ -27,9 +27,12 @@ uv run hydrolitagent cards index --json   # 机器可读报告（含断链自检
 ```text
 <产物根>/
   HOME.md                              阅读入口：怎么读、卡片列表、主题列表
-  cards/INDEX.md                       所有卡片一行一条（只列当前选中的草稿）
+  cards/INDEX.md                       证据卡一行一条（只列当前选中的草稿）+ 快读卡清单
   cards/<条目Key>/card.md              阅读版卡片（YAML 头 + 状态 + 正文 + 来源/主题/精读/图）
+  cards/<条目Key>/card_brief.md        快读卡（YAML 头 + 非证据卡说明 + 正文 + 来源）；轻量、不校验
   cards/<条目Key>/figures/*.png        从转换缓存复制的论文插图
+  briefs/<条目Key>/brief.json          快读卡机器记录（paper-input 题录快照 + 正文字节 +
+                                       哈希）；不参与证据卡哈希链
   reading/themes/<主题编号>.md          当前主题版本的阅读页（来源链接已按新布局重算）
   .reading-layer.json                  生成清单：本层写过哪些文件（用于清理旧页）
   zotero/ themes/ evidence-packs/      机器原稿：**不改**
@@ -120,6 +123,20 @@ uv run hydrolitagent cards index --root /path/to/outputs
 - 历史 `reading.md` 若在修复前写成，可能仍含字面转义换行；写入路径已修，但那些文件属于
   哈希链，**不就地改写**（改写会让主题池一致性检查失败）。
 - 阅读层不做检索、不做科学判断；它只是把已有产物组织成可点的路径。
+
+## 轻量快读卡（`card_brief.md`）
+
+快速过一批论文、先了解行情时，用 `cards brief` 而不是证据卡流程：
+
+- 题录只从 `paper-input`（Zotero 条目 / PDF 附件 / DOI / URL）读一次，正文由当前 agent 写在
+  `--body` 的 Markdown 里；流程不调用模型、不生成 `machine_fields`、不做页码引文校验。
+- 生成 `cards/<条目Key>/card_brief.md`，与证据卡 `card.md` 同目录并存；读者打开后看到的是同一类
+  Obsidian YAML 属性 + 正文 + `## 来源`，但开头明确标注「快读卡 · 非证据卡 · 未做证据校验」。
+  没有 `PASS` / `validated_at` / `reading_verified` 等证据状态。
+- 机器记录在 `briefs/<条目Key>/brief.json`；`cards index` 会把它渲染进 `cards/INDEX.md` 与
+  `HOME.md` 的「快读卡」区，并像其他阅读层页面一样检查链接。快读卡被删除后，旧页由 manifest 清理。
+- `cards brief --link 标签=URL` 可补 arXiv / OpenReview / 代码链接；题录里显示为对应属性与来源行。
+  `--force` 才能覆盖同一论文已有的不同快读卡。
 
 ## 相关
 

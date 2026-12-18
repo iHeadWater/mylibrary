@@ -20,12 +20,14 @@ neither adapters nor a model provider.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlparse
 
 from hydrolitagent.cards.application.markdown_safety import escape_html_like
 from hydrolitagent.cards.application.reading_citations import (
@@ -37,8 +39,13 @@ from hydrolitagent.cards.application.reading_citations import (
 from hydrolitagent.cards.application.reading_links import file_link as _file_link
 from hydrolitagent.cards.application.reading_links import relative_path
 from hydrolitagent.cards.card_validation import fingerprint
+from hydrolitagent.cards.brief import (
+    BRIEFS_DIRNAME,
+    BRIEF_CARD_FILENAME,
+    BRIEF_FILENAME,
+)
 from hydrolitagent.cards.domain.paper import MANIFEST_FILENAME
-from hydrolitagent.cards.publication import atomic_bytes, atomic_text
+from hydrolitagent.cards.publication import atomic_bytes, atomic_text, text_hash
 
 SCHEMA_VERSION = 1
 OPERATION = "cards_index"
@@ -141,6 +148,65 @@ def _md_text(value: Any) -> str:
     for character in ("\\", "|", "[", "]"):
         text = text.replace(character, "\\" + character)
     return text
+
+
+def _safe_http_url(value: Any) -> str | None:
+    """Only explicit http(s) URLs may become clickable links in generated pages."""
+
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 or ch in "<>\"'`" for ch in text):
+        return None
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return text
+
+
+def _link_text(value: Any) -> str:
+    """Escape a label for Markdown link text (including HTML tags with attributes)."""
+
+    return html.escape(_md_text(value), quote=True)
+
+
+_DOI_PATTERN = re.compile(r"^10\.\d+/\S+$")
+
+
+def _safe_doi(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or not _DOI_PATTERN.fullmatch(text):
+        return None
+    if any(ch.isspace() or ord(ch) < 32 or ch in "<>\"'`" for ch in text):
+        return None
+    return text
+
+
+def _path_unsafe_output(root: Path, path: Path) -> bool:
+    """Refuse generated writes through a link/junction or outside ``root``."""
+
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return True
+    current = root
+    for part in relative.parts:
+        current = current / part
+        try:
+            if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
+                return True
+        except OSError:
+            return True
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return True
+    return False
 
 
 _relative = relative_path
@@ -528,6 +594,91 @@ def _group_drafts(drafts: list[_Draft]) -> dict[str, list[_Draft]]:
     return groups
 
 
+def _scan_briefs(root: Path, warnings: list[str]) -> list[dict[str, Any]]:
+    """Read lightweight brief records; malformed records never stop the layer."""
+
+    base = root / BRIEFS_DIRNAME
+    if base.is_symlink() or not base.is_dir():
+        if base.exists() or base.is_symlink():
+            warnings.append(f"BRIEF_INVALID:{BRIEFS_DIRNAME}")
+        return []
+    briefs: list[dict[str, Any]] = []
+    for path in sorted(base.glob(f"*/{BRIEF_FILENAME}")):
+        try:
+            path.resolve().relative_to(root.resolve())
+        except (OSError, ValueError):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        if path.is_symlink():
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        if (
+            not isinstance(record, dict)
+            or record.get("kind") != "brief"
+            or record.get("schema_version") != 1
+        ):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        key = path.parent.name
+        item = (record.get("source") or {}).get("item") if isinstance(record.get("source"), dict) else None
+        body = record.get("body_markdown")
+        if (
+            not isinstance(item, dict)
+            or record.get("parent_key") != key
+            or not re.fullmatch(r"[A-Z0-9]{8}", key)
+            or not isinstance(body, str)
+            or not body.strip()
+            or record.get("body_sha256") != text_hash(body)
+        ):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        source = record.get("source") if isinstance(record.get("source"), dict) else {}
+        raw_attachment = source.get("attachment_key")
+        if not isinstance(raw_attachment, str) or not re.fullmatch(r"[A-Z0-9]{8}", raw_attachment):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        raw_date = record.get("created_at")
+        if not isinstance(raw_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        try:
+            datetime.strptime(raw_date, "%Y-%m-%d")
+        except ValueError:
+            warnings.append(f"BRIEF_INVALID:{path.relative_to(root).as_posix()}")
+            continue
+        meta = record.get("meta") if isinstance(record.get("meta"), dict) else {}
+        raw_links = meta.get("links") if isinstance(meta.get("links"), list) else []
+        links: list[tuple[str, str]] = []
+        for link in raw_links:
+            if not isinstance(link, dict):
+                continue
+            label, url = link.get("label"), link.get("url")
+            if isinstance(label, str) and label.strip() and _safe_http_url(url):
+                links.append((label.strip(), url))
+        briefs.append(
+            {
+                "parent_key": key,
+                "title": item.get("title") if isinstance(item.get("title"), str) else key,
+                "authors": item.get("authors_full") or _authors_of(item),
+                "year": _year_of(item),
+                "venue": item.get("venue") if isinstance(item.get("venue"), str) else None,
+                "doi": _safe_doi(item.get("doi")),
+                "url": _safe_http_url(item.get("url")),
+                "attachment_key": raw_attachment,
+                "body_markdown": escape_html_like(body.rstrip()),
+                "created_at": raw_date,
+                "basis": meta.get("basis") if isinstance(meta.get("basis"), str) else None,
+                "links": links,
+            }
+        )
+    return sorted(briefs, key=lambda item: item["parent_key"])
+
+
 def _reading_accepted(record: dict[str, Any]) -> bool:
     status = record.get("reading_status")
     if isinstance(status, str):
@@ -840,6 +991,7 @@ def _front_matter(entry: dict[str, Any]) -> str:
         ("year", entry["year"]),
         ("venue", entry["venue"]),
         ("doi", entry["doi"]),
+        ("url", entry["url"]),
         ("zotero_key", entry["parent_key"]),
         ("status", entry["status"]),
         ("validated_at", entry["validated_at"]),
@@ -909,8 +1061,11 @@ def _card_page(entry: dict[str, Any], path: Path,
         source_lines.append(
             f"- PDF 附件：[打开 PDF](zotero://open-pdf/library/items/{entry['attachment_key']})"
         )
-    if entry["doi"]:
-        source_lines.append(f"- DOI：[{_md_text(entry['doi'])}](https://doi.org/{entry['doi']})")
+    safe_doi = _safe_doi(entry.get("doi"))
+    if safe_doi:
+        source_lines.append(f"- DOI：[{_link_text(safe_doi)}](<https://doi.org/{safe_doi}>)")
+    if entry.get("url"):
+        source_lines.append(f"- 论文链接：<{entry['url']}>")
     related = _related_themes_text(entry, path, theme_paths, theme_titles)
     readings = _reading_links_text(entry, path)
     lines = [
@@ -949,12 +1104,80 @@ def _card_page(entry: dict[str, Any], path: Path,
     return "\n".join(lines)
 
 
+def _brief_front_matter(brief: dict[str, Any]) -> str:
+    named: dict[str, str] = {}
+    for label, url in brief.get("links", ()):
+        key = label.casefold().replace(" ", "")
+        if key in {"arxiv", "openreview", "code"}:
+            named.setdefault(key, url)
+    source_pdf = (
+        f"zotero://open-pdf/library/items/{brief['attachment_key']}"
+        if brief.get("attachment_key")
+        else None
+    )
+    fields: list[tuple[str, Any]] = [
+        ("title", brief["title"]),
+        ("authors", brief["authors"]),
+        ("year", brief["year"]),
+        ("venue", brief["venue"]),
+        ("doi", brief["doi"]),
+        ("url", brief["url"]),
+        ("zotero_key", brief["parent_key"]),
+        ("card_type", "brief"),
+        ("created_at", brief["created_at"]),
+        ("source_pdf", source_pdf),
+        ("tags", []),
+    ]
+    fields.extend((key, value) for key, value in named.items())
+    if brief.get("basis"):
+        fields.append(("basis", brief["basis"]))
+    lines = ["---"]
+    lines.extend(f"{name}: {_yaml_scalar(value)}" for name, value in fields)
+    lines.append("---")
+    return "\n".join(lines)
+
+
+def _brief_page(brief: dict[str, Any]) -> str:
+    source_lines = [
+        f"- Zotero 条目：[在 Zotero 中打开](zotero://select/library/items/{brief['parent_key']})"
+    ]
+    if brief.get("attachment_key"):
+        source_lines.append(
+            f"- PDF 附件：[打开 PDF](zotero://open-pdf/library/items/{brief['attachment_key']})"
+        )
+    safe_doi = _safe_doi(brief.get("doi"))
+    if safe_doi:
+        source_lines.append(f"- DOI：[{_link_text(safe_doi)}](<https://doi.org/{safe_doi}>)")
+    if brief.get("url"):
+        source_lines.append(f"- 论文链接：<{brief['url']}>")
+    for label, url in brief.get("links", ()):
+        source_lines.append(f"- {_link_text(label)}：<{url}>")
+    date_text = brief.get("created_at") or "—"
+    lines = [
+        _brief_front_matter(brief),
+        "",
+        f"> 快读卡 · 非证据卡 · 未做证据校验 · 卡片日期：{date_text}",
+        "",
+        brief["body_markdown"].rstrip(),
+        "",
+        "## 来源",
+        "",
+        "\n".join(source_lines),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------------------
 # Home and index
 # --------------------------------------------------------------------------------------
 
 
-def _index_page(entries: list[dict[str, Any]], root: Path) -> str:
+def _index_page(
+    entries: list[dict[str, Any]],
+    root: Path,
+    briefs: Sequence[dict[str, Any]] = (),
+) -> str:
     lines = [
         "# 文献卡索引",
         "",
@@ -971,7 +1194,7 @@ def _index_page(entries: list[dict[str, Any]], root: Path) -> str:
         validated = entry["validated_at"] or "—"
         lines.append(
             f"| `{entry['parent_key']}` "
-            f"| {_md_text(entry['title'])} "
+            f"| {_link_text(entry['title'])} "
             f"| {year} "
             f"| {entry['status']} "
             f"| {_md_text(validated)} "
@@ -982,10 +1205,24 @@ def _index_page(entries: list[dict[str, Any]], root: Path) -> str:
     if not entries:
         lines.append("| — | 还没有可读的草稿 | — | — | — | — | — | — |")
     lines.append("")
+    if briefs:
+        lines.extend(["## 快读卡", ""])
+        for brief in briefs:
+            card_path = root / CARDS_DIRNAME / brief["parent_key"] / BRIEF_CARD_FILENAME
+            lines.append(
+                f"- {_file_link(_link_text(brief['title']), card_path, index_path.parent)} · "
+                f"`{brief['parent_key']}`"
+            )
+        lines.append("")
     return "\n".join(lines)
 
 
-def _home_page(entries: list[dict[str, Any]], themes: list[_Theme], root: Path) -> str:
+def _home_page(
+    entries: list[dict[str, Any]],
+    themes: list[_Theme],
+    root: Path,
+    briefs: Sequence[dict[str, Any]] = (),
+) -> str:
     home = root / HOME_FILENAME
     lines = [
         "# 文献阅读层",
@@ -1007,11 +1244,21 @@ def _home_page(entries: list[dict[str, Any]], themes: list[_Theme], root: Path) 
             card_path = root / CARDS_DIRNAME / entry["parent_key"] / "card.md"
             year = f"{entry['year']} · " if entry["year"] is not None else ""
             lines.append(
-                f"- {_file_link(_md_text(entry['title']), card_path, home.parent)} · "
+                f"- {_file_link(_link_text(entry['title']), card_path, home.parent)} · "
                 f"{year}{entry['status']}"
             )
     else:
         lines.append("- 还没有可读的草稿；先跑 `evidence-generate` 与 `evidence-validate`。")
+    lines.extend(["", "## 快读卡", ""])
+    if briefs:
+        for brief in briefs:
+            card_path = root / CARDS_DIRNAME / brief["parent_key"] / BRIEF_CARD_FILENAME
+            lines.append(
+                f"- {_file_link(_link_text(brief['title']), card_path, home.parent)} · 快读卡 · "
+                f"`{brief['parent_key']}`"
+            )
+    else:
+        lines.append("- 还没有快读卡；先跑 `cards brief`。")
     lines.extend(["", f"- 全部卡片：[文献卡索引](<{CARDS_DIRNAME}/{INDEX_FILENAME}>)", "", "## 主题", ""])
     theme_index = root / THEMES_DIRNAME / "index.md"
     theme_paths = {theme.theme_id: root / READING_DIRNAME / THEMES_DIRNAME / f"{theme.theme_id}.md"
@@ -1033,6 +1280,7 @@ def _home_page(entries: list[dict[str, Any]], themes: list[_Theme], root: Path) 
         "- 生成清单 `.reading-layer.json` 记录本层写过的文件；已删除草稿或退休主题的旧页会随重建清理。",
         "- 旧目录 `survey-ai-scientist/`、`_archive/` 与其他 vault 杂项**不在**本阅读层。",
         "- 卡片状态取自最新 `validation.json`；`PASS` 只表示确定性规则通过，不证明科学正确。",
+        "- 快读卡（`card_brief.md`）是轻量阅读笔记，未经证据卡校验；不要当成 `PASS` 的证据卡。",
         "",
     ])
     return "\n".join(lines)
@@ -1043,6 +1291,85 @@ def _home_page(entries: list[dict[str, Any]], themes: list[_Theme], root: Path) 
 # --------------------------------------------------------------------------------------
 
 
+def _link_scan_text(text: str) -> str:
+    """Remove code and math spans that merely look like markdown links.
+
+    LaTeX such as ``\\mathrm{SHT}[(u*\\kappa)](l,m)`` matches the markdown
+    ``](target)`` shape and would otherwise be reported as a broken link on a
+    generated brief page.
+    """
+
+    lines = text.split("\n")
+    without_fences: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in lines:
+        marker = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+        if fence_len:
+            if marker and marker.group(1)[0] == fence_char and len(marker.group(1)) >= fence_len:
+                fence_char, fence_len = "", 0
+            continue
+        if marker:
+            fence_char, fence_len = marker.group(1)[0], len(marker.group(1))
+            continue
+        without_fences.append(line)
+    text = "\n".join(without_fences)
+
+    # Inline code first: backticks may contain a literal ``$$`` that must not
+    # pair with a later display-math opener and hide a real link between them.
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        if text[index] == "`":
+            end = index
+            while end < len(text) and text[end] == "`":
+                end += 1
+            run = end - index
+            closing = text.find("`" * run, end)
+            if closing != -1:
+                index = closing + run
+                continue
+            out.append(text[index:end])
+            index = end
+            continue
+        out.append(text[index])
+        index += 1
+    text = "".join(out)
+
+    # Math: skip escaped dollars so ``\\$5 ... \\$10`` cannot hide a link.
+    out = []
+    index = 0
+    while index < len(text):
+        if text[index] == "\\" and index + 1 < len(text):
+            out.append(text[index:index + 2])
+            index += 2
+            continue
+        if text.startswith("$$", index):
+            closing = text.find("$$", index + 2)
+            if closing != -1:
+                index = closing + 2
+                continue
+            out.append("$$")
+            index += 2
+            continue
+        if text[index] == "$":
+            closing = index + 1
+            while closing < len(text) and text[closing] not in "\n$":
+                if text[closing] == "\\":
+                    closing += 2
+                    continue
+                closing += 1
+            if closing < len(text) and text[closing] == "$":
+                index = closing + 1
+                continue
+            out.append("$")
+            index += 1
+            continue
+        out.append(text[index])
+        index += 1
+    return "".join(out)
+
+
 def _check_links(paths: list[Path], root: Path) -> tuple[int, list[dict[str, str]]]:
     checked = 0
     broken: list[dict[str, str]] = []
@@ -1051,7 +1378,7 @@ def _check_links(paths: list[Path], root: Path) -> tuple[int, list[dict[str, str
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        for match in _LINK_RE.finditer(text):
+        for match in _LINK_RE.finditer(_link_scan_text(text)):
             target = match.group(1) or match.group(2) or ""
             target = target.split("#", 1)[0].strip()
             if not target:
@@ -1091,6 +1418,7 @@ def build_reading_layer(root: Path, *, runtime_dir: Path | None = None) -> dict[
         "broken_links": [],
         "card_count": 0,
         "theme_count": 0,
+        "brief_count": 0,
     }
     if not root.is_dir():
         report["error"] = {"code": "READING_ROOT_MISSING", "message": f"产物根不存在：{root}"}
@@ -1105,6 +1433,44 @@ def build_reading_layer(root: Path, *, runtime_dir: Path | None = None) -> dict[
 
     drafts = _scan_drafts(root, warnings, errors)
     themes = _scan_themes(root, warnings, errors)
+    briefs = _scan_briefs(root, warnings)
+    previous_owned = set(_read_layer_manifest(root))
+    if not errors:
+        preflight = [
+            root / HOME_FILENAME,
+            root / CARDS_DIRNAME / INDEX_FILENAME,
+        ]
+        preflight.extend(
+            root / READING_DIRNAME / THEMES_DIRNAME / f"{theme.theme_id}.md"
+            for theme in themes
+        )
+        for parent_key in {draft.parent_key for draft in drafts}:
+            preflight.append(root / CARDS_DIRNAME / parent_key / "card.md")
+            preflight.append(root / CARDS_DIRNAME / parent_key / FIGURE_DIRNAME)
+        preflight.extend(
+            root / CARDS_DIRNAME / brief["parent_key"] / BRIEF_CARD_FILENAME
+            for brief in briefs
+        )
+        unsafe = [
+            path.relative_to(root).as_posix()
+            for path in preflight
+            if _path_unsafe_output(root, path)
+        ]
+        errors.extend(f"OUTPUT_PATH_UNSAFE:{value}" for value in unsafe)
+    if not errors:
+        for brief in briefs:
+            card_rel = f"{CARDS_DIRNAME}/{brief['parent_key']}/{BRIEF_CARD_FILENAME}"
+            card_path = root / card_rel
+            if card_path.exists() and card_rel not in previous_owned:
+                # A previous build may have written the page and failed before
+                # updating the manifest. Byte-identical output is ours; a
+                # different file is the user's and stays untouched.
+                try:
+                    existing_page = card_path.read_text(encoding="utf-8") if card_path.is_file() else None
+                except OSError:
+                    existing_page = None
+                if existing_page != _brief_page(brief):
+                    errors.append(f"BRIEF_TARGET_OCCUPIED:{card_rel}")
     if errors:
         # Fail closed: a partial scan would silently remove cards or themes from
         # an otherwise good vault, so keep the previous pages untouched.
@@ -1194,7 +1560,8 @@ def build_reading_layer(root: Path, *, runtime_dir: Path | None = None) -> dict[
             "authors": _authors_of(item),
             "year": _year_of(item),
             "venue": item.get("venue") if isinstance(item.get("venue"), str) else None,
-            "doi": item.get("doi") if isinstance(item.get("doi"), str) else None,
+            "doi": _safe_doi(item.get("doi")),
+            "url": _safe_http_url(item.get("url")),
             "attachment_key": source.get("attachment_key") if isinstance(source.get("attachment_key"), str) else "",
             "status": status,
             "validated_at": latest.get("validated_at") if latest else None,
@@ -1239,13 +1606,19 @@ def build_reading_layer(root: Path, *, runtime_dir: Path | None = None) -> dict[
                     root=root, written=written, unchanged=unchanged)
         generated.append(card_path)
 
+    for brief in briefs:
+        card_path = root / CARDS_DIRNAME / brief["parent_key"] / BRIEF_CARD_FILENAME
+        _write_text(card_path, _brief_page(brief), root=root,
+                    written=written, unchanged=unchanged)
+        generated.append(card_path)
+
     index_path = root / CARDS_DIRNAME / INDEX_FILENAME
-    _write_text(index_path, _index_page(entries, root), root=root,
+    _write_text(index_path, _index_page(entries, root, briefs), root=root,
                 written=written, unchanged=unchanged)
     generated.append(index_path)
 
     home_path = root / HOME_FILENAME
-    _write_text(home_path, _home_page(entries, themes, root), root=root,
+    _write_text(home_path, _home_page(entries, themes, root, briefs), root=root,
                 written=written, unchanged=unchanged)
     generated.append(home_path)
 
@@ -1254,6 +1627,7 @@ def build_reading_layer(root: Path, *, runtime_dir: Path | None = None) -> dict[
     report["broken_links"] = broken
     report["card_count"] = len(entries)
     report["theme_count"] = len(themes)
+    report["brief_count"] = len(briefs)
 
     # The manifest is the ownership record for stale-page cleanup: only files a
     # previous build wrote may be deleted, never user notes dropped into the

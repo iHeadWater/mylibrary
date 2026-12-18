@@ -32,6 +32,7 @@ from hydrolitagent.cards.ai_config import (
     resolve_ai_config,
     subject_card_config,
 )
+from hydrolitagent.cards.brief import BriefError, save_brief
 from hydrolitagent.cards.composition import (
     build_doctor_report,
     build_markdown_pipeline,
@@ -335,6 +336,25 @@ def _parser() -> argparse.ArgumentParser:
     card_show.add_argument("--version-id", help="形如 v1、v2；默认当前版本")
     card_show.add_argument("--output-root", help="产物根；默认按 configs/paths.toml 解析")
     card_show.add_argument("--json", action="store_true", help="输出机器可读取 JSON")
+
+    brief = subparsers.add_parser(
+        "brief",
+        help="保存轻量快读卡：card_brief.md（非证据卡，不做证据校验）",
+    )
+    brief.add_argument("--paper-input", required=True, help="READY 的单篇 paper-input JSON")
+    brief.add_argument("--body", required=True, help="快读卡正文 Markdown（不要自带 H1/题录）")
+    brief.add_argument(
+        "--link",
+        action="append",
+        default=[],
+        metavar="LABEL=URL",
+        help="补充链接（如 arXiv=... / OpenReview=... / code=...），可重复",
+    )
+    brief.add_argument("--basis", help="卡片依据说明（可选）")
+    brief.add_argument("--output-root", help="产物根；默认按 configs/paths.toml 解析")
+    brief.add_argument("--force", action="store_true", help="覆盖同一论文已有的快读卡")
+    brief.add_argument("--no-index", action="store_true", help="保存后不刷新阅读层")
+    brief.add_argument("--json", action="store_true", help="输出机器可读取 JSON")
     return parser
 
 
@@ -379,6 +399,22 @@ def _attempt_lines(result: dict[str, Any]) -> list[str]:
 
 
 def _render_human(result: dict[str, Any]) -> str:
+    if result.get("operation") == "cards_brief":
+        if not result.get("ok"):
+            error = result.get("error") or {}
+            return f"快读卡保存失败 [{error.get('code', 'UNKNOWN')}]：{error.get('message', '未知错误')}"
+        action = {"created": "已创建", "updated": "已更新", "unchanged": "未变化"}.get(
+            str(result.get("action")), str(result.get("action"))
+        )
+        lines = [
+            f"{action}快读卡：{result.get('parent_key')}",
+            f"- 页面：{result.get('card_path')}",
+            f"- 记录：{result.get('brief_path')}",
+        ]
+        reading_layer = _reading_layer_line(result)
+        if reading_layer:
+            lines.append(reading_layer)
+        return "\n".join(lines)
     if result.get("operation") == "card_version_save":
         if result.get("error"):
             error = result["error"]
@@ -844,9 +880,45 @@ def _reading_layer_line(result: dict[str, Any]) -> str | None:
     )
 
 
+def _run_brief(args) -> dict[str, Any]:
+    """Save one lightweight brief card and refresh the reading layer."""
+
+    try:
+        root = resolve_literature_root(root=args.output_root)
+        result = save_brief(
+            args.paper_input,
+            args.body,
+            root=root,
+            links=tuple(args.link or ()),
+            basis=args.basis,
+            force=bool(args.force),
+        )
+    except BriefError as exc:
+        return {
+            "schema_version": 1,
+            "operation": "cards_brief",
+            "ok": False,
+            "error": {"code": exc.code, "message": str(exc)},
+        }
+    except (PathConfigError, OSError, ValueError) as exc:
+        return {
+            "schema_version": 1,
+            "operation": "cards_brief",
+            "ok": False,
+            "error": {"code": "BRIEF_FAILED", "message": str(exc)},
+        }
+    if not args.no_index:
+        _refresh_root(result, root)
+    return result
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_stdio()
     args = _parser().parse_args(argv)
+    if args.command == "brief":
+        result = _run_brief(args)
+        _emit(result, args.json)
+        return 0 if result.get("ok") else 2
     if args.command == "index":
         result = _run_index(args)
         _emit(result, args.json)

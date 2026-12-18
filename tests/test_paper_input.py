@@ -869,3 +869,48 @@ class StandaloneInputConfigTests(unittest.TestCase):
         for timeout in (float("nan"), 0, -1, True):
             with self.subTest(timeout=timeout), self.assertRaises(ConfigError):
                 load_paper_input_config(timeout_seconds=timeout)
+
+
+def test_candidate_keeps_venue_and_full_authors_but_not_local_paths() -> None:
+    from hydrolitagent.cards.paper_input import _candidate
+
+    candidate = _candidate(
+        {
+            "key": "ABCD1234",
+            "meta": {"creatorSummary": "张三 等", "numChildren": 1},
+            "data": {
+                "itemType": "journalArticle",
+                "title": "A paper",
+                "date": "2026-12",
+                "DOI": "10.1000/example",
+                "url": "https://example.test/paper",
+                "publicationTitle": "测试期刊",
+                "creators": [
+                    {"creatorType": "author", "firstName": "San", "lastName": "Zhang"},
+                    {"creatorType": "author", "name": "A Consortium"},
+                ],
+                "local_path": "C:/private/paper.pdf",
+            },
+        }
+    )
+
+    assert candidate["venue"] == "测试期刊"
+    assert candidate["authors_full"] == "San Zhang, A Consortium"
+    assert candidate["creators"] == "张三 等"
+    assert candidate["url"] == "https://example.test/paper"
+    assert "local_path" not in candidate
+
+
+def test_candidate_venue_falls_back_to_proceedings_then_missing() -> None:
+    from hydrolitagent.cards.paper_input import _candidate
+
+    def record(data: dict[str, object]) -> dict[str, object]:
+        return {"key": "ABCD1234", "meta": {}, "data": {"title": "T", **data}}
+
+    assert _candidate(record({"itemType": "conferencePaper", "proceedingsTitle": "NeurIPS 2026"}))["venue"] == "NeurIPS 2026"
+    assert _candidate(record({"itemType": "bookSection", "bookTitle": "A Book"}))["venue"] == "A Book"
+    assert _candidate(record({"itemType": "conferencePaper", "conferenceName": "A Conference"}))["venue"] == "A Conference"
+    assert _candidate(record({"itemType": "preprint", "repository": "arXiv"}))["venue"] == "arXiv"
+    assert _candidate(record({"itemType": "report", "publisher": "A Publisher"}))["venue"] == "A Publisher"
+    assert _candidate(record({"itemType": "journalArticle", "publicationTitle": " "}))["venue"] is None
+    assert _candidate(record({"itemType": "journalArticle"}))["venue"] is None

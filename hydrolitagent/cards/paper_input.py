@@ -49,6 +49,56 @@ def _library_path(
     )
 
 
+_VENUE_FIELDS = (
+    "publicationTitle",
+    "proceedingsTitle",
+    "bookTitle",
+    "conferenceName",
+    "repository",
+    "publisher",
+)
+
+
+def _venue_of(data: dict[str, Any]) -> str | None:
+    """The best human-readable venue a Zotero item carries.
+
+    Zotero keeps the venue in different fields per item type.  The reading
+    layer has always rendered ``venue`` but the paper-input snapshot never
+    produced it; journal articles therefore showed ``venue: null`` even when
+    ``publicationTitle`` was present.
+    """
+
+    for field in _VENUE_FIELDS:
+        value = data.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _authors_full(data: dict[str, Any]) -> str | None:
+    """All creator names, for readable card headers; ``creators`` stays short."""
+
+    creators = data.get("creators")
+    if not isinstance(creators, list):
+        return None
+    names: list[str] = []
+    for creator in creators:
+        if not isinstance(creator, dict):
+            continue
+        name = creator.get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+            continue
+        parts = [
+            value.strip()
+            for value in (creator.get("firstName"), creator.get("lastName"))
+            if isinstance(value, str) and value.strip()
+        ]
+        if parts:
+            names.append(" ".join(parts))
+    return ", ".join(names) or None
+
+
 def _candidate(record: dict[str, Any]) -> dict[str, Any]:
     data = record.get("data")
     meta = record.get("meta")
@@ -59,9 +109,11 @@ def _candidate(record: dict[str, Any]) -> dict[str, Any]:
         "item_type": data.get("itemType"),
         "title": data.get("title"),
         "creators": meta.get("creatorSummary"),
+        "authors_full": _authors_full(data),
         "date": data.get("date"),
         "doi": data.get("DOI"),
         "url": data.get("url"),
+        "venue": _venue_of(data),
         "child_count": meta.get("numChildren"),
     }
 
