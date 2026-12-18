@@ -712,3 +712,50 @@ def test_skill_literals_use_the_plural_outputs_root() -> None:
         assert "outputs/weekly-review" in text, (
             f"{rel} 缺少复数形式的默认字面量 —— 未配置的检出需要它作为回退锚点"
         )
+
+
+# --------------------------------------------------------------------------------------
+# 11. 主题知识库与位置索引：属个人 vault，默认位置不得入库
+# --------------------------------------------------------------------------------------
+
+
+TOPICS_IGNORED_PATHS = (
+    "topics/_registry.toml",
+    "topics/_generated/_topics.json",
+    "topics/_generated/_topics.md",
+    "topics/demo/index.md",
+    "topics/demo/materials/private.pdf",
+)
+
+TOPICS_NOT_IGNORED_PATHS = (
+    "hydrolitagent/topics/cli.py",
+    "hydrolitagent/topics/catalog.py",
+    "docs/user-guide/topics.md",
+)
+
+
+def test_topics_knowledge_base_and_location_index_are_ignored_and_untracked() -> None:
+    """主题知识库、注册表与位置索引是个人 vault 内容，默认不得入库。
+
+    ``outputs/`` 已是默认产物根并整体 ignore；这一条额外守住"产物根被指回
+    仓库根"的兜底路径，避免个人主题、位置索引或注册表被 ``git add`` 带走。
+    同时确认包内 ``hydrolitagent/topics/`` 的代码不会被过宽的根目录规则误伤。
+    """
+
+    not_ignored = [path for path in TOPICS_IGNORED_PATHS if not _is_ignored(path)]
+    assert not not_ignored, (
+        "these private topic/vault paths are NOT covered by any git ignore rule and "
+        "could therefore be committed by accident:\n  " + "\n  ".join(not_ignored)
+    )
+
+    wrongly_ignored = [path for path in TOPICS_NOT_IGNORED_PATHS if _is_ignored(path)]
+    assert not wrongly_ignored, (
+        "these topic-layer source/doc paths ARE matched by an ignore rule — the rules "
+        "are too broad:\n  " + "\n  ".join(wrongly_ignored)
+    )
+
+    tracked = _git_ls_files("topics")
+    assert tracked == [], (
+        "topics/ 下仍有被跟踪的文件 —— 主题知识库与位置索引属于个人 vault，"
+        "不应提交到代码仓库:\n  " + "\n  ".join(tracked)
+    )

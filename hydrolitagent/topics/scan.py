@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import MATERIALS_DIRNAME, Ref, TopicsError, resolve_in_vault
+from .config import MATERIALS_DIRNAME, Ref, TopicsError, is_redirected, resolve_in_vault
 
 BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
 THEME_PATTERN = re.compile(r"TH-[A-Za-z0-9-]+")
@@ -248,21 +248,10 @@ class ResolvedFileRef:
     status: str  # ok | missing | outside
 
 
-def _redirected(path: Path) -> bool:
-    """True for symlinks and Windows junctions (``is_symlink`` misses junctions)."""
-    try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, "is_junction", None)
-        return bool(is_junction and is_junction())
-    except OSError:
-        return True
-
-
 def scan_materials(topic_dir: Path) -> tuple[Material, ...]:
     """Recursively list ``materials/``; hidden entries, links and junctions are ignored."""
     root = Path(topic_dir) / MATERIALS_DIRNAME
-    if not root.is_dir() or _redirected(root):
+    if not root.is_dir() or is_redirected(root):
         return ()
 
     items: list[Material] = []
@@ -278,7 +267,7 @@ def scan_materials(topic_dir: Path) -> tuple[Material, ...]:
             if entry.name.startswith("."):
                 continue
             path = Path(entry.path)
-            if _redirected(path):
+            if is_redirected(path):
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False):

@@ -194,6 +194,8 @@ cache/
 graphify-out/
 hydrolitagent.egg-info/
 papers/
+# 主题知识库与位置索引属于个人 vault（默认产物根 outputs/ 已在上方忽略）
+/topics/
 .claude/settings.local.json
 tasks/
 .claude/

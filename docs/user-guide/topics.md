@@ -24,10 +24,19 @@ uv run hydrolitagent topics add flood-learn sources/notes/清单.md --link
 
 # 3. 重建索引（new/add/remove 默认会重建当前主题）
 uv run hydrolitagent topics build --json
+
+# 4. 查主题位置（只读，不写盘；索引未生成也能用）
+uv run hydrolitagent topics list
+uv run hydrolitagent topics show flood-learn
 ```
 
 然后在 Obsidian 里打开主题文件夹：`index.md` 是学习路线，`materials/` 里是素材本体，
 `index.md` 里有链接跳到自动生成的素材索引。
+
+如果主题要放在另一个 Obsidian vault 里，给 `topics new` / `topics add` / `topics build` /
+`topics remove` / `topics list` / `topics show` 传 `--vault <vault 根>`。注册表、生成页、
+视频笔记扫描与只读查询都跟着这个 vault 走；视频笔记也要导入同一个 vault
+（`video_notes import ... --vault <vault 根>`）。
 
 ## 素材怎么放
 
@@ -53,7 +62,11 @@ uv run hydrolitagent topics build --json
 <产物根>/
   topics/
     _registry.toml            # 只登记不在 topics/<slug>/ 的主题
-    _generated/<slug>.md      # 自动索引（可删可重建）
+    _generated/
+      <slug>.md               # 单主题素材索引（可删可重建）
+      _topics.md              # 全部主题的位置目录（自动生成，人读）
+      _topics.json            # 全部主题的位置清单（自动生成，机器读）
+      .topics-layer.json      # 生成清单（记录本工具写过的文件与哈希）
     flood-learn/              # 默认位置，无需登记
       index.md                # 人写：目标、路线、阅读顺序
       mapping.toml            # 人写：论文主题页 / 视频 / 子题
@@ -81,6 +94,56 @@ uv run hydrolitagent topics build --json
 `_registry.toml` 由 `topics new --path` 维护；它被重写时会规范化格式（注释不保留）。
 `refs.toml` 里的 `file` 路径必须是 vault 相对路径，不能包含 `..`。
 
+## 找主题与位置记录
+
+位置有两层：**事实源**是 vault 里的主题目录（默认 `topics/<slug>/`；放在 vault 其他
+目录的主题登记在 `topics/_registry.toml`），**完整索引**是 `topics/_generated/_topics.md`
+与 `_topics.json`。索引是派生记录，可随时重建；删了 `_generated/` 也不会丢位置。
+
+```bash
+uv run hydrolitagent topics list             # 人读：首行 VAULT 绝对路径；行内 slug / 相对位置 / 标题
+uv run hydrolitagent topics list --json      # 机读：含当前机器解析出的绝对路径
+uv run hydrolitagent topics show flood-learn # 目录、入口、映射、引用、素材、生成页
+uv run hydrolitagent topics show flood-learn --json
+```
+
+**第一次什么时候落盘？** 位置索引由 `topics build` 写入：对已有 vault 实现后跑一次
+`topics build` 会一次性补建全部现有主题；日常 `topics new` / `add` / `remove` 默认会
+顺带 build，所以新建或改动主题时自动更新。之后每次 build 幂等，内容没变报
+`unchanged`，`--topic` 只筛生成页、清单仍覆盖全部主题。
+
+`list` / `show` 是只读查询，**不会**创建或修改任何文件；索引尚未生成时它们仍从目录 +
+注册表实时解析，并提示运行 `topics build`（JSON 的 `catalog_exists` 为 `false`）。
+`topics build --dry-run` 只计算不写盘。
+
+`build --topic <slug>` 只渲染选中的生成页，但清单仍覆盖全部主题；尚未生成的生成页在
+`_topics.md` 里显示「素材索引：尚未生成」，下次全量 `build` 补齐链接。
+
+手工移动主题目录后：移回 `topics/<slug>/`，或把新位置写进 `topics/_registry.toml`；
+`topics list` 会对失效的登记路径报 `REGISTRY_PATH_MISSING`。
+
+## 存储与隐私
+
+- **存在哪：** 清单只写进 `<vault>/topics/_generated/_topics.json` 与 `_topics.md`，
+  原子写入并登记在 `.topics-layer.json`；随 vault 同步、备份、拷贝。不建数据库，也不在
+  本机另存一份缓存。
+- **存什么：** 只存 `slug`、标题、vault 相对路径、是否登记位置，以及 `mapping` /
+  `index` / `generated` 的相对路径。**不存**绝对路径、盘符、用户名、主机名、时间戳、
+  素材内容或视频 URL。
+- **不进仓库：** 仓库根的 `.gitignore` 已忽略 `/topics/`（默认产物根 `outputs/`、`papers/`、
+  个人 `.env` 也本来就被忽略）；测试与文档只用临时目录和占位符，不写任何人的真实路径。
+- **隐私边界 = vault 边界：** 索引只含 vault 里本来就有的主题名与位置；能读 vault 的人
+  本来就能扫描出同样信息。共享 vault 的协作者能看到索引（与主题正文同级）；需要完全
+  私密就用不共享的 vault。命令不访问其他 vault、不联网、不上报，也不内置遥测。
+- **权限与加密：** 访问控制沿用 Google Drive / OneDrive 与操作系统对 vault 的权限；工具
+  不额外改权限、不加密索引。要防云盘或协作者读取，请使用加密 vault 或系统全盘加密。
+- **绝对路径只在运行时：** 人类 `topics list` 首行会打印 `VAULT` 绝对路径；
+  `topics list --json` / `show` 输出里的 `vault`、`path` 也是当前机器解析出的绝对路径，
+  方便本机调用，不会写回任何文件；分享终端输出前请留意。
+- **每个人各自一套：** vault 根由各人的 `HYDROLITAGENT_ROOT` / `HYDROLITAGENT_LITERATURE_ROOT`
+  （个人 `.env`，不入库）或 `--vault` 决定；每个 vault 自带注册表与清单。同一个 vault
+  多人/多机使用时清单字节一致（只存相对路径），不同 vault 互不串。
+
 ## 移出素材
 
 ```bash
@@ -97,10 +160,15 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 再加 `refs.toml` 的 file 引用）、链接、未归类视频与报告。生成页**不要手改**，下一次构建会按
 哈希判断并提示。
 
+生成页头部还会链接到全量主题目录 `_topics.md`；`_topics.md` 再链回每个主题的 `index.md`
+与生成页，方便在 Obsidian 里互相跳转。`_topics.md` / `_topics.json` 同样**不要手改**，
+手改会按 `dirty` 报出、退出码 2。
+
 ## 边界
 
 - 生成器只写 `topics/_generated/`；`new/add/remove` 只写主题目录与注册表，不碰
   `themes/`、`reading/`、`cards/`。
+- 位置索引是派生记录，不引入数据库；`list` / `show` 只读，不写盘、不自动补建。
 - `mapping.toml` 仍是论文主题页与视频归属的唯一事实源；`refs.toml` 只存引用。
 - 视频只做资料入口：不抽取 claim、不参与主题结论、不进入证据链。
 - `mapping.toml` 里 `videos` 的三种写法（BV 号、笔记名、本地视频目录名）继续有效。

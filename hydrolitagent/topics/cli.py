@@ -1,9 +1,10 @@
-"""``hydrolitagent topics`` 子命令：主题新建、素材入口与素材索引构建。
+"""``hydrolitagent topics`` 子命令：主题新建、素材入口、索引构建与只读位置查询。
 
 - ``build`` 只写 ``topics/_generated/``；
 - ``new`` 只在主题目录里缺文件时生成脚手架，必要时登记 ``_registry.toml``；
 - ``add`` 复制/移动本地素材或写 ``refs.toml``，再重建当前主题；
 - ``remove`` 删引用或把 ``materials/`` 里的文件移到 ``<vault>/.trash/``。
+- ``list`` / ``show`` 只读：从目录 + 注册表解析主题位置，不写盘；索引缺失时提示 build。
 
 退出码：0 成功；2 配置/参数错误或生成物被手改；3 生成成功但有断链。
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from hydrolitagent._config import resolve_literature_root
 
+from .catalog import CATALOG_JSON, CATALOG_MD, render_catalog
 from .config import (
     INDEX_FILENAME,
     MAPPING_FILENAME,
@@ -69,6 +71,7 @@ CONFIG_ERROR_CODES = frozenset(
         "REGISTRY_PATH_MISSING",
         "REGISTRY_PATH_OUTSIDE",
         "TOPIC_DUPLICATE_SLUG",
+        "TOPIC_DIR_REDIRECTED",
         "REFS_UNREADABLE",
         "REFS_TOML_INVALID",
         "REF_INVALID",
@@ -89,13 +92,14 @@ def _configure_stdio() -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hydrolitagent topics",
-        description="主题素材索引：新建主题、挂素材、生成索引（只写 topics/_generated/）",
+        description="主题素材索引：新建主题、挂素材、生成索引与只读位置查询",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     build = subparsers.add_parser("build", help="扫描主题映射并生成素材索引")
     build.add_argument("--dry-run", action="store_true", help="只计算，不写文件")
     build.add_argument("--topic", help="只构建指定主题（slug）")
+    build.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
     build.add_argument("--json", action="store_true", help="输出机器可读报告")
     build.add_argument("--quiet", action="store_true", help="只输出错误")
 
@@ -103,6 +107,7 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("slug", help="主题标识：小写字母、数字、连字符")
     new.add_argument("--title", required=True, help="主题标题")
     new.add_argument("--path", help="vault 内其他目录（相对 vault 根）")
+    new.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
     new.add_argument("--no-build", action="store_true", help="只建目录，不生成索引")
     new.add_argument("--dry-run", action="store_true", help="只报告，不写文件")
     new.add_argument("--json", action="store_true", help="输出机器可读报告")
@@ -114,6 +119,7 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--title", help="显示名（链接/引用）")
     add.add_argument("--sub", help="归到已有子题（mapping.toml 的 subtopics slug）")
     add.add_argument("--dest", help="目标目录（相对主题目录；默认 materials/<sub>）")
+    add.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
     mode = add.add_mutually_exclusive_group()
     mode.add_argument("--link", action="store_true", help="不搬文件，只登记 vault 内路径")
     mode.add_argument("--move", action="store_true", help="移动而不是复制")
@@ -125,9 +131,21 @@ def _parser() -> argparse.ArgumentParser:
     remove = subparsers.add_parser("remove", help="把素材移出主题")
     remove.add_argument("slug", help="主题标识")
     remove.add_argument("target", help="materials/ 相对路径、文件名，或 refs.toml 的 value/title")
+    remove.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
     remove.add_argument("--dry-run", action="store_true", help="只报告，不改文件")
     remove.add_argument("--json", action="store_true", help="输出机器可读报告")
     remove.add_argument("--quiet", action="store_true", help="只输出错误")
+
+    list_cmd = subparsers.add_parser("list", help="列出全部主题及其位置（只读）")
+    list_cmd.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    list_cmd.add_argument("--json", action="store_true", help="输出机器可读报告")
+    list_cmd.add_argument("--quiet", action="store_true", help="只输出错误")
+
+    show = subparsers.add_parser("show", help="显示指定主题的位置与路径（只读）")
+    show.add_argument("slug", help="主题标识")
+    show.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    show.add_argument("--json", action="store_true", help="输出机器可读报告")
+    show.add_argument("--quiet", action="store_true", help="只输出错误")
     return parser
 
 
@@ -171,11 +189,15 @@ def _assets(mapping, vault_root: Path):
     return materials, tuple(kept), link_refs, video_refs, tuple(warnings)
 
 
-def _topic_entry(mapping, result, outcome) -> dict:
+def _topic_entry(mapping, result, outcome, vault_root: Path) -> dict:
     name = result.filename
+    topic_dir = Path(mapping.path).parent
     return {
         "slug": mapping.slug,
         "title": mapping.title,
+        "path": str(topic_dir.resolve()),
+        "path_rel": _vault_rel(vault_root, topic_dir),
+        "registered": bool(mapping.registered),
         "generated": name,
         "videos": result.video_count,
         "files": result.material_count,
@@ -203,6 +225,7 @@ def _empty_report(dry_run: bool, *, error: str, topic: str | None) -> dict:
         "drafts": [],
         "conflicts": [],
         "warnings": [],
+        "catalog": {"markdown": CATALOG_MD, "json": CATALOG_JSON},
         "dirty": [],
         "removed": [],
         "reading_layer": {"ok": True, "broken_links": []},
@@ -263,13 +286,34 @@ def build(literature_root, *, topic: str | None = None, dry_run: bool = False) -
             file_refs=file_refs,
             link_refs=link_refs,
             video_refs=video_refs,
+            catalog_name=CATALOG_MD,
         )
         rendered[result.filename] = result.text
         rendered_results.append((mapping, result))
 
+    # 清单始终覆盖全部主题（`--topic` 只筛渲染），且只写 `_generated/`。
+    # Markdown 只为本次会渲染或磁盘上已有的生成页发链接，避免 `--topic`
+    # 过滤构建产生悬空链接；JSON 仍记录每个主题的预期生成页位置。
+    rendered_slugs = {mapping.slug for mapping in mappings}
+    existing_slugs = {
+        mapping.slug
+        for mapping in all_mappings
+        if (root / "_generated" / f"{mapping.slug}.md").is_file()
+    }
+    rendered.update(
+        render_catalog(
+            all_mappings,
+            literature_root,
+            root,
+            root / "_generated",
+            available_generated=rendered_slugs | existing_slugs,
+        )
+    )
+
     outcome = publish(root, rendered, dry_run=dry_run, prune=topic is None)
     entries = [
-        _topic_entry(mapping, result, outcome) for mapping, result in rendered_results
+        _topic_entry(mapping, result, outcome, literature_root)
+        for mapping, result in rendered_results
     ]
 
     selected = {mapping.slug for mapping in mappings}
@@ -300,6 +344,7 @@ def build(literature_root, *, topic: str | None = None, dry_run: bool = False) -
         "ok": code == 0,
         "dry_run": dry_run,
         "topics": entries,
+        "catalog": {"markdown": CATALOG_MD, "json": CATALOG_JSON},
         "unfiled_videos": [video.title for video in unfiled],
         "drafts": [
             {"id": draft.id, "title": draft.title} for draft in drafts
@@ -340,8 +385,112 @@ def _print_human(report: dict, quiet: bool) -> None:
 
 
 # ---------------------------------------------------------------- 新建主题
+def _catalog_exists(topics_root: Path) -> bool:
+    generated = Path(topics_root) / "_generated"
+    return all(
+        (generated / name).is_file() for name in (CATALOG_JSON, CATALOG_MD)
+    )
+
+
+def _location_fields(mapping, vault_root: Path, topics_root: Path) -> dict:
+    topic_dir = Path(mapping.path).parent
+    index_path = topic_dir / INDEX_FILENAME
+    generated = Path(topics_root) / "_generated" / f"{mapping.slug}.md"
+    return {
+        "slug": mapping.slug,
+        "title": mapping.title,
+        "path": str(topic_dir.resolve()),
+        "path_rel": _vault_rel(vault_root, topic_dir),
+        "registered": bool(mapping.registered),
+        "mapping": str(Path(mapping.path).resolve()),
+        "index": str(index_path.resolve()),
+        "index_exists": index_path.is_file(),
+        "generated": str(generated.resolve()),
+        "generated_exists": generated.is_file(),
+    }
+
+
+def cmd_list(args) -> dict:
+    vault = _vault_root(args)
+    root = resolve_topics_root(vault)
+    mappings, warnings = load_all_mappings(root, vault_root=vault)
+    all_warnings = list(warnings)
+    for mapping in mappings:
+        all_warnings.extend({**warning, "topic": mapping.slug} for warning in mapping.warnings)
+    config_error = any(warning["code"] in CONFIG_ERROR_CODES for warning in all_warnings)
+    return {
+        "operation": "topics_list",
+        "ok": not config_error,
+        "vault": str(Path(vault).resolve()),
+        "topics_root": str(root.resolve()),
+        "catalog_exists": _catalog_exists(root),
+        "topics": [_location_fields(mapping, vault, root) for mapping in mappings],
+        "warnings": all_warnings,
+        "exit_code": 2 if config_error else 0,
+    }
+
+
+def cmd_show(args) -> dict:
+    vault = _vault_root(args)
+    root = resolve_topics_root(vault)
+    slug = args.slug.strip()
+    mappings, warnings = load_all_mappings(root, vault_root=vault)
+    mapping = next((item for item in mappings if item.slug == slug), None)
+    if mapping is None:
+        topic_warnings = [warning for warning in warnings if warning.get("topic") == slug]
+        if topic_warnings:
+            code = topic_warnings[0]["code"]
+            message = topic_warnings[0]["message"]
+        elif not SLUG_PATTERN.fullmatch(slug):
+            code = "TOPIC_INVALID"
+            message = f"主题标识不合法：{slug}"
+        else:
+            code = "TOPIC_NOT_FOUND"
+            message = f"主题不存在：{slug}"
+        return _new_error(
+            "topics_show", code, message, slug=slug, warnings=topic_warnings
+        )
+
+    topic_warnings = [warning for warning in warnings if warning.get("topic") == slug]
+    for warning in mapping.warnings:
+        topic_warnings.append({**warning, "topic": slug})
+    config_error = any(warning["code"] in CONFIG_ERROR_CODES for warning in topic_warnings)
+    topic_dir = Path(mapping.path).parent
+    refs_path = topic_dir / REFS_FILENAME
+    materials_path = topic_dir / MATERIALS_DIRNAME
+    entry = _location_fields(mapping, vault, root)
+    entry.update(
+        {
+            "refs": str(refs_path.resolve()),
+            "refs_exists": refs_path.is_file(),
+            "materials": str(materials_path.resolve()),
+            "materials_exists": materials_path.is_dir(),
+            "themes": list(mapping.themes),
+            "videos": list(mapping.videos),
+            "subtopics": [
+                {"slug": sub.slug, "title": sub.title} for sub in mapping.subtopics
+            ],
+        }
+    )
+    return {
+        "operation": "topics_show",
+        "ok": not config_error,
+        "vault": str(Path(vault).resolve()),
+        "topics_root": str(root.resolve()),
+        "catalog_exists": _catalog_exists(root),
+        **entry,
+        "warnings": topic_warnings,
+        "exit_code": 2 if config_error else 0,
+    }
+
+
 def _vault_rel(vault_root: Path, target: Path) -> str:
-    return Path(target).resolve().relative_to(Path(vault_root).resolve()).as_posix()
+    try:
+        return Path(target).resolve().relative_to(Path(vault_root).resolve()).as_posix()
+    except ValueError as exc:
+        raise TopicsError(
+            "TOPIC_PATH_OUTSIDE", f"主题路径在 vault 之外：{target}"
+        ) from exc
 
 
 def _index_template(slug: str, title: str, generated: Path, topic_dir: Path) -> str:
@@ -391,7 +540,7 @@ def _write_registry(topics_root: Path, vault_root: Path, entry: RegisteredTopic)
 
 
 def _new_error(operation: str, code: str, message: str, **extra) -> dict:
-    return {
+    report = {
         "operation": operation,
         "ok": False,
         "error": code,
@@ -399,10 +548,12 @@ def _new_error(operation: str, code: str, message: str, **extra) -> dict:
         **extra,
         "exit_code": 2,
     }
+    report.setdefault("warnings", [])
+    return report
 
 
 def cmd_new(args) -> dict:
-    vault = resolve_literature_root()
+    vault = _vault_root(args)
     topics_root = resolve_topics_root(vault)
     slug = args.slug.strip()
     if not SLUG_PATTERN.fullmatch(slug):
@@ -490,6 +641,17 @@ def cmd_new(args) -> dict:
 
 
 # ---------------------------------------------------------------- 加素材
+def _vault_root(args) -> Path:
+    """本次命令作用的 vault 根目录。``--vault`` 可切换到另一个 Obsidian vault。"""
+    raw = getattr(args, "vault", None)
+    if raw:
+        root = Path(raw).expanduser().resolve()
+        if not root.is_dir():
+            raise TopicsError("VAULT_NOT_FOUND", f"vault 根目录不存在：{raw}")
+        return root
+    return resolve_literature_root()
+
+
 def _classify(source: str) -> tuple[str, str]:
     if source.startswith(("http://", "https://")):
         return "link", source
@@ -552,7 +714,7 @@ def _place_file(
 
 
 def cmd_add(args) -> dict:
-    vault = resolve_literature_root()
+    vault = _vault_root(args)
     _, mapping = _find_mapping(args.slug, vault)
     topic_dir = mapping.path.parent
     refs_path = topic_dir / REFS_FILENAME
@@ -640,7 +802,7 @@ def _trash_target(vault: Path, slug: str, rel: str) -> Path:
 
 
 def cmd_remove(args) -> dict:
-    vault = resolve_literature_root()
+    vault = _vault_root(args)
     _, mapping = _find_mapping(args.slug, vault)
     topic_dir = mapping.path.parent
     refs_path = topic_dir / REFS_FILENAME
@@ -696,6 +858,17 @@ def cmd_remove(args) -> dict:
 
 
 # ---------------------------------------------------------------- main
+def _error_context(args) -> dict:
+    """Keep error JSON keys consistent per command; never fabricate a fake slug."""
+    if args.command == "show":
+        return {"slug": getattr(args, "slug", None)}
+    if args.command == "build":
+        return {"topic": getattr(args, "topic", None)}
+    if args.command in {"new", "add", "remove"}:
+        return {"topic": getattr(args, "slug", None)}
+    return {}
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
     args = _parser().parse_args(argv)
@@ -703,23 +876,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "build":
             report = build(
-                resolve_literature_root(), topic=args.topic, dry_run=args.dry_run
+                _vault_root(args), topic=args.topic, dry_run=args.dry_run
             )
         elif args.command == "new":
             report = cmd_new(args)
         elif args.command == "add":
             report = cmd_add(args)
-        else:
+        elif args.command == "remove":
             report = cmd_remove(args)
+        elif args.command == "list":
+            report = cmd_list(args)
+        else:
+            report = cmd_show(args)
     except TopicsError as exc:
-        report = _new_error(operation, exc.code, str(exc), topic=getattr(args, "slug", None))
+        report = _new_error(operation, exc.code, str(exc), **_error_context(args))
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             print(f"ERROR {exc.code}: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        report = _new_error(operation, "IO_ERROR", str(exc), topic=getattr(args, "slug", None))
+        report = _new_error(operation, "IO_ERROR", str(exc), **_error_context(args))
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
@@ -756,6 +933,30 @@ def _print_command_report(report: dict, quiet: bool) -> None:
             print("  已在 topics/_registry.toml 登记")
     elif command == "add":
         print(f"{prefix}{report['action']}：{report['value']}")
+    elif command == "list":
+        print(f"VAULT  {report['vault']}")
+        if not report["topics"]:
+            print("（暂无主题）")
+        for entry in report["topics"]:
+            label = "  [登记位置]" if entry["registered"] else ""
+            print(f"{entry['slug']}\t{entry['path_rel']}\t{entry['title']}{label}")
+        if not report.get("catalog_exists"):
+            print("提示：位置索引尚未生成，运行 `uv run hydrolitagent topics build` 生成。")
+    elif command == "show":
+        label = "登记位置" if report["registered"] else "默认位置"
+        print(f"主题 {report['slug']}（{report['title']}）")
+        print(f"  位置    {report['path_rel']}（{label}）")
+        print(f"  目录    {report['path']}")
+        print(f"  入口    {report['index']}（{'存在' if report['index_exists'] else '缺失'}）")
+        print(f"  映射    {report['mapping']}")
+        print(f"  引用    {report['refs']}（{'存在' if report['refs_exists'] else '未创建'}）")
+        print(f"  素材    {report['materials']}（{'存在' if report['materials_exists'] else '未创建'}）")
+        print(
+            f"  生成页  {report['generated']}（"
+            f"{'存在' if report['generated_exists'] else '尚未生成'}）"
+        )
+        if not report.get("catalog_exists"):
+            print("提示：位置索引尚未生成，运行 `uv run hydrolitagent topics build` 生成。")
     else:
         for item in report.get("removed", []):
             if item["kind"] == "material":

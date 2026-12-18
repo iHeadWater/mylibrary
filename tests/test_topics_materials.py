@@ -292,6 +292,32 @@ def test_cli_new_path_registers(tmp_path, monkeypatch, capsys):
     assert (root / "topics" / "_generated" / "demo-learn.md").is_file()
 
 
+def test_cli_vault_override_keeps_topic_in_other_vault(tmp_path, capsys):
+    other = tmp_path / "other-vault"
+    other.mkdir()
+
+    code = cli.main(
+        [
+            "new",
+            "demo-learn",
+            "--title",
+            "演示",
+            "--path",
+            "学习/演示",
+            "--vault",
+            str(other),
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+
+    assert code == 0
+    assert report["path"] == str(other / "学习" / "演示")
+    assert (other / "学习" / "演示" / "mapping.toml").is_file()
+    assert (other / "topics" / "_registry.toml").is_file()
+    assert (other / "topics" / "_generated" / "demo-learn.md").is_file()
+
+
 def test_cli_new_refuses_existing(tmp_path, monkeypatch, capsys):
     root = _new_root(tmp_path)
     monkeypatch.setattr(cli, "resolve_literature_root", lambda: root)

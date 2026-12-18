@@ -86,6 +86,10 @@ HYDROLITAGENT_ROOT=/path/to/mylibrary-products
 > `HYDROLITAGENT_ROOT` 同时充当 graph 的 `--output` 默认值；要分开时再用
 > `HYDROLITAGENT_OUTPUT`（graph 专用）或 `HYDROLITAGENT_LITERATURE_ROOT`（文献专用）覆盖。
 
+主题层（`topics`）跟着产物根走：位置记录在 `<产物根>/topics/`，各人用自己的 `.env`
+（不入库）或 `topics … --vault <vault 根>` 指向自己的 vault；位置索引随私有 vault
+存储，不提交到本仓库。详见[主题素材索引](topics.md)。
+
 解析出的根超过 180 字符会有告警:Windows 路径上限是 260,较深的产物子树会写不进去。
 
 ### 查看实际落点

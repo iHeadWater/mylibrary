@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from hydrolitagent._config import resolve_literature_root
@@ -82,12 +82,24 @@ class TopicMapping:
     subtopics: tuple[SubTopic, ...]
     path: Path
     warnings: tuple[dict, ...]
+    registered: bool = False
 
 
 def resolve_topics_root(literature_root: Path | None = None) -> Path:
     """``<产物根>/topics``。主题目录跟着文献产物根走，不另设配置项。"""
     base = Path(literature_root) if literature_root is not None else resolve_literature_root()
     return base / "topics"
+
+
+def is_redirected(path: Path) -> bool:
+    """True for symlinks and Windows junctions (``is_symlink`` misses junctions)."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        return bool(is_junction and is_junction())
+    except OSError:
+        return True
 
 
 def _warn(code: str, message: str, **details) -> dict:
@@ -232,6 +244,15 @@ def load_all_mappings(
         for folder in sorted(topics_root.iterdir(), key=lambda item: item.name):
             if not folder.is_dir() or folder.name.startswith((".", "_")):
                 continue
+            if is_redirected(folder):
+                warnings.append(
+                    _warn(
+                        "TOPIC_DIR_REDIRECTED",
+                        "主题目录是链接或 junction，已跳过",
+                        topic=folder.name,
+                    )
+                )
+                continue
             index = folder / INDEX_FILENAME
             mapping_path = folder / MAPPING_FILENAME
             if not mapping_path.is_file():
@@ -285,6 +306,7 @@ def load_all_mappings(
             except TopicsError as exc:
                 warnings.append(_warn(exc.code, str(exc), topic=entry.slug))
                 continue
+            mapping = replace(mapping, registered=True)
             if not (entry.path / INDEX_FILENAME).is_file():
                 warnings.append(
                     _warn("TOPIC_INDEX_MISSING", "有 mapping.toml 但缺 index.md", topic=entry.slug)

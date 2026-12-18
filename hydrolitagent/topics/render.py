@@ -143,6 +143,7 @@ def render_topic(
     file_refs: tuple[ResolvedFileRef, ...] = (),
     link_refs: tuple[Ref, ...] = (),
     video_refs: tuple[Ref, ...] = (),
+    catalog_name: str | None = None,
 ) -> RenderResult:
     from_dir = (
         Path(generated_dir)
@@ -161,6 +162,8 @@ def render_topic(
     index_path = mapping.path.parent / INDEX_FILENAME
     if index_path.is_file():
         lines.append(f"> 学习路线：{_link('index.md', index_path, from_dir)}")
+    if catalog_name:
+        lines.append(f"> 全部主题：{_link('主题目录', from_dir / catalog_name, from_dir)}")
     lines.append("")
 
     lines.extend(["## 论文主题页", ""])
