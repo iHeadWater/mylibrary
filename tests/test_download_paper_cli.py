@@ -152,6 +152,13 @@ def test_batch_prefetches_openreview_and_reuses_result(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cp, "fetch_openreview", fake_fetch)
     monkeypatch.setattr(cp, "ingest_openreview", fake_ingest)
+    from hydrolitagent.literature import zotero_sync
+    shared_library = object()
+    snapshot_calls = []
+    monkeypatch.setattr(zotero_sync, "get_zotero_client", lambda: object())
+    monkeypatch.setattr(
+        cp.ConferenceLibraryIndex, "from_zotero",
+        classmethod(lambda cls, zot: (snapshot_calls.append(zot) or shared_library)))
     batch = tmp_path / "list.txt"
     batch.write_text(
         "https://openreview.net/forum?id=GtXyIhzAqI\n"
@@ -164,6 +171,9 @@ def test_batch_prefetches_openreview_and_reuses_result(monkeypatch, tmp_path):
     assert len(ingest_calls) == 2
     assert ingest_calls[0][1]["fetched"] is sentinel
     assert ingest_calls[0][1]["sync"] is True
+    assert ingest_calls[0][1]["library"] is shared_library
+    assert ingest_calls[1][1]["library"] is shared_library
+    assert len(snapshot_calls) == 1
 
 
 def test_openreview_option_dispatches_to_download_paper(monkeypatch):
@@ -176,6 +186,17 @@ def test_openreview_option_dispatches_to_download_paper(monkeypatch):
                      "--sync"]) == 0
     assert seen["openreview"] == "https://openreview.net/forum?id=GtXyIhzAqI"
     assert seen["sync"] is True
+
+
+def test_openreview_refresh_pdf_flag_reaches_download_paper(monkeypatch):
+    cli = _load_cli()
+    seen = {}
+    monkeypatch.setattr(cli, "download_paper",
+                        lambda **kw: (seen.update(kw) or 0))
+
+    assert cli.main(["--openreview", "openreview:FORUM123", "--sync",
+                     "--refresh-pdf"]) == 0
+    assert seen["refresh_pdf"] is True
 
 
 def test_sync_conference_option_dispatches_to_manifest_reader(monkeypatch, tmp_path):
@@ -192,3 +213,31 @@ def test_sync_conference_option_dispatches_to_manifest_reader(monkeypatch, tmp_p
     assert seen["path"] == manifest
     assert seen["dry_run"] is True
     assert seen["json_output"] is True
+
+
+def test_verify_conference_option_dispatches_with_pdf_check(monkeypatch, tmp_path):
+    cli = _load_cli()
+    from hydrolitagent.literature import conference_papers as cp
+
+    seen = {}
+    manifest = tmp_path / "mapping.csv"
+    monkeypatch.setattr(
+        cp, "verify_conference_manifest",
+        lambda path, **kw: (seen.update(path=path, **kw) or 0))
+    assert cli.main(["--verify-conference", str(manifest), "--check-pdf",
+                     "--json"]) == 0
+    assert seen == {
+        "path": manifest, "check_pdf": True, "json_output": True}
+
+
+def test_sync_conference_passes_refresh_flag(monkeypatch, tmp_path):
+    cli = _load_cli()
+    from hydrolitagent.literature import conference_papers as cp
+
+    seen = {}
+    manifest = tmp_path / "mapping.csv"
+    monkeypatch.setattr(
+        cp, "sync_conference_manifest",
+        lambda path, **kw: (seen.update(path=path, **kw) or 0))
+    assert cli.main(["--sync-conference", str(manifest), "--refresh-pdf"]) == 0
+    assert seen["refresh_pdf"] is True

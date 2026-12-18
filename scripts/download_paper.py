@@ -45,10 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "ambiguous matches and lists the candidates instead)")
     g.add_argument("--openreview",
                    help="OpenReview forum URL or id; fetch official metadata/PDF "
-                        "and create a conferencePaper")
+                        "and create the profile's conferencePaper or journalArticle")
     g.add_argument("--sync-conference", type=Path,
                    help="CSV manifest (zotero_key,openreview_url) of existing "
                         "Zotero items to reconcile from OpenReview")
+    g.add_argument("--verify-conference", type=Path,
+                   help="Read-only verification of manifest items against "
+                        "official OpenReview metadata and PDFs")
     g.add_argument("--missing-pdf", action="store_true",
                    help="List recent Zotero items that have no readable PDF "
                         "instead of downloading one paper")
@@ -98,7 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--limit", type=int,
                     help="With --missing-pdf: stop after N items")
     ap.add_argument("--json", action="store_true",
-                    help="With --missing-pdf or --sync-conference: machine-readable output")
+                   help="With --missing-pdf, --sync-conference or --verify-conference: "
+                        "machine-readable output")
     ap.add_argument("--verify", action="store_true",
                     help="With --missing-pdf: check the GDrive copies with pypdf")
     ap.add_argument("--fix", action="store_true",
@@ -118,6 +122,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--replace", action="store_true",
                     help="With --sync: overwrite the GDrive PDF when the "
                          "existing attachment is a different version")
+    ap.add_argument("--refresh-pdf", action="store_true",
+                    help="With OpenReview: re-fetch the official PDF, compare "
+                         "SHA-256, and explicitly replace the single stale attachment")
+    ap.add_argument("--check-pdf", action="store_true",
+                    help="With --verify-conference: fetch current official PDFs "
+                         "and compare SHA-256 without changing Zotero")
     ap.add_argument("--skip-existing", action="store_true",
                     help="With --sync: skip the DOI entirely when it is already "
                          "in Zotero (default attaches/updates)")
@@ -172,13 +182,24 @@ def _run_batch(path: Path, args) -> int:
     or_ids = [kw["openreview"] for _, kw in entries if "openreview" in kw]
     fetched = None
     or_error = ""
+    or_library = None
     if or_ids:
         from hydrolitagent.literature import conference_papers
         try:
-            fetched = conference_papers.fetch_openreview(or_ids, out_dir=args.out)
+            fetched = conference_papers.fetch_openreview(
+                or_ids, out_dir=args.out, refresh_pdfs=args.refresh_pdf)
         except Exception as e:
             or_error = str(e)
             print(f"OpenReview prefetch failed: {e}", file=sys.stderr, flush=True)
+        if args.sync and not or_error:
+            try:
+                from hydrolitagent.literature.zotero_sync import get_zotero_client
+                or_library = conference_papers.ConferenceLibraryIndex.from_zotero(
+                    get_zotero_client())
+            except Exception as e:
+                or_error = str(e)
+                print(f"OpenReview library snapshot failed: {e}",
+                      file=sys.stderr, flush=True)
 
     ok = failed = 0
     for line, kw in entries:
@@ -195,6 +216,8 @@ def _run_batch(path: Path, args) -> int:
                     replace=args.replace,
                     skip_existing=args.skip_existing,
                     fetched=fetched,
+                    library=or_library,
+                    refresh_pdf=args.refresh_pdf,
                 )
         else:
             rc = download_paper(
@@ -205,6 +228,10 @@ def _run_batch(path: Path, args) -> int:
                 skip_existing=args.skip_existing,
                 cnki=args.cnki,
             )
+            if args.sync:
+                # DOI/arXiv work may have created or changed items in this
+                # mixed batch; do not reuse the pre-batch OpenReview snapshot.
+                or_library = None
         if rc == 0:
             ok += 1
         else:
@@ -220,13 +247,22 @@ def main(argv=None) -> int:
 
     if args.setup_check:
         return setup_check()
+    if args.verify_conference:
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature import conference_papers
+
+        download_pdf_module._ensure_utf8_stdio()
+        return conference_papers.verify_conference_manifest(
+            args.verify_conference, check_pdf=args.check_pdf,
+            json_output=args.json)
     if args.sync_conference:
         from hydrolitagent.literature import download_pdf as download_pdf_module
         from hydrolitagent.literature import conference_papers
 
         download_pdf_module._ensure_utf8_stdio()
         return conference_papers.sync_conference_manifest(
-            args.sync_conference, dry_run=args.dry_run, json_output=args.json)
+            args.sync_conference, dry_run=args.dry_run,
+            refresh_pdf=args.refresh_pdf, json_output=args.json)
     if args.add_from_pdf:
         from hydrolitagent.literature import download_pdf as download_pdf_module
         from hydrolitagent.literature.local_pdf import add_local_pdf
@@ -305,8 +341,8 @@ def main(argv=None) -> int:
             missing_argv.append("--fix")
         return missing_main(missing_argv)
     if not (args.doi or args.arxiv or args.title or args.openreview):
-        ap.error("one of --doi / --arxiv / --title / --missing-pdf / "
-                 "--openreview / --sync-conference / --setup-check is required")
+        ap.error("one of --doi / --arxiv / --title / --missing-pdf / --openreview / "
+                 "--sync-conference / --verify-conference / --setup-check is required")
 
     return download_paper(
         doi=args.doi,
@@ -321,6 +357,7 @@ def main(argv=None) -> int:
         skip_existing=args.skip_existing,
         cnki=args.cnki,
         openreview=args.openreview,
+        refresh_pdf=args.refresh_pdf,
     )
 
 
