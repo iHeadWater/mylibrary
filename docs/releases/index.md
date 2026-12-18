@@ -16,7 +16,8 @@ uv run python -c "from importlib.metadata import version; print(version('hydroli
 
 | 版本 | 日期 | 主要变化 | 详情 |
 |---|---|---|---|
-| **v0.1.6** | 2026-12-03 | 主题素材索引、产物可写性自查 `paths --check`、视频笔记文档、index/README 对齐与效果展示补全 | [本站说明](v0.1.6.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.6) |
+| **v0.1.7** | 2026-12-18 | OpenReview 会议论文、扫描件 OCR、主题新建与位置查询、轻量快读卡、云端 ASR、下载与主题流水线改进 | [本站说明](v0.1.7.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.7) |
+| v0.1.6 | 2026-12-03 | 主题素材索引、产物可写性自查 `paths --check`、视频笔记文档、index/README 对齐与效果展示补全 | [本站说明](v0.1.6.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.6) |
 | v0.1.5 | 2026-12-01 | 主题池审计与孤儿归档、论文动画课、补 PDF 流程固化、制卡图注与中文双栏重建 | [本站说明](v0.1.5.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.5) |
 | v0.1.4 | 2026-11-04 | 阅读层转义、表题在下的表格抽取、主题来源取舍、提示词 v9 | [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.4) |
 | v0.1.3 | 2026-11-04 | 阅读层自动刷新与完整性校验、主题精读版式与接地容错 | [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.3) |
@@ -29,6 +30,6 @@ uv run python -c "from importlib.metadata import version; print(version('hydroli
 
 ## 未发布
 
-当前 `main` 与 **v0.1.6** 一致，没有未发布的改动。
+当前 `main` 与 **v0.1.7** 一致，没有未发布的改动。
 
 发版流程见[贡献指南](../development/contributing.md)。
