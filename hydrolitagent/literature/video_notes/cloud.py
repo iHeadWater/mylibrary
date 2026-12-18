@@ -246,6 +246,8 @@ def _run_ffmpeg(video: Path, start: float, duration: float, dest: Path) -> None:
             "libmp3lame",
             "-b:a",
             "64k",
+            "-f",
+            "mp3",
             str(part),
         ],
         check=True,

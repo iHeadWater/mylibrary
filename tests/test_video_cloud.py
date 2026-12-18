@@ -111,6 +111,23 @@ def test_text_to_segments_distributes_by_length():
 
 
 # ---------------------------------------------------------------- 云端 ASR
+def test_run_ffmpeg_sets_mp3_format_for_part_file(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, check):
+        seen["cmd"] = cmd
+        Path(cmd[-1]).write_bytes(b"mp3")
+
+    monkeypatch.setattr(cloud.subprocess, "run", fake_run)
+    monkeypatch.setattr(cloud, "ffmpeg_bin", lambda: "ffmpeg")
+
+    dest = tmp_path / "chunk_000.mp3"
+    cloud._run_ffmpeg(tmp_path / "v.mp4", 0, 300, dest)
+
+    assert dest.read_bytes() == b"mp3"
+    assert seen["cmd"][-3:] == ["-f", "mp3", str(tmp_path / "chunk_000.mp3.part")]
+
+
 def test_cloud_asr_chunks_and_offsets(tmp_path):
     calls = []
 
