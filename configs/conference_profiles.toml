@@ -1,0 +1,10 @@
+# 会议正式元数据配置：按 OpenReview 的 venueid 前缀匹配（最长前缀优先）。
+# 没有配置的会议走通用回退：用 OpenReview BibTeX 的 booktitle/year。
+# 新增一届会议时，把 key 写成 "<venueid 的稳定前缀>"，避免改代码。
+
+[profiles."NeurIPS.cc/2026"]
+short_name = "NeurIPS 2026"
+proceedings_title = "Advances in Neural Information Processing Systems 39 (NeurIPS 2026)"
+conference_name = "The 40th Annual Conference on Neural Information Processing Systems (NeurIPS 2026)"
+publisher = "Curran Associates"
+date = "2026-12"

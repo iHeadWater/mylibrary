@@ -528,6 +528,34 @@ uv run python scripts/download_paper.py --add-from-pdf report.pdf \
 若同名条目是别的东西（例如项目页存下来的 `blogPost`），默认去重会命中它而不会建论文条目；
 这时加 `--pdf-allow-duplicate` 新建正确类型的条目。
 
+### OpenReview 会议论文（NeurIPS / ICML / ICLR 等）
+
+有 OpenReview 的已录用会议论文可直接从官方 note 取题名、作者、摘要、venue 和 PDF，
+按 `conferencePaper` 入库；不要让 arXiv 预印本路径把它落成 `preprint`：
+
+```bash
+# 新论文：官方 PDF + 会议元数据一步入库
+uv run python scripts/download_paper.py \
+    --openreview https://openreview.net/forum?id=GtXyIhzAqI --sync
+
+# 已有 Zotero 条目（例如先按 arXiv 入库的预印本）→ 回填/升级会议信息
+uv run python scripts/download_paper.py \
+    --sync-conference NeurIPS2026_Zotero映射_62篇_20261217.csv --dry-run
+uv run python scripts/download_paper.py \
+    --sync-conference NeurIPS2026_Zotero映射_62篇_20261217.csv --json
+```
+
+- manifest 是 CSV，必需列 `zotero_key` + `openreview_url`；也兼容
+  `Zotero Key` / `OpenReview` 表头。`--sync-conference` 只改父条目的会议元数据，
+  不删附件、不改 notes，重复运行幂等（已最新时输出 `unchanged`）；`--dry-run` 只报告差异。
+- OpenReview 的 API 前有 Turnstile；脚本会启动可见 Chrome 窗口验证，通过后整批复用同一个
+  context。遇到 429 自动退避重试；超过重试次数会退出，不会静默写半批。
+- 会议正式字段来自 `configs/conference_profiles.toml`（按 `venueid` 前缀匹配）：填
+  `proceedingsTitle`、`conferenceName`、`publisher`、`date`，并把官方 venue（Oral / Spotlight /
+  poster / Track）与 `openreview: <forum>` 写进 `extra`。没有 profile 的会议退到 BibTeX 的
+  `booktitle`/`year`，缺失字段不猜测。新会议只需加一个 profile，不改代码。
+- `--batch` 的清单每行也识别 OpenReview URL 或 `openreview:<id>`，可以和 DOI / arXiv 行混排。
+
 ### SSRN
 
 SSRN 预印本免费下载。Cloudflare 挑战在 MCP 浏览器 profile 下自动通过。访问摘要页
@@ -570,6 +598,10 @@ uv run python scripts/download_paper.py --add-from-pdf <file.pdf> \
     [--pdf-tags "a;b"] [--pdf-filename F] [--pdf-source-url U] \
     [--pdf-allow-duplicate] [--dry-run]
 
+# OpenReview 会议论文：官方 PDF + 会议元数据（新论文 / 已有条目回填）
+uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync
+uv run python scripts/download_paper.py --sync-conference <manifest.csv> [--dry-run] [--json]
+
 # 补全缺口：扫描最近入库但没有可读 PDF 的条目；--fix 会对有 DOI 的条目重跑下载
 uv run python scripts/download_paper.py --missing-pdf [--since YYYY-MM-DD] [--limit N] [--json] [--verify]
 uv run python scripts/download_paper.py --missing-pdf --fix [--cnki]
@@ -577,7 +609,7 @@ uv run python scripts/download_paper.py --missing-pdf --fix [--cnki]
 # 本地已有 PDF，只挂到已有条目（不下载）；用于手工补上缺的 PDF
 uv run python scripts/download_paper.py --attach <file.pdf> --doi <doi> [--replace]
 
-# 批量清单：每行一个 DOI / arXiv id / 标题（裸 arXiv 号，不要写 10.48550/arXiv.*）
+# 批量清单：每行一个 DOI / arXiv id / OpenReview URL / 标题（裸 arXiv 号，不要写 10.48550/arXiv.*）
 uv run python scripts/download_paper.py --batch <list.txt> --sync
 
 # --sync 的条目冲突开关（透传给 zotero_sync）

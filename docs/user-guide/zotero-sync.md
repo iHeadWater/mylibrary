@@ -39,6 +39,8 @@ uv run python scripts/download_paper.py --setup-check            # 新机器先�
 uv run python scripts/download_paper.py --arxiv <id> --sync      # arXiv → preprint 记录
 uv run python scripts/download_paper.py --doi <doi> --sync       # 期刊 / 会议 DOI
 uv run python scripts/download_paper.py --title "<标题>" --sync   # 只有标题：先检索成 DOI
+uv run python scripts/download_paper.py --openreview <url-or-id> --sync  # OpenReview → conferencePaper
+uv run python scripts/download_paper.py --sync-conference <manifest.csv>  # 已有条目回填会议元数据
 ```
 
 直接调用 `zotero_sync`（本文档，处理已有 PDF）——从 mylibrary 仓库根执行：
@@ -74,10 +76,16 @@ uv run python -m hydrolitagent.literature.zotero_sync <pdf_path> <doi> --skip-ex
    - 该条目还没有本 DOI 槽位的附件 → 拷贝 PDF 并新建 `linked_file` 附件
    - 已有同槽位附件、内容一致（sha256 相同）→ 幂等跳过，不重复挂
    - 已有同槽位附件、内容不同 → 报冲突并**保持原文件不动**（`--replace` 才覆盖）
-   - 已有附件但文件名不同 → 视为不同内容，允许再挂一个
+   - 已有附件但文件名不同：先解析 `$GDRIVE_PAPERS_PATH` 下的文件比 sha256；同内容 → 幂等跳过
+     （不因文件名不同再挂一份），确实不同内容 → 仍允许再挂一个
    - `--skip-existing` → 回到旧行为（打印 SKIP 后退出）
 4. **创建父条目** 用 pyzotero Web API（仅在查重未命中时）
 5. **创建 linked_file 附件**，路径用可移植的 `attachments:<filename>`
+
+> OpenReview 会议论文的官方 PDF + 会议元数据走单独入口 `--openreview`；已有条目
+> （例如按 arXiv 建的 `preprint`）用 `--sync-conference <manifest.csv>` 原地升级为
+> `conferencePaper`。字段生成、profile 与 idempotent 回填规则见
+> [download-pdf.md](download-pdf.md) 的 OpenReview 一节。
 
 ## 查重索引（增量）
 

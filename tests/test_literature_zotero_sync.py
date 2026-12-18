@@ -426,6 +426,7 @@ def _run_sync_main(
     children=(),
     existing_key=EXISTING_KEY,
     gdrive_seed=None,
+    gdrive_seed_name="test.1.pdf",
     build_item=None,
 ):
     """Drive ``zotero_sync.main()`` end-to-end with a mocked Zotero client.
@@ -441,7 +442,7 @@ def _run_sync_main(
     gdrive_dir = tmp_path / "gdrive"
     gdrive_dir.mkdir()
     if gdrive_seed is not None:
-        (gdrive_dir / "test.1.pdf").write_bytes(gdrive_seed)
+        (gdrive_dir / gdrive_seed_name).write_bytes(gdrive_seed)
 
     monkeypatch.setenv("GDRIVE_PAPERS_PATH", str(gdrive_dir))
     monkeypatch.setenv("ZOTERO_API_KEY", "test-key")
@@ -536,6 +537,34 @@ def test_sync_attaches_second_attachment_when_filename_differs(monkeypatch, tmp_
     created = mock_zot.create_items.call_args_list[0][0][0][0]
     assert created["parentItem"] == EXISTING_KEY
     assert created["path"] == SLOT_PATH
+
+
+def test_sync_skips_identical_content_under_a_different_filename(monkeypatch, tmp_path):
+    """Same bytes attached under another name must not become a second PDF."""
+    mock_zot, _, _ = _run_sync_main(
+        monkeypatch,
+        tmp_path,
+        children=[{"key": "OTHERATT", "data": {"itemType": "attachment",
+                                               "path": "attachments:something-else.pdf"}}],
+        gdrive_seed=INCOMING_PDF_BYTES,
+        gdrive_seed_name="something-else.pdf",
+    )
+
+    assert mock_zot.create_items.call_count == 0
+    assert not (tmp_path / "gdrive" / "test.1.pdf").exists()
+
+
+def test_sync_still_attaches_when_different_filename_has_different_content(monkeypatch, tmp_path):
+    mock_zot, _, _ = _run_sync_main(
+        monkeypatch,
+        tmp_path,
+        children=[{"key": "OTHERATT", "data": {"itemType": "attachment",
+                                               "path": "attachments:something-else.pdf"}}],
+        gdrive_seed=b"%PDF-1.4\nsomeone else's PDF\n",
+        gdrive_seed_name="something-else.pdf",
+    )
+
+    assert mock_zot.create_items.call_count == 1
 
 
 def test_sync_skip_existing_reproduces_old_behaviour(monkeypatch, tmp_path):

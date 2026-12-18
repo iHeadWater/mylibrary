@@ -124,3 +124,71 @@ def test_attach_forces_utf8_stdio(monkeypatch, tmp_path):
 
     assert cli.main(["--attach", str(pdf), "--doi", "10.1/x"]) == 0
     assert called.get("yes") is True
+
+
+def test_classify_target_recognizes_openreview_urls_and_prefix():
+    cli = _load_cli()
+    assert cli._classify_target(
+        "https://openreview.net/forum?id=GtXyIhzAqI"
+    ) == {"openreview": "GtXyIhzAqI"}
+    assert cli._classify_target("openreview:GtXyIhzAqI") == {"openreview": "GtXyIhzAqI"}
+
+
+def test_batch_prefetches_openreview_and_reuses_result(monkeypatch, tmp_path):
+    cli = _load_cli()
+    from hydrolitagent.literature import conference_papers as cp
+
+    sentinel = object()
+    fetch_calls = []
+    ingest_calls = []
+
+    def fake_fetch(ids, **kwargs):
+        fetch_calls.append((ids, kwargs))
+        return sentinel
+
+    def fake_ingest(value, **kwargs):
+        ingest_calls.append((value, kwargs))
+        return 0
+
+    monkeypatch.setattr(cp, "fetch_openreview", fake_fetch)
+    monkeypatch.setattr(cp, "ingest_openreview", fake_ingest)
+    batch = tmp_path / "list.txt"
+    batch.write_text(
+        "https://openreview.net/forum?id=GtXyIhzAqI\n"
+        "openreview:AAAAAAAAAA\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["--batch", str(batch), "--sync"]) == 0
+    assert fetch_calls[0][0] == ["GtXyIhzAqI", "AAAAAAAAAA"]
+    assert len(ingest_calls) == 2
+    assert ingest_calls[0][1]["fetched"] is sentinel
+    assert ingest_calls[0][1]["sync"] is True
+
+
+def test_openreview_option_dispatches_to_download_paper(monkeypatch):
+    cli = _load_cli()
+    seen = {}
+    monkeypatch.setattr(cli, "download_paper",
+                        lambda **kw: (seen.update(kw) or 0))
+
+    assert cli.main(["--openreview", "https://openreview.net/forum?id=GtXyIhzAqI",
+                     "--sync"]) == 0
+    assert seen["openreview"] == "https://openreview.net/forum?id=GtXyIhzAqI"
+    assert seen["sync"] is True
+
+
+def test_sync_conference_option_dispatches_to_manifest_reader(monkeypatch, tmp_path):
+    cli = _load_cli()
+    from hydrolitagent.literature import conference_papers as cp
+
+    seen = {}
+    manifest = tmp_path / "mapping.csv"
+    monkeypatch.setattr(
+        cp, "sync_conference_manifest",
+        lambda path, **kw: (seen.update(path=path, **kw) or 0),
+    )
+    assert cli.main(["--sync-conference", str(manifest), "--dry-run", "--json"]) == 0
+    assert seen["path"] == manifest
+    assert seen["dry_run"] is True
+    assert seen["json_output"] is True

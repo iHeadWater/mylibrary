@@ -128,6 +128,22 @@ uv run python -m hydrolitagent.zotero.paper_to_zotero \
     `conferencePaper` 使用 `proceedingsTitle` 而非 `publicationTitle`。
     使用 `publicationTitle` 会导致 Zotero API 返回 400 错误。
 
+### OpenReview 会议论文（补充来源）
+
+arXiv/S2/Crossref 的"预印本→正式版"升级在会议尚无 Crossref DOI 时不会命中（例如
+NeurIPS 2026）。这类已录用论文用：
+
+```bash
+uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync
+# 已有条目（例如先按 arXiv 入库的 62 篇）批量回填会议字段：
+uv run python scripts/download_paper.py --sync-conference <manifest.csv> [--dry-run] [--json]
+```
+
+OpenReview note 的 `venue` / `_bibtex` 提供官方标题、作者、摘要、venue 与年份；
+`configs/conference_profiles.toml` 按 `venueid` 前缀补正式 `proceedingsTitle` /
+`conferenceName` / `publisher` / `date`。回填是幂等的 `conferencePaper` 原地升级，不碰附件；
+新条目字段映射与边界见 [download-pdf.md](download-pdf.md) 的 OpenReview 一节。
+
 ## 已知问题与故障排查
 
 | 问题 | 症状 | 解决 |

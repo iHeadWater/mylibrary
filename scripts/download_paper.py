@@ -1,4 +1,4 @@
-"""Download a paper PDF by DOI or arXiv id, with browser automation.
+"""Download a paper PDF by DOI, arXiv id or OpenReview, with browser automation.
 
 Thin CLI shell: the download logic lives in
 ``hydrolitagent/literature/download_pdf.py`` (curl-first sources, metadata,
@@ -35,7 +35,7 @@ from hydrolitagent.literature.download_pdf import (  # noqa: E402
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        description="Download a paper PDF by DOI or arXiv id, with browser automation."
+        description="Download a paper PDF by DOI, arXiv id or OpenReview, with browser automation."
     )
     g = ap.add_mutually_exclusive_group(required=False)
     g.add_argument("--doi", help="Paper DOI, e.g. 10.1029/2026GL125188")
@@ -43,12 +43,18 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--title",
                    help="Paper title; resolved to a DOI via Crossref (refuses "
                         "ambiguous matches and lists the candidates instead)")
+    g.add_argument("--openreview",
+                   help="OpenReview forum URL or id; fetch official metadata/PDF "
+                        "and create a conferencePaper")
+    g.add_argument("--sync-conference", type=Path,
+                   help="CSV manifest (zotero_key,openreview_url) of existing "
+                        "Zotero items to reconcile from OpenReview")
     g.add_argument("--missing-pdf", action="store_true",
                    help="List recent Zotero items that have no readable PDF "
                         "instead of downloading one paper")
     g.add_argument("--batch", type=Path,
-                   help="File with one DOI / arXiv id / title per line; each "
-                        "entry is downloaded in this process")
+                   help="File with one DOI / arXiv id / OpenReview URL / title "
+                        "per line; each entry is downloaded in this process")
     g.add_argument("--add-from-pdf", type=Path, metavar="PDF",
                    help="Zotero-ingest a local PDF that has no DOI/arXiv id "
                         "(lab reports, company PDFs); metadata comes from the "
@@ -83,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--pdf-source-url",
                     help="With --add-from-pdf: source URL recorded on the item")
     ap.add_argument("--dry-run", action="store_true",
-                    help="With --add-from-pdf: resolve metadata, write nothing")
+                    help="With --add-from-pdf or --sync-conference: preview, write nothing")
     ap.add_argument("--cnki", action="store_true",
                     help="Download through the logged-in browser session "
                          "(CNKI article page → download control)")
@@ -92,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--limit", type=int,
                     help="With --missing-pdf: stop after N items")
     ap.add_argument("--json", action="store_true",
-                    help="With --missing-pdf: machine-readable output")
+                    help="With --missing-pdf or --sync-conference: machine-readable output")
     ap.add_argument("--verify", action="store_true",
                     help="With --missing-pdf: check the GDrive copies with pypdf")
     ap.add_argument("--fix", action="store_true",
@@ -137,6 +143,10 @@ def _read_batch_lines(path: Path) -> list[str]:
 def _classify_target(line: str) -> dict:
     """Turn one batch line into download_paper kwargs (DOI → arXiv → title)."""
     text = line.strip()
+    if re.search(r"openreview\.net/(?:forum|pdf)\?", text, re.IGNORECASE) \
+            or text.lower().startswith("openreview:"):
+        from hydrolitagent.literature.conference_papers import parse_forum_id
+        return {"openreview": parse_forum_id(text)}
     if text.lower().startswith(("http", "doi:")):
         match = _DOI_IN_TEXT.search(text)
         if match:
@@ -152,20 +162,49 @@ def _classify_target(line: str) -> dict:
 
 
 def _run_batch(path: Path, args) -> int:
-    ok = failed = 0
+    entries: list[tuple[str, dict]] = []
     for raw in _read_batch_lines(path):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        entries.append((line, _classify_target(line)))
+
+    or_ids = [kw["openreview"] for _, kw in entries if "openreview" in kw]
+    fetched = None
+    or_error = ""
+    if or_ids:
+        from hydrolitagent.literature import conference_papers
+        try:
+            fetched = conference_papers.fetch_openreview(or_ids, out_dir=args.out)
+        except Exception as e:
+            or_error = str(e)
+            print(f"OpenReview prefetch failed: {e}", file=sys.stderr, flush=True)
+
+    ok = failed = 0
+    for line, kw in entries:
         print(f"=== {line}", flush=True)
-        rc = download_paper(
-            **_classify_target(line),
-            out_dir=args.out,
-            sync=args.sync,
-            replace=args.replace,
-            skip_existing=args.skip_existing,
-            cnki=args.cnki,
-        )
+        if "openreview" in kw:
+            from hydrolitagent.literature import conference_papers
+            if or_error:
+                rc = 1
+            else:
+                rc = conference_papers.ingest_openreview(
+                    kw["openreview"],
+                    out_dir=args.out,
+                    sync=args.sync,
+                    replace=args.replace,
+                    skip_existing=args.skip_existing,
+                    fetched=fetched,
+                )
+        else:
+            rc = download_paper(
+                **kw,
+                out_dir=args.out,
+                sync=args.sync,
+                replace=args.replace,
+                skip_existing=args.skip_existing,
+                cnki=args.cnki,
+            )
         if rc == 0:
             ok += 1
         else:
@@ -181,6 +220,13 @@ def main(argv=None) -> int:
 
     if args.setup_check:
         return setup_check()
+    if args.sync_conference:
+        from hydrolitagent.literature import download_pdf as download_pdf_module
+        from hydrolitagent.literature import conference_papers
+
+        download_pdf_module._ensure_utf8_stdio()
+        return conference_papers.sync_conference_manifest(
+            args.sync_conference, dry_run=args.dry_run, json_output=args.json)
     if args.add_from_pdf:
         from hydrolitagent.literature import download_pdf as download_pdf_module
         from hydrolitagent.literature.local_pdf import add_local_pdf
@@ -258,9 +304,9 @@ def main(argv=None) -> int:
         if args.fix:
             missing_argv.append("--fix")
         return missing_main(missing_argv)
-    if not (args.doi or args.arxiv or args.title):
+    if not (args.doi or args.arxiv or args.title or args.openreview):
         ap.error("one of --doi / --arxiv / --title / --missing-pdf / "
-                 "--setup-check is required")
+                 "--openreview / --sync-conference / --setup-check is required")
 
     return download_paper(
         doi=args.doi,
@@ -274,6 +320,7 @@ def main(argv=None) -> int:
         replace=args.replace,
         skip_existing=args.skip_existing,
         cnki=args.cnki,
+        openreview=args.openreview,
     )
 
 

@@ -875,8 +875,9 @@ def download_paper(
     replace: bool = False,
     skip_existing: bool = False,
     cnki: bool = False,
+    openreview: str | None = None,
 ) -> int:
-    """Download a paper by DOI or arXiv id; return a process exit code.
+    """Download a paper by DOI, arXiv id or OpenReview; return a process exit code.
 
     Orchestration lifted out of ``scripts/download_paper.py`` so it is
     importable and testable. Exit codes: ``0`` success, ``1`` download/metadata
@@ -888,6 +889,17 @@ def download_paper(
 
     _ensure_utf8_stdio()
     out = Path(out_dir) if out_dir is not None else DEFAULT_OUT
+
+    if openreview:
+        # OpenReview conference papers have their own official metadata/PDF
+        # source (api2.openreview.net).  Imported lazily so the DOI/arXiv paths
+        # do not pay for the conference module.
+        from hydrolitagent.literature.conference_papers import ingest_openreview
+
+        return ingest_openreview(
+            openreview, out_dir=out, sync=sync, resolve_only=resolve_only,
+            replace=replace, skip_existing=skip_existing, log=log,
+        )
 
     if title and not doi and not arxiv:
         candidates = search_crossref_by_title(title)

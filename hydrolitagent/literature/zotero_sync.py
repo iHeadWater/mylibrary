@@ -614,6 +614,32 @@ def _run(args, *, source_meta=None):
                     }))
                 return
 
+            # The same bytes may already be attached under a different
+            # filename (a publisher-named copy, a previous arXiv download, ...).
+            # The old check only compared the slots' filenames, so a re-download
+            # with a new slug silently added a second identical PDF.
+            for att in _existing_attachments(zot, existing):
+                other = att.get("path") or ""
+                if not other.startswith(ATTACHMENT_PATH_PREFIX):
+                    continue
+                other_path = Path(gdrive_dir) / other[len(ATTACHMENT_PATH_PREFIX):]
+                try:
+                    if other_path.exists() and _sha256(other_path) == _sha256(pdf_path):
+                        print(
+                            f"OK — already attached to {existing} as "
+                            f"{other_path.name} (identical content)"
+                        )
+                        if args.json:
+                            print(json.dumps({
+                                "ok": True, "action": "unchanged",
+                                "attached_to_existing": True,
+                                "zotero_key": existing, "doi": doi,
+                                "attachment_key": att.get("key", ""),
+                            }))
+                        return
+                except OSError:
+                    continue
+
             # No attachment in this slot yet: add one to the EXISTING item.
             try:
                 gdrive_path = _copy_to_gdrive(pdf_path, gdrive_dir, dest_filename)
