@@ -41,7 +41,7 @@ cp .env.example .env
 | 把这篇论文做成中文动画课 | 生成有声视频、字幕和可编辑工程 | [论文动画课](docs/user-guide/paper-video.md) |
 | 统计这位学者或这个机构的发文 | 用 OpenAlex 确认身份并汇总发表记录 | [论文统计](docs/user-guide/scholars/index.md) |
 | 把这条视频做成中文笔记 | B 站 BV 号或本地音视频 → 转写、切章、配图 → 人工确认后入库 | [视频笔记](docs/user-guide/video-notes.md) |
-| 把论文和视频汇总到一个主题 | 人工写主题映射 → 生成跨媒介素材索引 | [主题素材索引](docs/user-guide/topics.md) |
+| 把论文、视频和资料汇总到一个主题 | 人工写主题映射 → 生成跨媒介素材索引 | [主题素材索引](docs/user-guide/topics.md) |
 | 把产物读成一本书 / 用 Obsidian 打开 | 生成 `HOME.md`、卡片索引、阅读版卡片与主题阅读页，并自检链接 | [在 Obsidian 里读产物](docs/user-guide/cards/reading-in-obsidian.md) |
 | 当前用哪个模型 / 产物放哪 | 报模型选择与产物落点，不调模型 | [运行维护](docs/user-guide/cards/runtime-maintenance.md) |
 
@@ -123,9 +123,9 @@ B 站视频或本地音视频 → 转写、校对、切章、写正文、抽帧�
 
 ### ⑧ 主题素材索引
 
-人工写 `topics/<slug>/mapping.toml`，生成器把论文主题页与视频笔记汇总成一张索引；不碰证据链，重跑幂等。
+人工写 `topics/<slug>/mapping.toml`，生成器把论文主题页、视频笔记、资料与链接汇总成一页索引；不碰证据链，重跑幂等。
 
-![自动生成的主题素材索引页](docs/assets/screenshots/topics-index.png)
+![AI Scientist 示例主题的素材索引页：论文主题、视频、资料与链接](docs/assets/screenshots/topics-index-ai-scientist.png)
 
 [主题素材索引 →](docs/user-guide/topics.md)
 

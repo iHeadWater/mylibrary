@@ -1,6 +1,6 @@
 # 主题与素材（学习路线）
 
-![自动生成的主题素材索引页：论文主题页链接、已归类与未归类视频](../assets/screenshots/topics-index.png){width=820}
+![AI Scientist 示例主题的素材索引页：论文主题页、已归类视频、资料与链接](../assets/screenshots/topics-index-ai-scientist.png){width=820}
 
 把一个研究主题当成一条**学习路线**来维护：主题文件夹里放 `index.md`（人写的目标与顺序）、
 `materials/`（本主题自有的文件），其余素材（视频、链接、已有 vault 笔记）只登记引用。

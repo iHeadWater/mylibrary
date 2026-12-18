@@ -41,7 +41,7 @@ See the [installation guide](docs/getting-started/installation.md) for configura
 | Turn this paper into a Chinese animated explainer | Produce a narrated video, subtitles, and an editable project | [Paper video](docs/user-guide/paper-video.md) |
 | Find publication statistics for this researcher or institution | Resolve identities and summarize publication records with OpenAlex | [Publication statistics](docs/user-guide/scholars/index.md) |
 | Turn this video into Chinese notes | A Bilibili BV id or a local file becomes a transcript, chapters, and figures; you approve before it enters the vault | [Video notes](docs/user-guide/video-notes.md) |
-| Gather papers and videos under one topic | You write the topic mapping; the generator builds a cross-media source index | [Topic source index](docs/user-guide/topics.md) |
+| Gather papers, videos, and materials under one topic | You write the topic mapping; the generator builds a cross-media source index | [Topic source index](docs/user-guide/topics.md) |
 | Read the outputs as a book / open them in Obsidian | Build `HOME.md`, a card index, reading editions, and topic pages, with link checks | [Reading in Obsidian](docs/user-guide/cards/reading-in-obsidian.md) |
 | Which model is in use / where do outputs go | Report model selection and output locations without calling a model | [Runtime maintenance](docs/user-guide/cards/runtime-maintenance.md) |
 
@@ -123,9 +123,9 @@ A Bilibili video or a local file becomes a transcript, proofread chapters, prose
 
 ### 8. Topic source index
 
-You write `topics/<slug>/mapping.toml`; the generator gathers paper topic pages and video notes into one index. It never touches the evidence chain, and reruns are idempotent.
+You write `topics/<slug>/mapping.toml`; the generator gathers paper topic pages, video notes, materials, and links into one index. It never touches the evidence chain, and reruns are idempotent.
 
-![A generated topic source index page](docs/assets/screenshots/topics-index.png)
+![A generated topic source index page for an AI Scientist topic: paper themes, videos, materials, and links](docs/assets/screenshots/topics-index-ai-scientist.png)
 
 [Topic source index →](docs/user-guide/topics.md)
 
