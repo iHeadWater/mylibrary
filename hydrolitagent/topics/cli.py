@@ -21,6 +21,7 @@ from pathlib import Path
 
 from hydrolitagent._config import resolve_literature_root
 
+from . import vault as vaults
 from .catalog import CATALOG_JSON, CATALOG_MD, render_catalog
 from .config import (
     INDEX_FILENAME,
@@ -32,6 +33,7 @@ from .config import (
     Ref,
     RegisteredTopic,
     TopicsError,
+    is_redirected,
     load_all_mappings,
     load_refs,
     load_registry,
@@ -99,7 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     build = subparsers.add_parser("build", help="扫描主题映射并生成素材索引")
     build.add_argument("--dry-run", action="store_true", help="只计算，不写文件")
     build.add_argument("--topic", help="只构建指定主题（slug）")
-    build.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    build.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     build.add_argument("--json", action="store_true", help="输出机器可读报告")
     build.add_argument("--quiet", action="store_true", help="只输出错误")
 
@@ -107,7 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("slug", help="主题标识：小写字母、数字、连字符")
     new.add_argument("--title", required=True, help="主题标题")
     new.add_argument("--path", help="vault 内其他目录（相对 vault 根）")
-    new.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    new.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     new.add_argument("--no-build", action="store_true", help="只建目录，不生成索引")
     new.add_argument("--dry-run", action="store_true", help="只报告，不写文件")
     new.add_argument("--json", action="store_true", help="输出机器可读报告")
@@ -119,7 +121,7 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--title", help="显示名（链接/引用）")
     add.add_argument("--sub", help="归到已有子题（mapping.toml 的 subtopics slug）")
     add.add_argument("--dest", help="目标目录（相对主题目录；默认 materials/<sub>）")
-    add.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    add.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     mode = add.add_mutually_exclusive_group()
     mode.add_argument("--link", action="store_true", help="不搬文件，只登记 vault 内路径")
     mode.add_argument("--move", action="store_true", help="移动而不是复制")
@@ -131,21 +133,33 @@ def _parser() -> argparse.ArgumentParser:
     remove = subparsers.add_parser("remove", help="把素材移出主题")
     remove.add_argument("slug", help="主题标识")
     remove.add_argument("target", help="materials/ 相对路径、文件名，或 refs.toml 的 value/title")
-    remove.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    remove.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     remove.add_argument("--dry-run", action="store_true", help="只报告，不改文件")
     remove.add_argument("--json", action="store_true", help="输出机器可读报告")
     remove.add_argument("--quiet", action="store_true", help="只输出错误")
 
     list_cmd = subparsers.add_parser("list", help="列出全部主题及其位置（只读）")
-    list_cmd.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    list_cmd.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     list_cmd.add_argument("--json", action="store_true", help="输出机器可读报告")
     list_cmd.add_argument("--quiet", action="store_true", help="只输出错误")
 
     show = subparsers.add_parser("show", help="显示指定主题的位置与路径（只读）")
     show.add_argument("slug", help="主题标识")
-    show.add_argument("--vault", help="vault 根目录（默认使用已配置的文献产物根）")
+    show.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     show.add_argument("--json", action="store_true", help="输出机器可读报告")
     show.add_argument("--quiet", action="store_true", help="只输出错误")
+    config = subparsers.add_parser("config", help="查看或设置本机主题库")
+    actions = config.add_subparsers(dest="action", required=True)
+    for name in ("show", "set-vault", "unset-vault"):
+        action = actions.add_parser(name)
+        if name == "set-vault":
+            target = action.add_mutually_exclusive_group(required=True)
+            target.add_argument("directory", nargs="?")
+            target.add_argument("--local-outputs", action="store_true")
+        elif name == "show":
+            action.add_argument("--vault")
+        action.add_argument("--json", action="store_true")
+        action.set_defaults(quiet=False)
     return parser
 
 
@@ -562,6 +576,8 @@ def cmd_new(args) -> dict:
     if not title:
         raise TopicsError("TITLE_REQUIRED", "标题不能为空")
 
+    if not args.path and is_redirected(topics_root / slug):
+        raise TopicsError("TOPIC_DIR_REDIRECTED", f"主题目录是链接：{slug}")
     target = (
         resolve_in_vault(vault, args.path, code="PATH_OUTSIDE_VAULT", label="主题路径")
         if args.path
@@ -642,14 +658,30 @@ def cmd_new(args) -> dict:
 
 # ---------------------------------------------------------------- 加素材
 def _vault_root(args) -> Path:
-    """本次命令作用的 vault 根目录。``--vault`` 可切换到另一个 Obsidian vault。"""
-    raw = getattr(args, "vault", None)
-    if raw:
-        root = Path(raw).expanduser().resolve()
-        if not root.is_dir():
-            raise TopicsError("VAULT_NOT_FOUND", f"vault 根目录不存在：{raw}")
-        return root
-    return resolve_literature_root()
+    return args.choice.root
+
+
+def _prepare(args) -> dict | None:
+    saved = None
+    if args.command == "config":
+        if args.action == "set-vault":
+            directory = vaults.local_outputs() if args.local_outputs else vaults.absolute(args.directory)
+            saved = str(vaults.remember(directory).root)
+        elif args.action == "unset-vault":
+            vaults.preference().unlink(missing_ok=True)
+    args.choice = vaults.resolve(getattr(args, "vault", None), resolve_literature_root)
+    if args.command == "config":
+        return dict(operation="topics_config", action=args.action, ok=True, exit_code=0,
+                    saved_vault=saved, candidates=[] if args.choice.confirmed else list(map(str, vaults.candidates())),
+                    **args.choice.status())
+    writing = args.command not in {"list", "show"} and not getattr(args, "dry_run", False)
+    if writing and not args.choice.confirmed:
+        args.choice = vaults.select(args, args.choice)
+    if writing or args.choice.confirmed:
+        args.choice.require(writing=writing)
+    if writing and not args.json and not args.quiet:
+        print(f"VAULT  {args.choice.root} ({args.choice.source})", file=sys.stderr)
+    return None
 
 
 def _classify(source: str) -> tuple[str, str]:
@@ -694,6 +726,8 @@ def _place_file(
     if not dest_dir.is_relative_to(vault.resolve()):
         raise TopicsError("PATH_OUTSIDE_VAULT", f"--dest 必须在 vault 内：{args.dest}")
     target = dest_dir / source.name
+    if is_redirected(target):
+        raise TopicsError("PATH_OUTSIDE_VAULT", f"拒绝写入链接目标：{target}")
 
     ref = None if target.resolve().is_relative_to(materials_dir) else _vault_rel(vault, target)
     if target.exists():
@@ -790,13 +824,15 @@ def cmd_add(args) -> dict:
 # ---------------------------------------------------------------- 移出素材
 def _trash_target(vault: Path, slug: str, rel: str) -> Path:
     base = vault / ".trash" / slug / rel
-    if not base.exists():
+    if not base.parent.resolve().is_relative_to(vault.resolve()):
+        raise TopicsError("PATH_OUTSIDE_VAULT", f"回收站越出主题库：{base}")
+    if not base.exists() and not is_redirected(base):
         return base
     parent = base.parent
     index = 2
     while True:
         candidate = parent / f"{base.stem}-{index}{base.suffix}"
-        if not candidate.exists():
+        if not candidate.exists() and not is_redirected(candidate):
             return candidate
         index += 1
 
@@ -874,7 +910,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     operation = f"topics_{args.command}"
     try:
-        if args.command == "build":
+        config_report = _prepare(args)
+        if config_report is not None:
+            report = config_report
+        elif args.command == "build":
             report = build(
                 _vault_root(args), topic=args.topic, dry_run=args.dry_run
             )
@@ -888,23 +927,22 @@ def main(argv: list[str] | None = None) -> int:
             report = cmd_list(args)
         else:
             report = cmd_show(args)
-    except TopicsError as exc:
-        report = _new_error(operation, exc.code, str(exc), **_error_context(args))
-        if args.json:
-            print(json.dumps(report, ensure_ascii=False, indent=2))
-        else:
-            print(f"ERROR {exc.code}: {exc}", file=sys.stderr)
-        return 2
-    except OSError as exc:
-        report = _new_error(operation, "IO_ERROR", str(exc), **_error_context(args))
-        if args.json:
-            print(json.dumps(report, ensure_ascii=False, indent=2))
-        else:
-            print(f"ERROR IO_ERROR: {exc}", file=sys.stderr)
-        return 2
+    except (TopicsError, OSError) as exc:
+        code = exc.code if isinstance(exc, TopicsError) else "IO_ERROR"
+        report = _new_error(operation, code, str(exc), **_error_context(args))
+        if not args.json:
+            print(f"ERROR {code}: {exc}", file=sys.stderr)
+            return 2
 
     if args.json:
+        if args.command != "config" and hasattr(args, "choice"):
+            report["vault_status"] = args.choice.status()
         print(json.dumps(report, ensure_ascii=False, indent=2))
+    elif args.command == "config":
+        print(f"VAULT  {report['vault']} ({report['source']})")
+        if report["saved_vault"] and report["saved_vault"] != report["vault"]:
+            print(f"已保存 {report['saved_vault']}，当前被环境变量覆盖")
+        print("已确认" if report["confirmed"] else "未确认", report["issue"] or "可用")
     elif args.command == "build":
         _print_human(report, args.quiet)
     else:

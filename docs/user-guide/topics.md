@@ -6,6 +6,29 @@
 `materials/`（本主题自有的文件），其余素材（视频、链接、已有 vault 笔记）只登记引用。
 `topics build` 把所有来源汇总成一张素材索引页。
 
+## 先选择主题库
+
+```bash
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics config set-vault "/path/to/Obsidian"
+# 首次明确选择本地 outputs 可改用 topics config set-vault --local-outputs
+# 清除本机选择用 topics config unset-vault，主题文件仍保留
+```
+
+选择库根，程序在下面追加 `topics/`。优先级从高到低如下。
+
+1. 本次命令的 `--vault`，不更新偏好。
+2. `HYDROLITAGENT_TOPICS_VAULT`，同名进程变量优于仓库 .env，相对路径从仓库根算起。
+3. 当前系统用户的 `~/.config/hydrolitagent/topics.json`，同一用户的不同检出共用。保存绝对路径和是否有 .obsidian 标记，不写入共享索引。
+4. 原有 `HYDROLITAGENT_LITERATURE_ROOT`、`HYDROLITAGENT_ROOT` 或自定义的文献根。
+5. 随仓库提供的 outputs 和内置兜底均未确认。目录中已有文件也不会自动确认。
+
+首次实际写入会在交互终端询问一次。可按编号选择本地 outputs 或从本机 Obsidian 注册表发现的库，也可输入已有目录。直接回车取消。已配置时显示位置，不重复问。list、show 和预演不保存。配置生效后，若断开挂载、库标记缺失或目录不可写，请先恢复目录或明确重新设置。可用性检查依据本机文件系统，无法证明云端已同步。
+
+脚本和 Agent 使用 `--json`。config show 输出 vault、source、confirmed、available、issue 及未确认时的候选路径，其他命令在 vault_status 中返回状态。无交互终端、--quiet 或 JSON 模式的未确认写入会退出 2，错误码为 `VAULT_SELECTION_REQUIRED`。由调用方询问、保存后重试。既有脚本若沿用仓库兜底，请先明确选择，或每次传 `--vault` 指向现有目录。
+
+设置只影响 topics 系列命令，不迁移文件，也不改动论文、视频和图谱的产物根。跨库迁移先核查重名，复制主题源目录并核对内容，保留原件。在新库运行 `topics build --topic <slug>` 并验证 list 和 show。外部登记位置或引用需单独核对，避免覆盖目标库的注册表和生成目录。
+
 ## 快速开始
 
 ```bash
@@ -134,14 +157,13 @@ uv run hydrolitagent topics show flood-learn --json
   个人 `.env` 也本来就被忽略）；测试与文档只用临时目录和占位符，不写任何人的真实路径。
 - **隐私边界 = vault 边界：** 索引只含 vault 里本来就有的主题名与位置；能读 vault 的人
   本来就能扫描出同样信息。共享 vault 的协作者能看到索引（与主题正文同级）；需要完全
-  私密就用不共享的 vault。命令不访问其他 vault、不联网、不上报，也不内置遥测。
+  私密就用不共享的 vault。候选发现只查本机注册表和目录标记，不联网、不上报，也不内置遥测。
 - **权限与加密：** 访问控制沿用 Google Drive / OneDrive 与操作系统对 vault 的权限；工具
   不额外改权限、不加密索引。要防云盘或协作者读取，请使用加密 vault 或系统全盘加密。
-- **绝对路径只在运行时：** 人类 `topics list` 首行会打印 `VAULT` 绝对路径；
+- **共享清单不存绝对路径：** 人类 `topics list` 首行会打印 `VAULT` 绝对路径；
   `topics list --json` / `show` 输出里的 `vault`、`path` 也是当前机器解析出的绝对路径，
-  方便本机调用，不会写回任何文件；分享终端输出前请留意。
-- **每个人各自一套：** vault 根由各人的 `HYDROLITAGENT_ROOT` / `HYDROLITAGENT_LITERATURE_ROOT`
-  （个人 `.env`，不入库）或 `--vault` 决定；每个 vault 自带注册表与清单。同一个 vault
+  方便本机调用，不会写回共享索引；分享终端输出前请留意。
+- **每个人各自一套：** vault 根按上面的选择顺序决定；每个 vault 自带注册表与清单。同一个 vault
   多人/多机使用时清单字节一致（只存相对路径），不同 vault 互不串。
 
 ## 移出素材

@@ -86,7 +86,7 @@ class TopicMapping:
 
 
 def resolve_topics_root(literature_root: Path | None = None) -> Path:
-    """``<产物根>/topics``。主题目录跟着文献产物根走，不另设配置项。"""
+    """``<产物根>/topics``。CLI 传入已选择的主题库；未传参时保留旧的文献根行为。"""
     base = Path(literature_root) if literature_root is not None else resolve_literature_root()
     return base / "topics"
 

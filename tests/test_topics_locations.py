@@ -674,6 +674,7 @@ def test_list_human_quiet_and_missing_catalog_hint(tmp_path, monkeypatch, capsys
 # ---------------------------------------------------------------- lifecycle / isolation
 def test_new_auto_builds_catalog_and_no_build_skips(tmp_path, monkeypatch, capsys):
     root = tmp_path / "vault"
+    root.mkdir()
     _set_root(monkeypatch, root)
 
     code, report, _ = _json(capsys, "new", "alpha", "--title", "甲", "--json")
@@ -683,6 +684,7 @@ def test_new_auto_builds_catalog_and_no_build_skips(tmp_path, monkeypatch, capsy
     assert [entry["slug"] for entry in catalog["topics"]] == ["alpha"]
 
     other = tmp_path / "other"
+    other.mkdir()
     _set_root(monkeypatch, other)
     code, report, _ = _json(capsys, "new", "beta", "--title", "乙", "--no-build", "--json")
     assert code == 0
@@ -695,6 +697,7 @@ def test_new_auto_builds_catalog_and_no_build_skips(tmp_path, monkeypatch, capsy
 
 def test_new_path_registers_and_catalog_marks_it(tmp_path, monkeypatch, capsys):
     root = tmp_path / "vault"
+    root.mkdir()
     _set_root(monkeypatch, root)
 
     code, report, _ = _json(
@@ -718,6 +721,7 @@ def test_new_path_registers_and_catalog_marks_it(tmp_path, monkeypatch, capsys):
 
 def test_add_and_remove_rebuild_catalog(tmp_path, monkeypatch, capsys):
     root = tmp_path / "vault"
+    root.mkdir()
     _set_root(monkeypatch, root)
     assert _json(capsys, "new", "demo", "--title", "演示", "--json")[0] == 0
     catalog_before = _catalog_files(root)[0].read_bytes()

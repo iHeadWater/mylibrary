@@ -93,6 +93,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - 公众号润色:`uv run python -m hydrolitagent.literature.wechat.polish <md_file>`
 - 配图/封面:`uv run python -m hydrolitagent.literature.wechat.figure <md_file>` (需 ZHIPUAI_API_KEY)
 - 视频笔记（B 站 BV 号或本地音视频 → 中文笔记）:`uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup|run <BV号|文件>|import <同左> --into-vault|migrate`。生成只是草稿，人工看过再 `import --into-vault` 写进 `sources/videos/`；纯音频暂不支持（#90）。详见 `docs/user-guide/video-notes.md`。
+- 主题目录选择遵循 [AGENTS.md](AGENTS.md)。先跑 `uv run hydrolitagent topics config show --json`，未确认时仅在首次写入前询问并保存。已确认则显示实际位置，失效时停止。当次 `--vault` 不改变偏好。
 - 主题素材索引:`uv run hydrolitagent topics build --json [--dry-run] [--topic <slug>] [--vault <root>]`。读 `mapping.toml` + `refs.toml` + `materials/`，只写 `topics/_generated/`（含全量位置清单 `_topics.md` / `_topics.json`）；不碰 `themes/`、`reading/`、`cards/`。
 - 找主题位置（只读，不写盘）:先跑 `uv run hydrolitagent topics list --json` 或 `topics show <slug> --json`；位置索引随私有 vault 存储（相对路径），不写死个人路径、不提交到仓库。索引由 `topics build` 首次落盘；`new/add/remove` 默认自动 build。详见 `docs/user-guide/topics.md`。
 - 主题新建/加素材/移出:`topics new <slug> --title "<标题>" [--path "<vault 内目录>"]`、`topics add <slug> <文件|URL|BV号|笔记名> [--sub <子题>] [--dest <目录>] [--link|--move]`、`topics remove <slug> <目标>`。本地文件默认复制进主题 `materials/`；URL/已有路径/BV 写 `refs.toml`；`--path` 的主题登记在 `topics/_registry.toml`。

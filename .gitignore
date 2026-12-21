@@ -207,6 +207,7 @@ tasks/
 .agents/
 .dsh/
 AGENTS.md
+!/AGENTS.md
 .gitattributes
 _docx_extract.md
 .tmp/
