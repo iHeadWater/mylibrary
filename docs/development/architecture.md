@@ -180,7 +180,7 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 
 | 线 | 做什么 | 代码 / 数据 | 用户入口 |
 |---|---|---|---|
-| **工具链** | 入库与消费：DOI/arXiv/标题 → PDF → Zotero 条目；读库、精读、知识图谱、公众号/论文动画课/B 站 | `hydrolitagent/`、`scripts/`、`skills/`（12 个技能） | [MCP Server 工具](../user-guide/mcp-tools.md) |
+| **工具链** | 入库与消费：DOI/arXiv/标题 → PDF → Zotero 条目；读库、精读、知识图谱、公众号/论文动画课/B 站 | `hydrolitagent/`、`scripts/`、`skills/` | [MCP Server 工具](../user-guide/mcp-tools.md) |
 | **文献卡与主题卡** | 从自己 Zotero 的一篇论文 → 主体卡草稿 → 代码校验 → 若干文献卡 → 候选主题（默认 PDF→Markdown，跨平台，不需要 Poppler） | `hydrolitagent/cards/`、`skills/literature-cards/` | [文献卡与主题卡](../user-guide/cards/index.md) |
 | **证据卡与主题综合** | 来源 → 证据卡 → 初步主题 → **人工筛选门** → 既定主题 → Claim 准入 → 万字综合 | `skills/hydrology-evidence-cards/`、`skills/hydrology-theme-synthesis/`、[模板资产](../user-guide/cards/templates.md) | [模板资产](../user-guide/cards/templates.md) |
 
@@ -209,7 +209,8 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 | `hydrolitagent/` | Python 包：Zotero MCP Server、下载/入库、文献处理、知识图谱 |
 | `hydrolitagent/cards/` | 文献卡与主题卡：代码 `*.py` 与只读资产 `assets/`（模板 / 提示词 / schema / 示例 / 默认配置）；运行产物落**产物根** `outputs/`（`paths.literature_root`，不入 Git），阅读层由 `cards index` 生成 |
 | `hydrolitagent/scholars/` | 学者与机构论文统计：按人/机构检索 OpenAlex，统计产出、作者位次与研究方向，输出 CSV/JSON/Markdown |
-| `skills/` | 12 个技能：9 个工具链技能 + `literature-cards` + 两个水利科研技能 |
+| `hydrolitagent/taste/` | 科研品味训练：只读候选查询、公开课包、结构校验、分阶段会话 |
+| `skills/` | 工具链、文献卡与主题卡、水利科研及科研品味训练的 Agent 工作流 |
 | `docs/` | 文档站源码（mkdocs） |
 | `scripts/`、`configs/`、`docker/` | 入口脚本、提示词与路径配置、MCP Server 镜像 |
 | `tests/` | pytest 测试（原平台测试已并入这一套） |

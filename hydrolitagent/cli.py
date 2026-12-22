@@ -356,6 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_cards_subparser(subparsers)
     add_scholars_subparser(subparsers)
     add_topics_subparser(subparsers)
+    subparsers.add_parser("taste", help="Practice research judgment with staged cases")
     return parser
 
 
@@ -369,12 +370,17 @@ def main() -> None:
     except (AttributeError, OSError):
         # 老 Python 无 reconfigure / 流已关闭：不阻断主流程
         pass
+    argv = sys.argv[1:]
+    if argv and argv[0] == "taste":
+        from hydrolitagent.taste.cli import main as taste_main
+
+        raise SystemExit(taste_main(argv[1:]))
+
     _load_dotenv()
 
     # `cards` 是一整套独立子 CLI（自带 parser 与 5 条命令）。这里直接透传 argv，
     # 不走 argparse 的 REMAINDER —— 后者会把 `cards --help` 里的 `--help` 当成
     # 外层选项，报 "unrecognized arguments: --help"。
-    argv = sys.argv[1:]
     if argv and argv[0] == "cards":
         from hydrolitagent.cards.cli import main as cards_main
 

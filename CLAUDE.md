@@ -28,6 +28,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 |-------|------|-------------|
 | `weekly-review` | 每周文献综述:精读全文→8段分析卡→主题聚类→公众号文章 | 读库全套 |
 | [`paper-video`](skills/paper-video/SKILL.md) | 单篇 Zotero 论文或 PDF → 中文动画课 | `cards paper-input` |
+| [`research-taste`](skills/research-taste/SKILL.md) | 用公开论文练习提出可检验的问题与选择关键实验 | 无 |
 | `weekly-report-skill` | 周报初稿 → 公众号周报 MD | 无 |
 | `figure-skill-v2` | 从 Zotero PDF 提图/配图/封面 | 读附件 |
 | `bilibili-upload` | podcast 音频 → MP4 → B 站上传 | 无 |

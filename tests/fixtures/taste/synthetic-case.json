@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "case-901",
+  "use": "demo",
+  "sources": [
+    {
+      "id": "A",
+      "title": "Only in source A: trial grades",
+      "venue": "Synthetic Proceedings 2025",
+      "url": "https://example.org/a",
+      "locator": "Table 2, third row",
+      "data": {"reference": 0.8, "replacement": 0.7}
+    },
+    {
+      "id": "B",
+      "title": "Only in source B: validating trial boundaries",
+      "venue": "Synthetic Proceedings 2026",
+      "url": "https://example.org/b",
+      "locator": "Figure 3, upper panel",
+      "data": {"reference": 0.4, "replacement": 0.2}
+    }
+  ],
+  "opening": {
+    "background": "Opening-only background about a predictor",
+    "question": "Which comparison would separate predictor from training effects?"
+  },
+  "hint": "Opening-only hint about replacing a single component",
+  "reveal": {
+    "evidence": ["B"],
+    "result": "Reveal-only result about error",
+    "reconstruction": "Reveal-only reconstruction about experiment design",
+    "math": {
+      "old": "Reveal-only prior comparison",
+      "obstacle": "Reveal-only confound",
+      "tool": "Reveal-only experimental tool",
+      "worked": "Reveal-only calculation, 0.4 - 0.2 = 0.2",
+      "limit": "Reveal-only limit on causal inference"
+    },
+    "rubric": ["Reveal-only criterion about training"]
+  },
+  "transfer": {
+    "kind": "hypothetical",
+    "background": "Transfer-only background about sensors",
+    "question": "What test would distinguish the sensor error from the model error?",
+    "hint": "Transfer-only hint about replacing a sensor",
+    "rubric": ["Transfer answer criterion about comparing calibration"]
+  },
+  "pattern": {
+    "status": "candidate",
+    "claim": "Closing-only claim about matched comparisons",
+    "limit": "Closing-only limit about shared conditions",
+    "next": "Closing-only follow-up about uncertainty"
+  }
+}
