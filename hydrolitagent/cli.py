@@ -356,6 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_cards_subparser(subparsers)
     add_scholars_subparser(subparsers)
     add_topics_subparser(subparsers)
+    subparsers.add_parser("capture", add_help=False, help="网页笔记、私聊选题与归档")
     return parser
 
 
@@ -383,6 +384,10 @@ def main() -> None:
         from hydrolitagent.scholars.cli import main as scholars_main
 
         raise SystemExit(scholars_main(argv[1:]))
+    if argv and argv[0] == "capture":
+        from hydrolitagent.capture.cli import main as capture_main
+
+        raise SystemExit(capture_main(argv[1:]))
     if argv and argv[0] == "topics":
         from hydrolitagent.topics.cli import main as topics_main
 

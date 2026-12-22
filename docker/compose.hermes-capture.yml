@@ -1,0 +1,21 @@
+# Add to OuyangWenyu/myopenclaw's docker-compose.yml for the default Hermes profile.
+# Reuse its existing ~/.hermes:/opt/data volume. No mount of the repo's .env or data.
+services:
+  hermes:
+    environment:
+      HYDROLITAGENT_CAPTURE_OWNER: "${HYDROLITAGENT_CAPTURE_OWNER:?set platform:user_id for your private chat}"
+      HYDROLITAGENT_TOPICS_VAULT: /opt/data/mylibrary-test/vault
+      HYDROLITAGENT_CAPTURE_STATE: /opt/data/mylibrary-test/state
+    volumes:
+      - type: bind
+        source: "${MYLIBRARY_SRC:?set absolute MyLibrary checkout path}/hydrolitagent"
+        target: /opt/mylibrary-mobile/hydrolitagent
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${MYLIBRARY_SRC:?set absolute MyLibrary checkout path}/skills/mylibrary-capture"
+        target: /opt/mylibrary-skills/mylibrary-capture
+        read_only: true
+        bind:
+          create_host_path: false
