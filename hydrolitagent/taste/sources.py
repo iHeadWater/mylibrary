@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -181,6 +182,17 @@ def _topic_refs(root: Path, topic: str):
     return refs, warnings
 
 
+def _mac_card_names(parent: Path) -> dict[str, str | None]:
+    """Index stored spellings once, without opening cards or walking their contents."""
+    names: dict[str, str | None] = {}
+    for name in os.listdir(parent):
+        if _CARD_KEY.fullmatch(name):
+            folded = name.lower()
+            # Case-sensitive APFS can have distinct keys differing only in case.
+            names[folded] = None if folded in names else name
+    return names
+
+
 def _card_folder_name(path: Path, requested: str) -> str:
     if os.name == "nt" and path.name == requested:
         # resolve() can preserve caller casing when a final-path handle is unavailable.
@@ -207,6 +219,8 @@ def discover(vault_root: Path | str, topic: str = "cs-conference-papers") -> dic
         raise ValueError("could not read topic configuration") from None
 
     cards = {}
+    mac_names = None
+    fallback_keys = {}
     for ref in refs:
         if ref.kind != "file":
             continue
@@ -228,7 +242,26 @@ def discover(vault_root: Path | str, topic: str = "cs-conference-papers") -> dic
         if target.status != "ok":
             warnings.append({"code": "CARD_OUTSIDE" if target.status == "outside" else "CARD_MISSING"})
             continue
-        key = _card_folder_name(target.path.parent, key)
+        if sys.platform == "darwin":
+            # realpath on macOS can retain the spelling from the reference.
+            if mac_names is None:
+                try:
+                    mac_names = _mac_card_names(target.path.parent.parent)
+                except OSError:
+                    # A known path can be searchable even if listing its parent is denied.
+                    mac_names = {}
+                    warnings.append({"code": "CARD_NAMES_UNAVAILABLE"})
+            if mac_names:
+                key = mac_names.get(key.lower()) or key
+            else:
+                try:
+                    info = target.path.parent.stat()
+                except OSError:
+                    warnings.append({"code": "CARD_UNREADABLE"})
+                    continue
+                key = fallback_keys.setdefault((info.st_dev, info.st_ino), key)
+        else:
+            key = _card_folder_name(target.path.parent, key)
         if kind == "card" or key not in cards:
             cards[key] = kind
 

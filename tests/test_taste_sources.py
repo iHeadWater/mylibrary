@@ -244,6 +244,42 @@ def test_unselected_redirected_topic_mapping_is_never_opened(tmp_path, monkeypat
     assert _snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize("listable", [True, False])
+def test_case_insensitive_lookup_preserves_directory_spelling(tmp_path, monkeypatch, listable):
+    """Simulate a volume that accepts aliases but resolve() keeps the caller's spelling."""
+    topic = _topic(tmp_path)
+    actual = tmp_path / "cards" / "Paper007"
+    card = _write(actual / "card.md", "Synthetic full card")
+    brief = _write(actual / "card_brief.md", "Synthetic brief card")
+    _refs(topic, "cards/paper007/card_brief.md", "cards/PAPER007/card.md")
+    stat = Path.stat
+    listdir = os.listdir
+
+    def alias_stat(path, *args, **kwargs):
+        if path.parent == actual.parent and path.name.lower() == "paper007":
+            path = actual
+        elif path.parent.parent == actual.parent and path.parent.name.lower() == "paper007":
+            path = actual / path.name
+        return stat(path, *args, **kwargs)
+
+    def guarded_listdir(path):
+        if not listable and path == actual.parent:
+            raise PermissionError
+        return listdir(path)
+
+    monkeypatch.setattr(sources_api.sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "stat", alias_stat)
+    monkeypatch.setattr(os, "listdir", guarded_listdir)
+    _guard_open(monkeypatch, card, brief)
+    result = sources_api.discover(tmp_path)
+    if listable:
+        assert result == {"candidates": [{"key": "Paper007", "kind": "card"}], "warnings": []}
+    else:
+        assert len(result["candidates"]) == 1
+        assert result["candidates"][0]["kind"] == "card"
+        assert result["warnings"] == [{"code": "CARD_NAMES_UNAVAILABLE"}]
+
+
 def test_card_keys_follow_actual_directory_identity_on_this_filesystem(tmp_path):
     topic = _topic(tmp_path)
     _write(tmp_path / "cards" / "PAPER007" / "card.md", "Synthetic full card")
