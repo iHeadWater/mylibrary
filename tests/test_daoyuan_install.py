@@ -18,10 +18,10 @@ from scripts import install_daoyuan_video as install
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def source(home):
+def source(home, *, topics=False):
     stream = io.BytesIO()
     with ZipFile(stream, "w") as z:
-        for name in install.MEMBERS:
+        for name in install.TOPICS_MEMBERS if topics else install.MEMBERS:
             content = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             content = content.replace(
                 b'"/opt/data/profiles/daoyuan"', repr(str(home)).encode()
@@ -33,7 +33,9 @@ def source(home):
                 media.WHEEL_SHA.encode(),
                 hashlib.sha256(b"fake wheel").hexdigest().encode(),
             )
-            z.writestr(install.PREFIX + name, content)
+            z.writestr(
+                (install.TOPICS_PREFIX if topics else install.PREFIX) + name, content
+            )
     return stream.getvalue()
 
 
@@ -52,7 +54,8 @@ def test_default_instance_never_downloads(tmp_path, monkeypatch):
 @pytest.mark.skipif(
     os.name == "nt" or not shutil.which("rclone"), reason="Linux rclone adapter"
 )
-def test_install_cli_and_archive(tmp_path, monkeypatch):
+@pytest.mark.parametrize("topics", [False, True])
+def test_install_cli_and_archive(tmp_path, monkeypatch, topics):
     from hydrolitagent.topics import cli
 
     home = tmp_path.resolve() / "data/profiles/daoyuan"
@@ -92,12 +95,18 @@ else:
         HERMES_SESSION_USER_ID="tester",
         HERMES_SESSION_MESSAGE_ID="one",
     )
-    data = source(home)
+    data = source(home, topics=topics)
     bundle = tmp_path / "app.zip"
-    install.build(data, bundle, install.digest(install.sources(data)))
+    install.build(
+        data,
+        bundle,
+        install.digest(install.sources(data, topics=topics)),
+        topics=topics,
+    )
+    app_name = "mylibrary-topics" if topics else "mylibrary-video"
 
     def call(*args, payload=None, ok=True):
-        path = bundle if args[0] == "install" else home / "mylibrary-video/app.zip"
+        path = bundle if args[0] == "install" else home / app_name / "app.zip"
         ret = subprocess.run(
             [sys.executable, "-I", "-S", str(path), *args],
             cwd=tmp_path,
@@ -113,6 +122,18 @@ else:
     args = ("install", "--my-drive", "--drive", "gdrive:Vault")
     assert call(*args)["topics"] == 1
     assert call(*args)["ok"]
+    if topics:
+        assert (home / "skills/mylibrary-topics/SKILL.md").is_file()
+        assert not (home / "mylibrary-video").exists()
+        assert not (home / "mylibrary-topics/yt_dlp.whl").exists()
+        with ZipFile(bundle) as app:
+            assert "hydrolitagent/daoyuan/workflow.py" not in app.namelist()
+        assert call("list", payload={})["topics"][0]["title"] == "河流"
+        assert call("search", payload={"query": "河流"})["candidates"][0]["exact"]
+        assert call("commit", payload={}, ok=False)["error"] == "INVALID_REQUEST"
+        env["HERMES_SESSION_USER_ID"] = "stranger"
+        assert call("list", payload={}, ok=False)["error"] == "OWNER_DM_REQUIRED"
+        return
     assert (home / "skills/mylibrary-video/SKILL.md").is_file()
     assert not list((home / "mylibrary-phone-test").iterdir())
     url = "BV1REx46NEc4"
@@ -146,3 +167,37 @@ else:
     assert "坡度" in call("read", payload={"url": url})["markdown"]
     env["HERMES_SESSION_USER_ID"] = "stranger"
     assert call("read", payload={"url": url}, ok=False)["error"] == "OWNER_DM_REQUIRED"
+
+
+def test_bootstrap_topics_only(tmp_path, monkeypatch):
+    for key, value in dict(
+        HERMES_HOME="/opt/data/profiles/daoyuan",
+        HERMES_SESSION_PROFILE="daoyuan",
+        HERMES_PROFILE="",
+        HERMES_SESSION_PLATFORM="feishu",
+        HERMES_SESSION_CHAT_TYPE="dm",
+    ).items():
+        monkeypatch.setenv(key, value)
+    args = ["--my-drive", "--drive", "gdrive:Vault"]
+    monkeypatch.setattr(sys, "argv", ["bootstrap", "install-topics", *args])
+    data = source(tmp_path, topics=True)
+    monkeypatch.setattr(
+        install, "TOPICS_EXPECTED", install.digest(install.sources(data, topics=True))
+    )
+
+    def download(url, limit):
+        assert url.endswith("/" + install.TOPICS_REVISION)
+        return data
+
+    def execute(command):
+        assert command[:3] == [sys.executable, "-I", "-S"]
+        assert command[4:] == ["install", *args]
+        with ZipFile(command[3]) as app:
+            assert b"main(topics=True)" in app.read("__main__.py")
+            assert b"name: mylibrary-topics" in app.read("SKILL.md")
+            assert "hydrolitagent/daoyuan/media.py" not in app.namelist()
+        return 0
+
+    monkeypatch.setattr(install, "download", download)
+    monkeypatch.setattr(subprocess, "call", execute)
+    assert install.main() == 0
