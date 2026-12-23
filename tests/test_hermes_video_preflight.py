@@ -395,3 +395,44 @@ def test_gateway_profile_allowlist(dm, tmp_path, monkeypatch, capsys):
         path.write_text("FEISHU_ALLOWED_USERS=" + value, encoding="utf8")
         assert check.main() == 2
         assert json.loads(capsys.readouterr().out)["error"] == "OWNER_DM_REQUIRED"
+
+
+def test_scoped_drive_root_for_every_read(monkeypatch):
+    calls = []
+    folder = "gdrive:Documents/Papers/Obsidian"
+    data = {
+        folder + "/topics/_generated/_topics.json": json.dumps(CATALOG).encode(),
+        folder + "/" + ENTRY["mapping"]: 'topic="flood"\ntitle="山洪预警"'.encode(),
+    }
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if "--drive-root-folder-id" not in cmd:
+            # Default remote starts inside the sibling Zotero_Papers.
+            raise subprocess.CalledProcessError(3, cmd)
+        assert cmd[cmd.index("--drive-root-folder-id") + 1] == "root"
+        path = cmd[-1]
+        assert path.startswith(folder + "/")
+        if path.endswith("/.obsidian"):
+            out = b'{"IsDir":true}'
+        elif "lsjson" in cmd:
+            out = json.dumps({"IsDir": False, "Size": len(data[path])}).encode()
+        else:
+            assert "cat" in cmd
+            out = data[path]
+        return subprocess.CompletedProcess(cmd, 0, stdout=out)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    before = os.environ.copy()
+    with pytest.raises(check.Problem, match="DRIVE_UNAVAILABLE"):
+        check.inspect_drive(folder)
+    assert len(calls) == 1
+    assert check.inspect_drive(folder, my_drive=True)["topic_count"] == 1
+    assert len(calls) == 6 and before == os.environ
+    with pytest.raises(check.Problem, match="INVALID_DRIVE"):
+        check.inspect_drive("gdrive:", my_drive=True)
+    assert len(calls) == 6
+
+
+def test_no_root_without_folder(dm):
+    assert invoke(dm, "--my-drive", ok=False)["error"] == "INVALID_DRIVE"

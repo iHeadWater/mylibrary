@@ -261,31 +261,40 @@ def rclone(*args):
         raise Problem("DRIVE_UNAVAILABLE") from None
 
 
-def inspect_drive(remote, *, progress=None):
-    if progress is None:
-        progress = {}
-    progress.update(status="not_verified", write_verified=False, failed_at="selection")
-    # Only an existing named remote. Reject connection strings and absolute paths.
+def drive_flags(remote, my_drive):
     name, sep, folder = remote.partition(":")
     if name != "gdrive" or not sep or (folder and not safe_path(folder)):
         raise Problem("INVALID_DRIVE")
-    base = remote + ("/" if folder else "")
+    if my_drive and not folder:
+        raise Problem("INVALID_DRIVE")
+    return ("--drive-root-folder-id", "root") if my_drive else ()
+
+
+def inspect_drive(remote, *, progress=None, my_drive=False):
+    if progress is None:
+        progress = {}
+    progress.update(status="not_verified", write_verified=False, failed_at="selection")
+    flags = drive_flags(remote, my_drive)
+    base = remote + ("" if remote.endswith(":") else "/")
+
+    def probe(command, *args):
+        return rclone(command, *flags, *args)
 
     def read(rel, limit):
         # rclone cat on a directory would concatenate its entire subtree.
-        stat = json.loads(rclone("lsjson", "--stat", base + rel))
+        stat = json.loads(probe("lsjson", "--stat", base + rel))
         if not isinstance(stat, dict) or stat.get("IsDir") is not False:
             raise Problem("INVALID_METADATA")
         size = stat.get("Size")
         if type(size) is not int or not 0 <= size <= limit:
             raise Problem("INVALID_METADATA_SIZE")
-        data = rclone("cat", "--count", str(limit + 1), base + rel)
+        data = probe("cat", "--count", str(limit + 1), base + rel)
         if len(data) != size:
             raise Problem("METADATA_CHANGED")
         return data.decode("utf-8-sig")
 
     progress["failed_at"] = "vault_marker"
-    marker = json.loads(rclone("lsjson", "--stat", base + ".obsidian"))
+    marker = json.loads(probe("lsjson", "--stat", base + ".obsidian"))
     if not isinstance(marker, dict) or marker.get("IsDir") is not True:
         raise Problem("VAULT_MARKER_MISSING")
     progress["failed_at"] = "topic_catalog"
@@ -315,6 +324,11 @@ def main():
         prog="hermes_video_preflight", description=__doc__, allow_abbrev=False
     )
     parser.add_argument("--drive", metavar="gdrive:FOLDER")
+    parser.add_argument(
+        "--my-drive",
+        action="store_true",
+        help="Resolve the supplied folder from My Drive for this check only",
+    )
     report = {}
     try:
         args = parser.parse_args()
@@ -329,8 +343,12 @@ def main():
             for name in ("rclone", "ffmpeg", "ffprobe", "yt-dlp")
         }
         report["drive"] = dict(status="not_selected", write_verified=False)
+        if args.my_drive and not args.drive:
+            raise Problem("INVALID_DRIVE")
         if args.drive is not None:
-            report["drive"] = inspect_drive(args.drive, progress=report["drive"])
+            report["drive"] = inspect_drive(
+                args.drive, progress=report["drive"], my_drive=args.my_drive
+            )
     except Problem as exc:
         report["error"] = str(exc)
     except (ValueError, RecursionError):
