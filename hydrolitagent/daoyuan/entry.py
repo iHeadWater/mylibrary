@@ -30,6 +30,12 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_CREATE_APP = "ba1b8bc82508fec876f8c9a4014e6152fcb8100807cd68ae48808784cdba964e"
+PREVIOUS_MANAGE_SKILL = (
+    "51003c8758d753e83eaf25ed25b5a6e379aa237721dfc4da4733e0ee1f236d1b"
+)
+
+
 def replace_file(path, data, expected):
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "new"
@@ -84,10 +90,11 @@ def install(home, root, settings, *, topics):
             previous = target.read_bytes()
             if previous == data:
                 continue
-            if (
-                name != "mylibrary-video"
-                or hashlib.sha256(previous).hexdigest() != OLD_VIDEO_SKILL
-            ):
+            allowed = {
+                "mylibrary-video": OLD_VIDEO_SKILL,
+                "mylibrary-topic-manage": PREVIOUS_MANAGE_SKILL,
+            }
+            if hashlib.sha256(previous).hexdigest() != allowed.get(name):
                 raise Problem("SKILL_CONFLICT")
         updates[target] = (data, previous)
     if root.exists():
@@ -107,7 +114,10 @@ def install(home, root, settings, *, topics):
             raise Problem("INSTALL_CONFLICT")
         current = (root / "app.zip").read_bytes()
         if current != app.read_bytes():
-            if topics or hashlib.sha256(current).hexdigest() != OLD_VIDEO_APP:
+            if topics or hashlib.sha256(current).hexdigest() not in (
+                OLD_VIDEO_APP,
+                PREVIOUS_CREATE_APP,
+            ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
                 raise Problem("UNSAFE_PATH")
@@ -187,7 +197,8 @@ def dispatch(args, *, topics=False):
     if owner != settings["owner"]:
         raise Problem("OWNER_CHANGED")
     drive = Drive(settings["remote"])
-    if drive.marker() != settings["marker"]:
+    verified_marker = drive.marker()
+    if verified_marker != settings["marker"]:
         raise Problem("VAULT_CHANGED")
     data = sys.stdin.buffer.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
@@ -196,7 +207,13 @@ def dispatch(args, *, topics=False):
         return query.run(drive, args[0], json.loads(data or b"{}"))
     from . import workflow
 
-    return workflow.run(root / "state", drive, args[0], json.loads(data))
+    return workflow.run(
+        root / "state",
+        drive,
+        args[0],
+        json.loads(data),
+        verified_marker=verified_marker,
+    )
 
 
 def main(*, topics=False):

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 
 from hydrolitagent.topics.config import load_refs
 from scripts.hermes_video_preflight import Problem, drive_flags, entries, safe_path
@@ -45,8 +46,13 @@ class Drive:
     def __init__(self, remote):
         self.flags = drive_flags(remote, True)
         self.remote = remote
+        self.started = time.perf_counter()
+        self.timings = {}
+        self.calls = 0
 
     def call(self, *args):
+        start = time.perf_counter()
+        self.calls += 1
         try:
             return subprocess.run(
                 [
@@ -68,6 +74,12 @@ class Drive:
             ).stdout
         except (OSError, subprocess.SubprocessError):
             raise Problem("DRIVE_UNAVAILABLE") from None
+        finally:
+            # Record only operation names, never Drive paths or subprocess output.
+            key = args[0]
+            self.timings[key] = self.timings.get(key, 0) + round(
+                (time.perf_counter() - start) * 1000
+            )
 
     def stat(self, rel):
         return json.loads(self.call("lsjson", "--stat", self.remote + "/" + rel))
@@ -164,6 +176,11 @@ class Drive:
         seen = set()
         for item in listing:
             path = item["Path"]
+            if safe_path(path) and (
+                path == "topics/_generated/.DS_Store"
+                or path.startswith("topics/_generated/._")
+            ):
+                continue
             if (
                 safe_path(path)
                 and "/materials/" in path
@@ -179,6 +196,58 @@ class Drive:
             seen.add(path.casefold())
             files[path] = md5
         return files
+
+    def creation_inputs(self, rows, proposed=None):
+        # The PC page for a new topic includes unfiled videos. Other topics'
+        # attachments, external files, frame images and logs do not affect it.
+        patterns = [
+            "/topics/_registry.toml",
+            "/topics/_generated/*",
+            "/topics/*/mapping.toml",
+            "/topics/*/index.md",
+            "/sources/videos/*.md",
+        ]
+        for row in rows:
+            folder = topic_folder(row["path"])
+            patterns.extend(
+                f"/{folder}/{name}"
+                for name in ("mapping.toml", "index.md", "refs.toml")
+            )
+        if proposed:
+            patterns.append(f"/{topic_folder(proposed)}/**")
+        return self.list_files(patterns)
+
+    def checkout_creation(self, root, expected):
+        catalog = self.read(CATALOG, 2 * MIB)
+        if digest(catalog) != expected[CATALOG]:
+            raise Problem("REMOTE_CHANGED")
+        rows = entries(json.loads(catalog))
+        if len(rows) >= 100:
+            raise Problem("TOO_MANY_TOPICS")
+        files = self.creation_inputs(rows)
+        if self.catalog_files(files) != expected:
+            raise Problem("REMOTE_CHANGED")
+        # Existing generated topic pages only affect whether links are rendered.
+        wanted = set(files)
+        for path in files:
+            if path.startswith("topics/_generated/") and path not in (
+                MANIFEST,
+                CATALOG,
+                "topics/_generated/_topics.md",
+            ):
+                wanted.discard(path)
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).touch(exist_ok=False)
+        self.retrieve(root, files, wanted)
+        return files, rows
+
+    @staticmethod
+    def catalog_files(files):
+        return {
+            p: h
+            for p, h in files.items()
+            if p.startswith("topics/_generated/") or p == "topics/_registry.toml"
+        }
 
     def checkout(self, root):
         files, topics = self.inventory()
