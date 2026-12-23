@@ -8,11 +8,22 @@
 
 把下文的“库路径”替换为本人确认的、从“我的云端硬盘”根目录开始的相对路径。需要该路径处已存在 `.obsidian`、`topics/_generated/_topics.json` 和 PC 维护的主题。安装自带[只读预检](hermes_video_preflight.md)，若尚未核对连接权限，可先单独执行该预检。
 
-> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/406fb96b9013d34b6526a2aeb41e774f4b8ebd4a/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 644eef9af0f2790810526f46f0f799202147d81202daae0d16d8fb08f9b3a647 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
+> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/9162c2744da8de0349a730ac89a9940eb05b6c4b/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 ad212039225ce0cc5e23c944a20086d74f322187c6881957574d3e757c55abfe 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
 
 - `--my-drive` 只让本次操作的每个 rclone 子进程使用 `--drive-root-folder-id root`，沿用已有账号的实际访问权限。原来的 Zotero 根目录继续生效。rclone 自身仍可能按正常流程刷新 OAuth 令牌。程序不建立第二份配置。
-- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110 和 #111 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
+- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110、#111 和 #112 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
 - 安装成功后，单独发 `/reload-skills`。确认技能可见，再发 `/mylibrary-video 视频链接 先预览，暂不入库`。可以发单个 BV 号或标准 HTTPS 链接。b23.tv 只接受一次跳转到受支持的地址。拒绝多分 P、合集及超过两小时的视频。
+
+## 保留本地主题管理说明，只升级应用
+
+若普通安装返回 `SKILL_CONFLICT`，请先核对改动。仅在确认需要保留 `skills/mylibrary-topic-manage/SKILL.md` 的本地补充，且视频技能仍为原版时使用本命令。先等道元的写入任务结束。使用上方已校验的安装器，将“完整摘要”替换为核对过的本地管理技能文件的 SHA-256（64 位小写十六进制），并填入原来绑定的库路径。
+
+```sh
+/opt/hermes/.venv/bin/python3 -I -S "安装器路径" upgrade-app --my-drive --drive "gdrive:库路径" --keep-manage-sha256 "完整摘要"
+```
+
+- 支持 #111、#112 的原版 Linux 应用以及本版本重试。程序会核对本人、库绑定、下载组件、应用摘要、两版内置技能模板和本地文件。摘要只能确认本地文件与审阅时一致，不代表仓库认可其内容。遇到冲突立即停止，不恢复模板、不强制覆盖。
+- 成功时仅替换 `mylibrary-video/app.zip`，保留技能、设置和任务记录。核对返回的 `app_sha256` 和 `kept_manage_sha256`。技能已加载时无需刷新，下次调用即使用新程序。请勿重新提交已经完成的任务。
 
 ## 新建主题
 
