@@ -89,7 +89,6 @@ def test_no_drive_implicit_or_paid_calls(dm):
         ("HERMES_SESSION_USER_ID", "stranger"),
         ("HERMES_HOME", "/opt/data"),
         ("HERMES_PROFILE", "default"),
-        ("HERMES_PROFILE", ""),
         ("HERMES_SESSION_PROFILE", "default"),
         ("HYDROLITAGENT_CAPTURE_OWNER", ""),
         ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:ou_private,ou_second"),
@@ -351,3 +350,48 @@ def test_owner_overlay_only_binds_daoyuan():
             }
         }
     }
+
+
+def test_gateway_route_with_explicit_owner(dm):
+    dm["HERMES_PROFILE"] = ""
+    assert invoke(dm)["ok"]
+    dm["HERMES_SESSION_PROFILE"] = ""
+    assert invoke(dm, ok=False)["error"] == "OWNER_DM_REQUIRED"
+
+
+def test_gateway_profile_allowlist(dm, tmp_path, monkeypatch, capsys):
+    home = tmp_path.resolve() / "data/profiles/daoyuan"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(check, "PROFILE_HOME", str(home), raising=False)
+    for key, value in dm.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    for key in (
+        "HERMES_PROFILE",
+        "HYDROLITAGENT_CAPTURE_OWNER",
+        "FEISHU_ALLOWED_USERS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sys, "argv", ["preflight"])
+    path = home / ".env"
+    path.write_text("OTHER=never-print\nFEISHU_ALLOWED_USERS='ou_private'\n")
+    assert check.main() == 0
+    output = capsys.readouterr()
+    assert (
+        not output.err
+        and "ou_private" not in output.out
+        and "never-print" not in output.out
+    )
+    monkeypatch.setattr(sys, "argv", ["preflight", "--drive", "gdrive:Vault"])
+    monkeypatch.setattr(check, "rclone", lambda *a: pytest.fail("unauthorized"))
+    for value in (
+        "*",
+        "other",
+        "ou_private,other",
+        "ou_private\n#x\rFEISHU_ALLOWED_USERS=other",
+        "ou_private\nOTHER=X\u2028FEISHU_ALLOWED_USERS=other",
+        "ou_private\nFEISHU_ALLOWED_USERS=other",
+    ):
+        path.write_text("FEISHU_ALLOWED_USERS=" + value, encoding="utf8")
+        assert check.main() == 2
+        assert json.loads(capsys.readouterr().out)["error"] == "OWNER_DM_REQUIRED"

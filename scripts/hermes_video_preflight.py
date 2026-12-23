@@ -28,21 +28,98 @@ class SafeParser(argparse.ArgumentParser):
         raise Problem("INVALID_ARGUMENTS")
 
 
+# Kept self-contained for single-file, isolated (-I -S) execution.
+PROFILE_HOME = "/opt/data/profiles/daoyuan"
+
+
+def daoyuan_profile():
+    profiles = (
+        os.getenv("HERMES_PROFILE", ""),
+        os.getenv("HERMES_SESSION_PROFILE", ""),
+    )
+    return "daoyuan" in profiles and all(p in ("", "daoyuan") for p in profiles)
+
+
+def profile_owner():
+    """Use only the routed profile's single literal allowlist entry. Never load dotenv."""
+    import stat
+
+    home = Path(PROFILE_HOME)
+    if (
+        os.getenv("HERMES_SESSION_PROFILE") != "daoyuan"
+        or os.getenv("HERMES_HOME") != PROFILE_HOME
+    ):
+        return None
+    try:
+        if home.resolve() != home:
+            return None
+        path = home / ".env"
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return None
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with open(path, "rb", opener=lambda p, f: os.open(p, f | flags)) as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                return None
+            data = stream.read(65537)
+        text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    except (OSError, RuntimeError, UnicodeError):
+        return None
+    # Hermes splits Unicode lines. Reject unusual boundaries so assignments
+    # cannot be hidden in a comment or another variable.
+    if len(data) > 65536 or re.search(r"[\x00\v\f\r\x1c-\x1e\x85\u2028\u2029]", text):
+        return None
+
+    user = None
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, sep, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", key):
+            return None
+        # Accept simple literals only. Never expand variables or interpret
+        # a line inside a multiline string as an allowlist.
+        if value.startswith(("'", '"')):
+            if (
+                len(value) < 2
+                or value[-1] != value[0]
+                or value[0] in value[1:-1]
+                or "\\" in value
+            ):
+                return None
+            value = value[1:-1]
+        if key == "HYDROLITAGENT_CAPTURE_OWNER":
+            return None
+        if key == "FEISHU_ALLOWED_USERS":
+            if user is not None or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                return None
+            user = value
+    if user and os.getenv("FEISHU_ALLOWED_USERS", user) == user:
+        return "feishu:" + user
+    return None
+
+
 def require_owner():
     get = os.environ.get
     user = get("HERMES_SESSION_USER_ID", "")
-    owner = get("HYDROLITAGENT_CAPTURE_OWNER", "")
     if not (
         re.fullmatch(r"[A-Za-z0-9_-]+", user)
-        and owner == "feishu:" + user
         and get("HERMES_SESSION_PLATFORM") == "feishu"
         and get("HERMES_SESSION_CHAT_TYPE") == "dm"
-        and get("HERMES_HOME") == "/opt/data/profiles/daoyuan"
-        and get("HERMES_PROFILE") == "daoyuan"
-        and get("HERMES_SESSION_PROFILE", "") in ("", "daoyuan")
+        and get("HERMES_HOME") == PROFILE_HOME
+        and daoyuan_profile()
         and get("HERMES_SESSION_MESSAGE_ID")
         and get("HERMES_SESSION_CHAT_ID")
     ):
+        raise Problem("OWNER_DM_REQUIRED")
+    owner = get("HYDROLITAGENT_CAPTURE_OWNER")
+    if owner is None:
+        owner = profile_owner()
+    if owner != "feishu:" + user:
         raise Problem("OWNER_DM_REQUIRED")
 
 
