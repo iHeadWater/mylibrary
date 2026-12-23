@@ -4,6 +4,8 @@
 
 mylibrary 帮你把论文收进 Zotero，完成精读与整理，再产出可复用的证据卡、综述、文章和动画课。上游项目 [dailyinfo](https://github.com/iHeadWater/dailyinfo) 负责论文入库前的科研情报采集。
 
+[用 Hermes 在手机私聊里整理网页、选择主题和找回笔记](docs/user-guide/mobile-capture.md)
+
 ## 快速开始
 
 克隆仓库后，在编码助手里打开 `mylibrary` 文件夹 —— 推荐 Claude Code。所有命令都从仓库根目录运行。

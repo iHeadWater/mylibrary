@@ -138,6 +138,13 @@ def _parser() -> argparse.ArgumentParser:
     remove.add_argument("--json", action="store_true", help="输出机器可读报告")
     remove.add_argument("--quiet", action="store_true", help="只输出错误")
 
+    search = subparsers.add_parser("search", help="按主题、子题、路线标题和素材检索（只读）")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=3)
+    search.add_argument("--vault")
+    search.add_argument("--json", action="store_true")
+    search.add_argument("--quiet", action="store_true")
+
     list_cmd = subparsers.add_parser("list", help="列出全部主题及其位置（只读）")
     list_cmd.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
     list_cmd.add_argument("--json", action="store_true", help="输出机器可读报告")
@@ -674,7 +681,7 @@ def _prepare(args) -> dict | None:
         return dict(operation="topics_config", action=args.action, ok=True, exit_code=0,
                     saved_vault=saved, candidates=[] if args.choice.confirmed else list(map(str, vaults.candidates())),
                     **args.choice.status())
-    writing = args.command not in {"list", "show"} and not getattr(args, "dry_run", False)
+    writing = args.command not in {"list", "show", "search"} and not getattr(args, "dry_run", False)
     if writing and not args.choice.confirmed:
         args.choice = vaults.select(args, args.choice)
     if writing or args.choice.confirmed:
@@ -923,6 +930,11 @@ def main(argv: list[str] | None = None) -> int:
             report = cmd_add(args)
         elif args.command == "remove":
             report = cmd_remove(args)
+        elif args.command == "search":
+            from .search import catalog, rank
+
+            candidates = rank(catalog(_vault_root(args)), args.query, args.limit)
+            report = dict(operation=operation, ok=True, candidates=candidates, exit_code=0)
         elif args.command == "list":
             report = cmd_list(args)
         else:
@@ -971,6 +983,9 @@ def _print_command_report(report: dict, quiet: bool) -> None:
             print("  已在 topics/_registry.toml 登记")
     elif command == "add":
         print(f"{prefix}{report['action']}：{report['value']}")
+    elif command == "search":
+        for item in report["candidates"]:
+            print(item["slug"], item["title"], "、".join(item["matched"]), sep="\t")
     elif command == "list":
         print(f"VAULT  {report['vault']}")
         if not report["topics"]:
