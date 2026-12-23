@@ -9,15 +9,23 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tomllib
 import unicodedata
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
 class Problem(Exception):
     """Only static codes from this script are safe to return to the chat."""
+
+
+class SafeParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse's default stderr can contain private paths and raw arguments.
+        raise Problem("INVALID_ARGUMENTS")
 
 
 def require_owner():
@@ -39,6 +47,27 @@ def require_owner():
         and get("HERMES_SESSION_CHAT_ID")
     ):
         raise Problem("OWNER_DM_REQUIRED")
+
+
+def python_modules():
+    """Look for package files without executing site hooks or importing third-party code.
+
+    Python 3.12/3.13 with -S leaves sys.prefix pointing at the base interpreter.
+    Keep the venv symlink intact when locating pyvenv.cfg.
+    """
+    candidate = Path(sys.executable).parent.parent
+    prefix = candidate if (candidate / "pyvenv.cfg").is_file() else Path(sys.prefix)
+    dirs = [Path(p) for p in site.getsitepackages([str(prefix)])]
+    return {
+        "yt_dlp": any(
+            (d / "yt_dlp" / "__init__.py").is_file()
+            and (d / "yt_dlp" / "__main__.py").is_file()
+            for d in dirs
+        ),
+        "faster_whisper": any(
+            (d / "faster_whisper" / "__init__.py").is_file() for d in dirs
+        ),
+    }
 
 
 def model_config():
@@ -75,6 +104,9 @@ def model_config():
     return dict(
         scope="terminal_only",
         cloud_mode=mode,
+        dashscope_key_visible=has("DASHSCOPE_API_KEY"),
+        dashscope_url_valid=endpoint("DASHSCOPE_BASE_URL"),
+        deepseek_key_visible=has("DEEPSEEK_API_KEY"),
         asr=task(cloud and native, enabled),
         vision=task(cloud, enabled),
         text=task(text),
@@ -155,7 +187,10 @@ def rclone(*args):
         raise Problem("DRIVE_UNAVAILABLE") from None
 
 
-def inspect_drive(remote):
+def inspect_drive(remote, *, progress=None):
+    if progress is None:
+        progress = {}
+    progress.update(status="not_verified", write_verified=False, failed_at="selection")
     # Only an existing named remote. Reject connection strings and absolute paths.
     name, sep, folder = remote.partition(":")
     if name != "gdrive" or not sep or (folder and not safe_path(folder)):
@@ -175,12 +210,15 @@ def inspect_drive(remote):
             raise Problem("METADATA_CHANGED")
         return data.decode("utf-8-sig")
 
+    progress["failed_at"] = "vault_marker"
     marker = json.loads(rclone("lsjson", "--stat", base + ".obsidian"))
     if not isinstance(marker, dict) or marker.get("IsDir") is not True:
         raise Problem("VAULT_MARKER_MISSING")
+    progress["failed_at"] = "topic_catalog"
     topics = entries(
         json.loads(read("topics/_generated/_topics.json", 2 * 1024 * 1024))
     )
+    progress["failed_at"] = "topic_mapping"
     samples = []
     for t in topics[:3]:
         mapping = tomllib.loads(read(t["mapping"], 128 * 1024))
@@ -199,22 +237,26 @@ def inspect_drive(remote):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = SafeParser(
+        prog="hermes_video_preflight", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument("--drive", metavar="gdrive:FOLDER")
-    args = parser.parse_args()
     report = {}
     try:
+        args = parser.parse_args()
         require_owner()
         report["models"] = model_config()
+        try:
+            report["python_modules"] = python_modules()
+        except OSError:
+            raise Problem("MODULE_PROBE_FAILED") from None
         report["tools"] = {
             name: bool(shutil.which(name))
             for name in ("rclone", "ffmpeg", "ffprobe", "yt-dlp")
         }
-        report["drive"] = (
-            inspect_drive(args.drive)
-            if args.drive is not None
-            else dict(status="not_selected", write_verified=False)
-        )
+        report["drive"] = dict(status="not_selected", write_verified=False)
+        if args.drive is not None:
+            report["drive"] = inspect_drive(args.drive, progress=report["drive"])
     except Problem as exc:
         report["error"] = str(exc)
     except (ValueError, RecursionError):

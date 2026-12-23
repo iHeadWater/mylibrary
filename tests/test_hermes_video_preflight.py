@@ -234,3 +234,78 @@ def test_malformed_endpoint_rejected(base, dm):
     assert report["cloud_mode"] == "invalid"
     assert not report["asr"]["configured"]
     assert report["asr"]["enabled"] is None
+
+
+def test_isolated_venv_modules_without_path_or_import(tmp_path, monkeypatch):
+    import site
+
+    venv = tmp_path / "venv"
+    exe = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
+    exe.parent.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("include-system-site-packages = false\n")
+    monkeypatch.setattr(sys, "executable", str(exe))
+    packages = Path(site.getsitepackages([str(venv)])[-1])
+    pkg = packages / "yt_dlp"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("raise AssertionError('no imports')")
+    (pkg / "__main__.py").write_text("raise AssertionError('no execution')")
+    (packages / "faster_whisper").mkdir()
+    assert check.python_modules() == {"yt_dlp": True, "faster_whisper": False}
+    (pkg / "__main__.py").unlink()
+    assert not check.python_modules()["yt_dlp"]
+
+
+def test_cli_and_python_are_separate_checks(dm):
+    dm.update(PATH="")
+    report = invoke(dm)
+    assert report["tools"]["yt-dlp"] is False
+    assert set(report["python_modules"]) == {"yt_dlp", "faster_whisper"}
+    assert all(isinstance(flag, bool) for flag in report["python_modules"].values())
+
+
+def test_filter_and_endpoint_are_distinct(dm):
+    dm.update(DASHSCOPE_API_KEY="never-print")
+    models = invoke(dm)["models"]
+    assert models["dashscope_key_visible"] and not models["dashscope_url_valid"]
+    assert not models["deepseek_key_visible"]
+
+
+@pytest.mark.skipif(not shutil.which("rclone"), reason="requires rclone local backend")
+def test_drive_failure_stage(dm, tmp_path):
+    Path(dm["RCLONE_CONFIG"]).write_text("[gdrive]\ntype = local\n", encoding="utf8")
+    root = tmp_path / "Vault"
+    root.mkdir()
+
+    def failed_at():
+        report = invoke(dm, "--drive", "gdrive:Vault", ok=False)
+        return report["drive"]["failed_at"]
+
+    assert failed_at() == "vault_marker"
+    (root / ".obsidian").mkdir()
+    assert failed_at() == "topic_catalog"
+    index = root / "topics/_generated/_topics.json"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps(CATALOG), encoding="utf8")
+    assert failed_at() == "topic_mapping"
+
+
+def test_bad_arguments_are_redacted(dm):
+    assert (
+        invoke(dm, "--drive", "gdrive:Vault", "never-print", ok=False)["error"]
+        == "INVALID_ARGUMENTS"
+    )
+
+
+def test_unreadable_module_path_does_not_leak(dm, monkeypatch, capsys):
+    for key, value in dm.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(sys, "argv", ["preflight"])
+
+    def deny(_):
+        raise PermissionError("never-print")
+
+    monkeypatch.setattr(Path, "is_file", deny)
+    assert check.main() == 2
+    captured = capsys.readouterr()
+    assert not captured.err and "never-print" not in captured.out
+    assert json.loads(captured.out)["error"] == "MODULE_PROBE_FAILED"
