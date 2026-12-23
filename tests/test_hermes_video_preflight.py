@@ -338,3 +338,16 @@ def test_default_gateway_cannot_read_even_with_matching_owner(dm):
 def test_dedicated_bot_without_route(dm):
     dm["HERMES_SESSION_PROFILE"] = ""
     assert invoke(dm)["drive"]["status"] == "not_selected"
+
+
+def test_owner_overlay_only_binds_daoyuan():
+    import yaml
+
+    overlay = SCRIPT.parents[1] / "docker/compose.daoyuan-owner.yml"
+    assert yaml.safe_load(overlay.read_text(encoding="utf8"))["services"] == {
+        "hermes-daoyuan": {
+            "environment": {
+                "HYDROLITAGENT_CAPTURE_OWNER": "feishu:${DAOYUAN_FEISHU_ALLOWED_USERS:?set the single Daoyuan owner}"
+            }
+        }
+    }
