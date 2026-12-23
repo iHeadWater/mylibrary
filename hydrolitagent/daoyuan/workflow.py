@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -16,7 +17,7 @@ from hydrolitagent.topics.publish import atomic_write_text
 from hydrolitagent.topics.search import rank
 from scripts.hermes_video_preflight import Problem, require_owner
 
-from . import creation, media, notes
+from . import cloud_video, creation, local_video, media, notes
 from . import query as topic_query
 from .drive import digest
 
@@ -51,6 +52,7 @@ def publish(job, drive, path, folder):
     """Replay the exact staged bytes. Never regenerate a partial commit."""
     if job["marker"] != drive.marker():
         raise Problem("VAULT_CHANGED")
+    local_video.verify(drive, job.get("video", {}))
     writes = job["writes"]
     expected = job["before"].copy()
     proposed = job["result"].get("created_topic")
@@ -83,6 +85,7 @@ def publish(job, drive, path, folder):
             expected[name] = digest(data)
     if drive.marker() != job["marker"] or inventory() != expected:
         raise Problem("VERIFY_FAILED")
+    local_video.verify(drive, job.get("video", {}))
     result = job["result"]
     save(
         path,
@@ -157,6 +160,45 @@ def page(video, offset):
     return dict(cues=part, next=end if end < len(cues) else None)
 
 
+def analysis_input(key, job, extra):
+    video = job["video"]
+    matches = job["topics"]
+    public = {
+        **video,
+        "frames": [{"name": f["name"], "second": f["second"]} for f in video["frames"]],
+    }
+    if video.get("source") == "file" and not video.get("original"):
+        public.pop("cues")
+        return dict(
+            status="needs_backup",
+            job=key,
+            video=public,
+            topics=matches,
+            backup_confirmation=job["backup_confirmation"],
+            backup_target=job["backup_target"],
+            **extra,
+        )
+    if not video["cues"]:
+        return dict(
+            status="needs_topic",
+            job=key,
+            video=public,
+            topics=matches,
+            next=None,
+            **extra,
+        )
+    first = page(video, 0)
+    public["cues"] = first["cues"]
+    return dict(
+        status="needs_analysis",
+        job=key,
+        video=public,
+        topics=matches,
+        next=first["next"],
+        **extra,
+    )
+
+
 def run(state, drive, op, payload, *, verified_marker=None):
     require_owner()
     if (
@@ -165,6 +207,11 @@ def run(state, drive, op, payload, *, verified_marker=None):
         or (state / "lock").is_symlink()
     ):
         raise Problem("INVALID_REQUEST")
+    if (
+        op in ("fetch", "preserve", "analyze", "preview", "commit", "create", "read")
+        and shutil.disk_usage(state).free < 256 * 1024**2
+    ):
+        raise Problem("LOW_DISK_SPACE")
     # Separate durable journal survives network errors and process termination.
     with closing(sqlite3.connect(state / "lock", timeout=1)) as lock:
         lock.execute("BEGIN IMMEDIATE")
@@ -177,6 +224,21 @@ def run(state, drive, op, payload, *, verified_marker=None):
                 )
                 result["rclone_calls"] = drive.calls
             return result
+
+
+def record_consent(state, scope_id, message, *, retry=None):
+    # A cancelled, failed or finished job must not free up the same message
+    # to authorize a different upload. Ordinary receipt cleanup applies.
+    save(
+        state / (secrets.token_hex(10) + ".json"),
+        {
+            "scope": scope_id,
+            "created": time.time(),
+            "consent_reply": message,
+            "released": True,
+            "retry": retry,
+        },
+    )
 
 
 def dispatch(state, drive, op, payload, folder, verified_marker=None):
@@ -192,6 +254,21 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         prior = load(old)
         if "created" not in prior or "scope" not in prior:
             continue
+        if (
+            op in ("preserve", "analyze", "commit", "abandon")
+            and prior.get("consent_reply") == message
+            and prior["scope"] == scope_id
+            and not (
+                prior.get("retry")
+                and prior["retry"]
+                == [op, payload.get("confirmation" if op == "commit" else "job")]
+            )
+        ):
+            raise Problem(
+                "CLOUD_CONFIRMATION_REQUIRED"
+                if op == "analyze"
+                else "CONFIRMATION_REQUIRED"
+            )
         if "writes" in prior:
             pending.append(prior)
         elif prior["created"] < now - 86400:
@@ -199,10 +276,13 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             old.unlink()
             continue
         if (
-            op in ("commit", "abandon")
+            op in ("commit", "abandon", "analyze", "preserve")
             and prior["scope"] == scope_id
             and message in (prior.get("reply"), prior.get("release_reply"))
-            and prior.get("confirmation") != payload.get("confirmation")
+            and (
+                op in ("analyze", "preserve")
+                or prior.get("confirmation") != payload.get("confirmation")
+            )
         ):
             raise Problem("CONFIRMATION_REQUIRED")
     root = folder / "vault"
@@ -246,7 +326,21 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             similar,
         )
     if op in ("fetch", "read"):
-        bv = media.identify(payload.get("url"))
+        local = None
+        if "path" in payload:
+            local, stamp = local_video.inspect(payload)
+            bv = local["id"]
+        elif (
+            op == "read"
+            and set(payload) == {"video_id"}
+            and isinstance(payload["video_id"], str)
+            and re.fullmatch(r"local-[a-f0-9]{10}", payload["video_id"])
+        ):
+            bv = payload["video_id"]
+        else:
+            if payload.get("frames") or payload.get("transcribe"):
+                raise Problem("LOCAL_PROCESSING_DISABLED")
+            bv = media.identify(payload.get("url"))
         for partial in pending:
             if partial.get("video", {}).get("id") == bv:
                 if partial["scope"] != scope_id:
@@ -262,18 +356,22 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         before, rows = drive.checkout(root)
         items = notes.catalog(root, rows)
         old = notes.source(root, bv)
+        details = {}
+        if old and bv.startswith("local-"):
+            details["original"] = local_video.verify_existing(
+                drive, old.read_text(encoding="utf-8-sig"), bv, payload.get("path")
+            )
         if op == "read" or (old and payload.get("additional") is not True):
             if not old:
                 raise Problem("NOT_FOUND")
             return dict(
                 status="already_saved",
                 source=old.relative_to(root).as_posix(),
+                **details,
                 markdown=old.read_text(encoding="utf-8-sig"),
             )
-        video = media.collect(
+        video = local or media.collect(
             bv,
-            frames=payload.get("frames") is True,
-            transcribe=payload.get("transcribe") is True,
             subtitles=payload.get("subtitles"),
             title=payload.get("title"),
         )
@@ -297,25 +395,30 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             marker=marker,
             topics=matches,
         )
+        if local:
+            job["file_stamp"] = stamp
         if old:
             job["reused_source"] = old.relative_to(root).as_posix()
             job["folders"] = {t["slug"]: t["path"] for t in rows}
+        extra = {}
+        if local:
+            job["backup_target"] = (
+                "media/videos/"
+                + bv
+                + "/original"
+                + Path(payload["path"]).suffix.lower()
+            )
+            job["backup_confirmation"] = secrets.token_hex(16)
+            job["request_message"] = message
+        if local and payload.get("request_cloud") is True:
+            reason = cloud_video.unavailable(
+                video["bytes"], Path(payload["path"]).suffix.lower()
+            )
+            extra["cloud"] = reason or "needs_consent"
+            if reason in (None, "CLOUD_NOT_CONFIGURED"):
+                job["request_cloud"] = True
         save(state / (key + ".json"), job)
-        public = {
-            **video,
-            "frames": [
-                {"name": f["name"], "second": f["second"]} for f in video["frames"]
-            ],
-        }
-        first = page(video, 0)
-        public["cues"] = first["cues"]
-        return dict(
-            status="needs_analysis",
-            job=key,
-            video=public,
-            topics=matches,
-            next=first["next"],
-        )
+        return analysis_input(key, job, extra)
 
     token = (
         payload.get("confirmation", "")
@@ -360,6 +463,8 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             raise Problem("CONFIRMATION_REQUIRED")
         if "writes" not in job:
             return dict(status="already_saved", **job["result"])
+        if message != job["reply"]:
+            record_consent(state, scope_id, message, retry=["commit", token])
         return publish(job, drive, path, folder)
     if "result" in job or now - job["created"] > TTL:
         raise Problem("EXPIRED_OR_CLOSED")
@@ -367,6 +472,72 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         cleanup(path)
         path.unlink()
         return dict(status="cancelled")
+    if op == "preserve":
+        if (
+            not job.get("backup_confirmation")
+            or payload.get("backup_confirmation") != job["backup_confirmation"]
+            or token != path.stem
+            or message == job["request_message"]
+        ):
+            raise Problem("BACKUP_CONFIRMATION_REQUIRED")
+        if (verified_marker or drive.marker()) != job["marker"]:
+            raise Problem("VAULT_CHANGED")
+        first = "original" not in job["video"]
+        if first:
+            record_consent(state, scope_id, message, retry=["preserve", token])
+        local_video.preserve(drive, job, payload.get("path"))
+        if first:
+            job.update(created=time.time(), backup_reply=message)
+            if job.get("request_cloud"):
+                job["cloud_confirmation"] = secrets.token_hex(16)
+            save(path, job)
+        extra = (
+            {"cloud_confirmation": job["cloud_confirmation"]}
+            if "cloud_confirmation" in job
+            else {}
+        )
+        return analysis_input(token, job, extra)
+    if op == "analyze":
+        if (
+            not job.get("cloud_confirmation")
+            or payload.get("cloud_confirmation") != job["cloud_confirmation"]
+            or token != path.stem
+            or message in (job["request_message"], job.get("backup_reply"))
+            or "preview_message" in job
+        ):
+            raise Problem("CLOUD_CONFIRMATION_REQUIRED")
+        if (verified_marker or drive.marker()) != job["marker"]:
+            raise Problem("VAULT_CHANGED")
+        if not job["video"].get("original"):
+            raise Problem("BACKUP_REQUIRED")
+        local_video.verify(drive, job["video"])
+        with local_video.opened(payload.get("path")) as (
+            clip,
+            stream,
+            info,
+            _,
+            file_id,
+            stamp,
+        ):
+            if file_id != job["video"]["id"] or stamp != job["file_stamp"]:
+                raise Problem("LOCAL_VIDEO_CHANGED")
+            record_consent(state, scope_id, message)
+            del job["cloud_confirmation"]
+            save(path, job)  # consume before any possible charge, even on interruption
+            cues = cloud_video.analyze(stream, info.st_size, clip.suffix.lower())
+            if local_video.signature(clip, os.fstat(stream.fileno())) != stamp:
+                raise Problem("LOCAL_VIDEO_CHANGED")
+        for cue in cues:
+            cue["visual"] = True
+        prior = job["video"]["cues"]
+        combined = sorted(prior + cues, key=lambda cue: cue["start"])
+        origin = (
+            "提供的字幕及" if prior else ""
+        ) + "百炼云端画面分析，画面时间为估计值，未核实语音"
+        job["video"].update(cues=combined, visual_only=not prior, origin=origin)
+        job["created"] = time.time()
+        save(path, job)
+        return analysis_input(token, job, {})
     if op in ("cues", "frames", "preview") and "video" not in job:
         raise Problem("INVALID_REQUEST")
     if op == "cues":
@@ -380,6 +551,10 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         return dict(paths=out)
     if op == "preview":
         note = payload.get("note")
+        if job["video"].get("source") == "file" and not job["video"].get("original"):
+            raise Problem("BACKUP_REQUIRED")
+        if job["video"].get("source") == "file" and not job["video"]["cues"]:
+            note = notes.registration(note)
         text, timeline = notes.render(job["video"], note)
         choices = [t for t in job["topics"] if t["slug"] in note["topics"]]
         job.pop("proposal", None)
@@ -432,6 +607,7 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         raise Problem("UNFINISHED_UPLOAD")
     if (verified_marker or drive.marker()) != job["marker"]:
         raise Problem("VAULT_CHANGED")
+    local_video.verify(drive, job.get("video", {}))
     selected = job["choices"][choice - 1]
     proposal = job.pop("proposal", None)
     if "catalog_files" in job:
@@ -474,6 +650,8 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
     for name in writes:
         if names.setdefault(name.casefold(), name) != name:
             raise Problem("AMBIGUOUS_DRIVE_FILE")
+    if job.get("video", {}).get("original"):
+        result.update(original=job["video"]["original"], sha256=job["video"]["sha256"])
     job.update(result=result, choice=choice, writes=writes, reply=message)
     save(path, job)
     return publish(job, drive, path, folder)

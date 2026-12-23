@@ -31,6 +31,10 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_KEEP_APP = "0cc0bf582f257afdd92b655771a1bc8a64f55e017f9cd7b6bcef198c36681445"
+PREVIOUS_VIDEO_SKILL = (
+    "674b3b2e3117fc4c32fff574bbe24b765c4239c555c45b9453d4487b294572dc"
+)
 PREVIOUS_BATCH_APP = "4b7409fc0531c8107bb2d5d894498a3b8a310fb3ae7a9981d7979558325ae0ef"
 MANAGE_TEMPLATE = "integrations/daoyuan/mylibrary-topic-manage/SKILL.md"
 PREVIOUS_PREVIEW_APP = (
@@ -99,8 +103,8 @@ def verified_installation(root, settings, *, topics):
     return (root / "app.zip").read_bytes()
 
 
-def upgrade_app(home, root, settings, keep_digest):
-    """Upgrade a known bundle without installing, trusting or changing a local skill."""
+def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
+    """Keep local management edits. Only upgrade-video can replace a factory video skill."""
     if not root.is_dir() or not (root / "state").is_dir():
         raise Problem("INSTALL_CONFLICT")
     lock_path = root / "state" / "lock"
@@ -113,34 +117,42 @@ def upgrade_app(home, root, settings, keep_digest):
         if current != target and hashlib.sha256(current).hexdigest() not in (
             PREVIOUS_PREVIEW_APP,
             PREVIOUS_BATCH_APP,
+            PREVIOUS_KEEP_APP,
         ):
             raise Problem("INSTALL_CONFLICT")
-        # Only parse a verified previous release. Both shipped templates must
-        # remain byte-identical, even when the installed management skill differs.
+        # Both commands require identical shipped management templates.
         with ZipFile(io.BytesIO(current)) as old, ZipFile(io.BytesIO(target)) as new:
-            for name, template in (
-                (root.name, "SKILL.md"),
-                ("mylibrary-topic-manage", MANAGE_TEMPLATE),
+            if new.read(MANAGE_TEMPLATE) != old.read(MANAGE_TEMPLATE):
+                raise Problem("SKILL_CONFLICT")
+            factory = new.read("SKILL.md")
+            if not update_video and factory != old.read("SKILL.md"):
+                raise Problem("SKILL_CONFLICT")
+
+        def checked_skill(name):
+            path = home / "skills" / name / "SKILL.md"
+            if (
+                path.resolve() != path
+                or not path.is_file()
+                or not 0 < path.stat().st_size <= 65536
             ):
-                path = home / "skills" / name / "SKILL.md"
-                if (
-                    old.read(template) != new.read(template)
-                    or path.resolve() != path
-                    or not path.is_file()
-                    or not 0 < path.stat().st_size <= 65536
-                ):
-                    raise Problem("SKILL_CONFLICT")
-                actual = hashlib.sha256(path.read_bytes()).hexdigest()
-                expected = (
-                    keep_digest
-                    if template == MANAGE_TEMPLATE
-                    else hashlib.sha256(new.read(template)).hexdigest()
-                )
-                if actual != expected:
-                    raise Problem("SKILL_CONFLICT")
+                raise Problem("SKILL_CONFLICT")
+            return path, path.read_bytes()
+
+        _, manage = checked_skill("mylibrary-topic-manage")
+        if hashlib.sha256(manage).hexdigest() != keep_digest:
+            raise Problem("SKILL_CONFLICT")
+        path, previous = checked_skill(root.name)
+        if previous != factory and (
+            not update_video
+            or hashlib.sha256(previous).hexdigest() != PREVIOUS_VIDEO_SKILL
+        ):
+            raise Problem("SKILL_CONFLICT")
         if current != target:
             replace_file(root / "app.zip", target, current)
+        if previous != factory:
+            replace_file(path, factory, previous)
     return {
+        **({"next": "/reload-skills"} if update_video else {}),
         "app_sha256": hashlib.sha256(target).hexdigest(),
         "kept_manage_sha256": keep_digest,
     }
@@ -170,6 +182,12 @@ def install(home, root, settings, *, topics):
                 "mylibrary-video": OLD_VIDEO_SKILL,
                 "mylibrary-topic-manage": PREVIOUS_MANAGE_SKILL,
             }
+            if (
+                name == root.name == "mylibrary-video"
+                and hashlib.sha256(previous).hexdigest() == PREVIOUS_VIDEO_SKILL
+            ):
+                updates[target] = (data, previous)
+                continue
             if hashlib.sha256(previous).hexdigest() != allowed.get(name):
                 raise Problem("SKILL_CONFLICT")
         updates[target] = (data, previous)
@@ -181,6 +199,7 @@ def install(home, root, settings, *, topics):
                 PREVIOUS_CREATE_APP,
                 PREVIOUS_PREVIEW_APP,
                 PREVIOUS_BATCH_APP,
+                PREVIOUS_KEEP_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
@@ -209,6 +228,38 @@ def install(home, root, settings, *, topics):
         install_skill(target, data, previous)
 
 
+def install_vision(home, app):
+    """Install an optional plugin, leaving activation to the gateway operator."""
+    folder = home / "plugins" / "mylibrary-vision"
+    if folder.resolve() != folder:
+        raise Problem("PLUGIN_CONFLICT")
+    digest = hashlib.sha256(app.read_bytes()).hexdigest().encode()
+    with ZipFile(app) as bundle:
+        files = {
+            name: bundle.read("integrations/daoyuan/mylibrary-vision/" + name).replace(
+                b"@APP_SHA256@", digest
+            )
+            for name in ("__init__.py", "plugin.yaml")
+        }
+    if folder.exists():
+        for name, expected in files.items():
+            target = folder / name
+            if (
+                target.is_symlink()
+                or not target.is_file()
+                or target.read_bytes() != expected
+            ):
+                raise Problem("PLUGIN_CONFLICT")
+        return
+    folder.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        staged = Path(tmp) / "plugin"
+        staged.mkdir()
+        for name, content in files.items():
+            (staged / name).write_bytes(content)
+        staged.rename(folder)
+
+
 def dispatch(args, *, topics=False):
     auth.require_owner()
     home = Path(auth.PROFILE_HOME)
@@ -221,11 +272,15 @@ def dispatch(args, *, topics=False):
     upgrading = (
         not topics
         and len(args) == 6
-        and args[0] == "upgrade-app"
+        and args[0] in ("upgrade-app", "upgrade-video")
         and args[4] == "--keep-manage-sha256"
     )
     if args[1:3] == ["--my-drive", "--drive"] and (
-        upgrading or (len(args) == 4 and args[0] == "install")
+        upgrading
+        or (
+            len(args) == 4
+            and (args[0] == "install" or (not topics and args[0] == "install-vision"))
+        )
     ):
         drive = Drive(args[3])
         marker = drive.marker()
@@ -237,10 +292,25 @@ def dispatch(args, *, topics=False):
         else:
             result = auth.inspect_drive(drive.remote, my_drive=True)
         settings = {"owner": owner, "remote": drive.remote, "marker": marker}
+        if args[0] == "install-vision":
+            trusted = Path(sys.argv[0])
+            if (
+                verified_installation(root, settings, topics=False)
+                != trusted.read_bytes()
+            ):
+                raise Problem("PLUGIN_VERSION_MISMATCH")
+            install_vision(home, trusted)
+            return {"installed": "mylibrary-vision", "next": "operator_enable_required"}
         if upgrading:
             return dict(
                 topics=result["topic_count"],
-                **upgrade_app(home, root, settings, args[5]),
+                **upgrade_app(
+                    home,
+                    root,
+                    settings,
+                    args[5],
+                    update_video=args[0] == "upgrade-video",
+                ),
             )
         install(home, root, settings, topics=topics)
         return dict(
@@ -255,6 +325,8 @@ def dispatch(args, *, topics=False):
             "create",
             "pending",
             "fetch",
+            "analyze",
+            "preserve",
             "preview",
             "cues",
             "frames",

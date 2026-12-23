@@ -42,6 +42,17 @@ def catalog(root, rows):
     return items
 
 
+def registration(note):
+    if not isinstance(note, dict) or set(note) != {"topics"}:
+        raise Problem("NO_VIDEO_EVIDENCE")
+    return {
+        "topics": note["topics"],
+        "chapters": [],
+        "summary": "待解读。仅登记视频素材，未分析内容。",
+        "limits": "没有字幕或云端分析结果。原片已单独保存并核验。",
+    }
+
+
 def render(video, note):
     if (
         not isinstance(note, dict)
@@ -49,18 +60,35 @@ def render(video, note):
         or not note["topics"]
     ):
         raise Problem("INVALID_NOTE")
+    is_file = video.get("source") == "file"
     chapters = note.get("chapters")
-    if not isinstance(chapters, list) or not 1 <= len(chapters) <= 60:
+    minimum = 0 if is_file and not video["cues"] else 1
+    if not isinstance(chapters, list) or not minimum <= len(chapters) <= 60:
         raise Problem("INVALID_NOTE")
     title = plain(video["title"], 240)
-    url = "https://www.bilibili.com/video/" + video["id"] + "/"
     meta = {
         "title": title,
-        "platform": "bilibili",
+        "platform": "local" if is_file else "bilibili",
         "source_id": "video:" + video["id"],
         "author": video["author"],
-        "duration_s": int(video["duration"]),
     }
+    if is_file:
+        kind = "飞书附件（缓存可能过期）" if video["attachment"] else "本地视频"
+        description = f"{kind} · {plain(video['filename'], 300)} · {video['bytes']} 字节 · [原片](../../{video['original']})"
+        meta.update(
+            source_type="video",
+            file_bytes=video["bytes"],
+            original=video["original"],
+            sha256=video["sha256"],
+            md5=video["md5"],
+            file_date=video["date"],
+        )
+        evidence = video["origin"]
+    else:
+        url = "https://www.bilibili.com/video/" + video["id"] + "/"
+        meta["duration_s"] = int(video["duration"])
+        description = f"[原视频]({url}) · {plain(video['author'] or '未知作者')} · {fmt(video['duration'])}"
+        evidence = video["origin"] + "。以下为道元解读，请对照原视频核实。"
     lines = [
         "---",
         *(
@@ -71,9 +99,9 @@ def render(video, note):
         "",
         "# " + title,
         "",
-        f"[原视频]({url}) · {plain(video['author'] or '未知作者')} · {fmt(video['duration'])}",
+        description,
         "",
-        f"依据：{video['origin']}。以下为道元解读，请对照原视频核实。",
+        "依据：" + evidence,
         "",
         "## 核心观点",
         "",
@@ -88,7 +116,7 @@ def render(video, note):
         last = i
         cue = video["cues"][i - 1]
         sec = int(cue["start"])
-        stamp = f"[{fmt(sec)}]({url}?t={sec})"
+        stamp = fmt(sec) if is_file else f"[{fmt(sec)}]({url}?t={sec})"
         label = stamp + " " + plain(chapter.get("heading"), 100)
         timeline.append("- " + label)
         lines.extend(
@@ -98,7 +126,8 @@ def render(video, note):
                 "",
                 plain(chapter.get("body"), 4000),
                 "",
-                "> 原文片段　" + plain(cue["text"][:240]),
+                ("> 云端画面描述　" if cue.get("visual") else "> 原文片段　")
+                + plain(cue["text"][:240]),
             ]
         )
     if video["frames"]:
@@ -198,7 +227,8 @@ def stage(root, rows, before, video, note, slug):
             raise Problem("REF_CONFLICT")
         targets.append(refs)
     log = root / "log.md"
-    if bv not in (log.read_text(encoding="utf8") if log.exists() else ""):
+    logged = log.read_text(encoding="utf8") if log.exists() else ""
+    if bv not in logged and f"[[{full.stem}]]" not in logged:
         with log.open("ab") as f:
             f.write(f"\n- 视频入库 [[{full.stem}]]\n".encode())
         targets.append(log)
