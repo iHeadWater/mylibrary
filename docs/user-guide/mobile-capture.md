@@ -2,18 +2,38 @@
 
 用手机给 Hermes 发一篇公开网页，在同一私聊里读摘要、选主题、找回笔记。首轮使用**独立测试库**，无需 Zotero、Drive 或额外的模型 API 密钥。阅读网页和生成摘要使用当前 Agent 已获授权的工具及模型。CLI 只处理提交给它的摘录，不联网抓取网页。
 
-## 先用离线示例验收
+## 从飞书私聊在线安装
+
+适用于 Mac mini 上已运行的默认 Hermes（爱玛士）。需要本地终端、可写的 `/opt/data` 和 Python 3.12 以上。安装时容器要能访问 GitHub 的 raw 和 codeload 域名。手机无需传附件，不用启动额外服务、重建容器或更新 MyOpenClaw。
+
+把下面这条消息发给爱玛士，授权它在当前私聊执行一次安装。只使用本人信任的安装器版本。
+
+```text
+请在当前飞书私聊的 Hermes 本地终端，从 https://raw.githubusercontent.com/iHeadWater/mylibrary/9d99e3068a2e62078622ca5b97b00c95df614f3e/scripts/install_hermes_phone.py 下载到临时目录。先校验文件 SHA-256 为 6cb1a7d46429f63f80cb7fcabc4ca61c020f6573ea5bd9e7b28aec81bece134b，一致后才用 /opt/hermes/.venv/bin/python3 -I -S "安装器实际路径" install 运行。不要修改身份或配置，不输出环境变量。失败就停下并返回错误码，成功后告诉我主题数。
+```
+
+看到 `ok=true`、`topics=2` 后，在同一私聊里单独发送 `/reload-skills`。接着发送 `/mylibrary-phone` 和一篇公开网页链接。可先试包含“山洪预警”或“雷达降水”的文章，回复编号后再发“看全文笔记”。已安装的试用技能直接调用本地程序，无需再次下载安装。网页阅读和模型仍使用 Hermes 现有能力。
+
+安装器每次安装会下载 [MyLibrary 固定版本](https://github.com/iHeadWater/mylibrary/tree/75cd37d5742af4e3516b7a2fa0b76d2678280530) 的源码 ZIP，仅在内存读取指定文件，核对内容摘要后生成本地应用。只写入 `$HERMES_HOME/mylibrary-phone-test/` 和 `$HERMES_HOME/skills/mylibrary-phone/`。前者保留应用、试用库和待确认任务。多个 profile 共享宿主数据卷，请只用公开试读资料。试用版禁用同步，不操作真实 Drive 或 Zotero。
+
+- `OWNER_NOT_CONFIGURED` 或 `OWNER_MISMATCH` 表示无法核实主人。优先使用宿主已有的 `HYDROLITAGENT_CAPTURE_OWNER`，否则要求 `LARK_USER_OPEN_ID` 与网关注入的用户标识相同。部分飞书应用给出的是租户 user_id，和应用 open_id 不同。不要让模型自行设置身份。
+- `SKILL_CONFLICT` 或 `TRIAL_VERSION_CONFLICT` 表示本机已存在不同版本（可能是早期手传包）。保留原有文件，仍可用原技能。安装器不会替换旧版本。
+- `SOURCE_MISMATCH` 表示源码校验失败。停止安装，不跳过校验。
+
+下文的 Compose 接入供需要自行挂载源码的开发者使用。它的命令是 `/mylibrary-capture`，测试库和在线安装版分开，任选一种即可。
+
+## 开发者离线验收
 
 在 MyLibrary 仓库根执行以下命令。需要 Python 3.12 以上和 uv。测试使用临时目录和模拟的飞书私聊环境。
 
 ```bash
 uv sync --locked
-uv run --no-sync pytest tests/test_capture.py tests/test_capture_mobile_cli.py tests/test_topics_search.py -rs
+uv run --no-sync pytest tests/test_capture.py tests/test_capture_mobile_cli.py tests/test_topics_search.py tests/test_hermes_phone.py -rs
 ```
 
 测试会模拟跨进程选择、重复回复、取消、过期和恢复。若安装了 rclone，还会用隔离的本地后端测试回读与冲突保护。无需提供真实用户信息。
 
-## 在 Mac mini 试用
+## 在 Mac mini 挂载源码
 
 按 [MyOpenClaw 12ed778](https://github.com/OuyangWenyu/myopenclaw/tree/12ed778f26d32fb783f16de57634f45c29aadf33) 的默认 `hermes` 服务设计，使用其 Hermes v0.23.0 本地终端、`~/.hermes:/opt/data` 和现有命令入口。先确认正在用默认机器人的私聊。其他 profile 有独立网关和技能配置，叠加文件不改它们。
 
