@@ -247,7 +247,10 @@ def stage(root, rows, before, video, note, slug):
 
 def stage_video(root, folder, video, note, slug, targets):
     bv = video["id"]
-    text, timeline = render(video, note)
+    if "pc_body" in video:
+        text, timeline = video["pc_body"], video["pc_timeline"]
+    else:
+        text, timeline = render(video, note)
     filename = folder_name(video) + ".md"
     full = source(root, bv)
     if full is None:
