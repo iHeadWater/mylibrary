@@ -37,6 +37,7 @@ from .config import (
     load_all_mappings,
     load_refs,
     load_registry,
+    parse_refs,
     render_refs,
     render_registry,
     resolve_in_vault,
@@ -53,6 +54,7 @@ from .scan import (
     scan_theme_pages,
     scan_video_drafts,
     scan_videos,
+    video_paths,
 )
 
 CONFIG_ERROR_CODES = frozenset(
@@ -768,6 +770,32 @@ def _place_file(
     return action, ref
 
 
+def youtube_placeholder(key: str) -> Ref:
+    from hydrolitagent.literature.video_notes import online
+
+    return Ref("link", online.youtube_link(key), "YouTube · " + key.removeprefix("youtube-"))
+
+
+def record_video_ref(path: Path, old: tuple[Ref, ...], ref: Ref) -> None:
+    """Append without rewriting comments. Promote only an untouched placeholder."""
+    text = path.read_bytes().decode("utf-8") if path.exists() else ""
+    expected = (*old, ref)
+    stanza = render_refs([ref]).split("\n", 1)[1]
+    if ref.kind == "video" and ref.value.startswith("youtube-"):
+        previous = youtube_placeholder(ref.value)
+        marker = render_refs([previous]).split("\n", 1)[1]
+        if previous in old and text.count(marker) == 1:
+            expected = tuple(ref if r == previous else r for r in old)
+            text = text.replace(marker, stanza)
+        else:
+            text += "\n" + stanza
+    else:
+        text += "\n" + stanza
+    if parse_refs(text.removeprefix("\ufeff"), path=path) != (expected, ()):
+        raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
+    atomic_write_text(path, text)
+
+
 def cmd_add(args) -> dict:
     vault = _vault_root(args)
     _, mapping = _find_mapping(args.slug, vault)
@@ -775,6 +803,24 @@ def cmd_add(args) -> dict:
     refs_path = topic_dir / REFS_FILENAME
 
     kind, value = _classify(args.source.strip())
+    youtube = None
+    if kind == "link":
+        from hydrolitagent.literature.video_notes import online
+
+        try:
+            key = online.identify(value)
+        except online.SourceError:
+            pass  # Other URLs are ordinary topic links.
+        else:
+            if online.YOUTUBE.fullmatch(key):
+                youtube = key
+                matches = video_paths(vault, key)
+                if len(matches) > 1:
+                    raise TopicsError("DUPLICATE_VIDEO", "发现多份同一视频的笔记，请先核对")
+                if matches:
+                    kind, value = "video", key
+                else:
+                    value = online.youtube_link(key)
     if kind != "file" and (args.dest or args.link or args.move):
         raise TopicsError(
             "SOURCE_ARGS_UNSUPPORTED", "URL/BV 来源不支持 --dest/--link/--move"
@@ -810,16 +856,19 @@ def cmd_add(args) -> dict:
                 new_ref = candidate
     else:
         candidate = Ref(kind, value, args.title or "", args.sub or "")
+        if youtube and kind == "link" and not args.title and not args.sub:
+            candidate = youtube_placeholder(youtube)
         if (candidate.kind, candidate.value) in existing:
             action = "unchanged"
         else:
             new_ref = candidate
             action = "added"
 
-    if new_ref is not None:
-        refs = refs + (new_ref,)
-        if not args.dry_run:
-            atomic_write_text(refs_path, render_refs(refs))
+    if new_ref is not None and not args.dry_run:
+        if youtube:
+            record_video_ref(refs_path, refs, new_ref)
+        else:
+            atomic_write_text(refs_path, render_refs((*refs, new_ref)))
 
     report = {
         "operation": "topics_add",

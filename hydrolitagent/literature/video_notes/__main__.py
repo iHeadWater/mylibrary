@@ -1,7 +1,7 @@
-"""命令行入口：``run`` / ``setup`` / ``import``。
+"""命令行入口：``fetch`` / ``run`` / ``setup`` / ``import``。
 
-``run`` 收两种素材：B 站 BV 号，或任意本地音视频文件。两者只是入口不同，转写之后
-的链路完全一样 —— 这也是为什么加它只需要动入口，不必碰后半段。
+``run`` 接收 YouTube 单集链接、B 站 BV 号，或任意本地音视频文件。
+``fetch`` 与道元共用字幕获取逻辑，不下载音视频。
 
     uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup
     uv run --extra video-notes python -m hydrolitagent.literature.video_notes run BV1REx46NEc4
@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import sys
 import time
@@ -38,6 +37,7 @@ from . import (
     frames,
     layout,
     local,
+    online,
     outline,
     proofread,
     subs as subs_mod,
@@ -48,7 +48,6 @@ from .naming import folder_name
 MODELS_DIR = PROJECT_ROOT / "models"
 VAULT_SOURCES = Path("sources") / "videos"
 VAULT_MEDIA = Path("media") / "videos"
-BV_PATTERN = re.compile(r"^BV[0-9A-Za-z]{10}$")
 
 
 def video_notes_root() -> Path:
@@ -95,17 +94,15 @@ def work_for_run(bv: str, override: str | None) -> tuple[Path, dict | None]:
 
 
 def resolve_target(target: str) -> tuple[str, Path | None]:
-    """``BV1xxxxxxxxx`` 还是本地文件。
-
-    存在的文件优先当文件 —— BV 号不可能是一个存在的路径，反过来「路径没写错但
-    恰好长得像 BV 号」的概率可以忽略。
-    """
-    path = Path(target).expanduser()
-    if path.is_file():
-        return "file", path
-    if BV_PATTERN.match(target):
-        return "bilibili", None
-    raise SystemExit(f"既不是 BV 号也不是可读文件：{target}")
+    """Resolve an existing local file or one supported public video."""
+    if not target.lower().startswith(("https://", "http://")):
+        path = Path(target).expanduser()
+        if path.is_file():
+            return "file", path
+    try:
+        return online.platform(online.identify(target)), None
+    except online.SourceError:
+        raise SystemExit("需要 BV 号、受支持的视频链接或可读文件") from None
 
 
 def guard_work(work: Path, key: str) -> None:
@@ -142,15 +139,21 @@ def subs_for(target: Path, args) -> Path | None:
 def prepare_run(target: str, args, log) -> tuple[Path, dict, Path, Path | None]:
     """把「要跑什么」翻译成「产物目录 + meta + 媒体路径 + 字幕」。
 
-    BV 与本地文件只在这一处分岔，往后完全同一条链路。
+    在线与本地文件只在这一处分岔，往后完全同一条链路。
     """
     kind, path = resolve_target(target)
 
-    if kind == "bilibili":
+    if kind != "file":
+        target = online.identify(target)
         work, meta = work_for_run(target, args.work_dir)
         log(f"[0] 产物目录：{work}")
         meta = download.prepare(work, target, meta=meta, log=log)
-        return work, meta, work / "media.mp4", None
+        return (
+            work,
+            meta,
+            work / "media.mp4",
+            subs_for(work / "media.mp4", args) if getattr(args, "subs", None) else None,
+        )
 
     assert path is not None
     info = local.probe(path)
@@ -182,6 +185,28 @@ def make_log(quiet: bool):
 
 
 # ---------------------------------------------------------------- run
+def cmd_fetch(args) -> int:
+    """Return timestamped evidence without running the PC media pipeline."""
+    try:
+        key = online.identify(args.target)
+        text = None
+        if args.subs:
+            with Path(args.subs).expanduser().open("rb") as stream:
+                raw = stream.read(online.MAX_TRACK + 1)
+            if len(raw) > online.MAX_TRACK:
+                raise online.SourceError("NO_TRANSCRIPT")
+            text = subs_mod.decode(raw)
+        video = online.capture(key, download.metadata, title=args.title, subtitles=text)
+    except online.SourceError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    except (ValueError, RuntimeError, OSError):
+        print(json.dumps({"ok": False, "error": "CAPTIONS_UNAVAILABLE"}))
+        return 2
+    print(json.dumps({"ok": True, "video": video}, ensure_ascii=False))
+    return 0
+
+
 def cmd_run(args) -> int:
     log = make_log(args.quiet)
     mode = (args.cloud or os.environ.get("VIDEO_NOTES_CLOUD") or "auto").strip().lower()
@@ -249,7 +274,7 @@ def cmd_run(args) -> int:
             video.unlink(missing_ok=True)
             log("[1] 已删除 media.mp4（--clean-media）")
         else:
-            log("[1] 本地素材留在库里，--clean-media 只清 B 站下的缓存")
+            log("[1] 本地素材留在库里，--clean-media 只清在线素材的缓存")
         chunks = work / "audio-chunks"
         if chunks.is_dir():
             shutil.rmtree(chunks, ignore_errors=True)
@@ -339,23 +364,28 @@ def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
 def cmd_import(args) -> int:
     log = make_log(args.quiet)
     work = Path(args.work_dir).expanduser() if args.work_dir else None
-    if work is None:
-        if not args.target:
-            print("要么给 BV 号 / 文件，要么给 --work-dir", file=sys.stderr)
-            return 2
+    key = None
+    if args.target:
         kind, path = resolve_target(args.target)
-        key = args.target if kind == "bilibili" else local.fingerprint(path)
-        work = existing_work(key)
+        key = (
+            online.identify(args.target) if kind != "file" else local.fingerprint(path)
+        )
+        if work is None:
+            work = existing_work(key)
+    elif work is None:
+        print("请提供视频链接、BV 号、文件或 --work-dir", file=sys.stderr)
+        return 2
     if work is None or not (work / "note.md").exists():
         where = work if work is not None else video_notes_root()
         print(f"{where} 下没有 note.md，先跑一次 run", file=sys.stderr)
         return 2
 
     meta = read_meta(work)
+    if key is not None and key != meta.get("id"):
+        print("指定来源与草稿不符", file=sys.stderr)
+        return 2
     name = folder_name(meta)
-    vault = (
-        Path(args.vault).expanduser() if args.vault else resolve_literature_root()
-    )
+    vault = Path(args.vault).expanduser() if args.vault else resolve_literature_root()
     dest_note = vault / VAULT_SOURCES / f"{name}.md"
     media = vault / VAULT_MEDIA / name
     images = sorted((work / "images").glob("*.jpg"))
@@ -365,6 +395,12 @@ def cmd_import(args) -> int:
         print(f"        和 {len(images)} 张图 → {media}/")
         print("        追加 log.md。确认无误后加 --into-vault 真正执行。")
         return 0
+    if online.YOUTUBE.fullmatch(meta.get("id") or ""):
+        from hydrolitagent.topics.scan import video_paths
+
+        if any(p != dest_note for p in video_paths(vault, meta["id"])):
+            print("同一 YouTube 视频已有其他文件名的笔记，请先核对", file=sys.stderr)
+            return 2
     if dest_note.exists() and not args.force:
         print(f"{dest_note} 已存在，加 --force 覆盖", file=sys.stderr)
         return 2
@@ -458,12 +494,20 @@ def cmd_migrate(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m hydrolitagent.literature.video_notes",
-        description="B 站视频或本地音视频文件 → 中文笔记 + 精确配图",
+        description="YouTube、B 站视频或本地音视频文件 → 中文笔记 + 精确配图",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    run = sub.add_parser("run", help="从 BV 号或本地文件跑到一份带配图的笔记")
-    run.add_argument("target", help="BV 号，或本地音视频文件路径")
+    fetch = sub.add_parser(
+        "fetch", help="只读公开元数据和字幕，返回 JSON，不下载音视频"
+    )
+    fetch.add_argument("target", help="YouTube 单集链接、B 站单集链接或 BV 号")
+    fetch.add_argument("--subs", help="直接使用同片 SRT/VTT 字幕")
+    fetch.add_argument("--title", help="使用外部字幕时填写标题")
+    fetch.set_defaults(func=cmd_fetch)
+
+    run = sub.add_parser("run", help="从 YouTube、BV 号或本地文件跑到一份带配图的笔记")
+    run.add_argument("target", help="YouTube 单集链接、BV 号或本地音视频文件路径")
     run.add_argument("--title", help="本地文件的标题，默认取文件名")
     run.add_argument("--subs", help="用这份字幕文件代替转写（.srt / .vtt）")
     run.add_argument("--no-subs", action="store_true", help="忽略同级字幕，强制转写")
@@ -485,7 +529,9 @@ def build_parser() -> argparse.ArgumentParser:
     setup.set_defaults(func=cmd_setup)
 
     imp = sub.add_parser("import", help="把生成的笔记导入 vault（人工确认之后）")
-    imp.add_argument("target", nargs="?", help="BV 号或本地文件；给了 --work-dir 可省略")
+    imp.add_argument(
+        "target", nargs="?", help="视频链接、BV 号或本地文件，给了 --work-dir 可省略"
+    )
     imp.add_argument("--into-vault", action="store_true", help="真正写入；不加只预演")
     imp.add_argument("--vault", help="vault 根，默认 literature_root")
     imp.add_argument("--work-dir", help="产物目录，默认按素材 id 自动找到")

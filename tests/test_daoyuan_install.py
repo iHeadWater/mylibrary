@@ -547,3 +547,30 @@ def test_host_tool_pins_app_limits_operation_and_keeps_profile_separate(
     app.write_bytes(original)
     with pytest.raises(Problem, match="PLUGIN_CONFLICT"):
         entry.install_vision(home, app)
+
+
+def test_vision_plugin_repin_only_from_identical_previous_release(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    data = source(home)
+    app = home / "app.zip"
+    install.build(data, app, install.digest(install.sources(data)))
+    entry.install_vision(home, app)
+    path = home / "plugins/mylibrary-vision/__init__.py"
+    previous = path.read_bytes()
+    old = hashlib.sha256(app.read_bytes()).hexdigest()
+    monkeypatch.setattr(entry, "PREVIOUS_LOCAL_APP", old)
+    with ZipFile(app, "a") as package:
+        package.writestr("version", "youtube")
+    path.write_bytes(previous + b"# extra")
+    with pytest.raises(Problem, match="PLUGIN_CONFLICT"):
+        entry.install_vision(home, app)
+    path.write_bytes(previous)
+    entry.install_vision(home, app)
+    assert path.read_bytes() == previous.replace(
+        old.encode(), hashlib.sha256(app.read_bytes()).hexdigest().encode()
+    )

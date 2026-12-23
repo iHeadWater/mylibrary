@@ -13,6 +13,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from hydrolitagent.literature.video_notes import online
+from hydrolitagent.topics.cli import youtube_placeholder
 from hydrolitagent.topics.publish import atomic_write_text
 from hydrolitagent.topics.search import rank
 from scripts.hermes_video_preflight import Problem, require_owner
@@ -326,6 +328,11 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             similar,
         )
     if op in ("fetch", "read"):
+        link_only = payload.get("link_only") is True
+        if "link_only" in payload and (
+            not link_only or op != "fetch" or set(payload) != {"url", "link_only"}
+        ):
+            raise Problem("INVALID_LINK")
         local = None
         if "path" in payload:
             local, stamp = local_video.inspect(payload)
@@ -340,7 +347,9 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         else:
             if payload.get("frames") or payload.get("transcribe"):
                 raise Problem("LOCAL_PROCESSING_DISABLED")
-            bv = media.identify(payload.get("url"))
+            bv = media.identify(payload.get("url"), allow_redirect=not link_only)
+            if link_only and not online.YOUTUBE.fullmatch(bv):
+                raise Problem("INVALID_LINK")
         for partial in pending:
             if partial.get("video", {}).get("id") == bv:
                 if partial["scope"] != scope_id:
@@ -370,11 +379,22 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
                 **details,
                 markdown=old.read_text(encoding="utf-8-sig"),
             )
-        video = local or media.collect(
-            bv,
-            subtitles=payload.get("subtitles"),
-            title=payload.get("title"),
-        )
+        if link_only:
+            video = dict(
+                id=bv,
+                platform="youtube",
+                title=youtube_placeholder(bv).title,
+                webpage_url=online.watch_url(bv),
+                link_only=True,
+                cues=[],
+                frames=[],
+            )
+        else:
+            video = local or media.collect(
+                bv,
+                subtitles=payload.get("subtitles"),
+                title=payload.get("title"),
+            )
         if old:
             video["frames"] = []
         query = video["title"] + " " + " ".join(c["text"] for c in video["cues"])

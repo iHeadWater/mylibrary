@@ -31,6 +31,8 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_LOCAL_APP = "ba942d7e68df3e89011b4fd05f6dc6866c2b1212031e2ebb5f13fa9032caecd2"
+LOCAL_VIDEO_SKILL = "3c2b1c4a7e672b7c942460b667723789e89620661f5230cd2e78acaac1599871"
 PREVIOUS_KEEP_APP = "0cc0bf582f257afdd92b655771a1bc8a64f55e017f9cd7b6bcef198c36681445"
 PREVIOUS_VIDEO_SKILL = (
     "674b3b2e3117fc4c32fff574bbe24b765c4239c555c45b9453d4487b294572dc"
@@ -118,6 +120,7 @@ def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
             PREVIOUS_PREVIEW_APP,
             PREVIOUS_BATCH_APP,
             PREVIOUS_KEEP_APP,
+            PREVIOUS_LOCAL_APP,
         ):
             raise Problem("INSTALL_CONFLICT")
         # Both commands require identical shipped management templates.
@@ -144,7 +147,8 @@ def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
         path, previous = checked_skill(root.name)
         if previous != factory and (
             not update_video
-            or hashlib.sha256(previous).hexdigest() != PREVIOUS_VIDEO_SKILL
+            or hashlib.sha256(previous).hexdigest()
+            not in (PREVIOUS_VIDEO_SKILL, LOCAL_VIDEO_SKILL)
         ):
             raise Problem("SKILL_CONFLICT")
         if current != target:
@@ -182,10 +186,9 @@ def install(home, root, settings, *, topics):
                 "mylibrary-video": OLD_VIDEO_SKILL,
                 "mylibrary-topic-manage": PREVIOUS_MANAGE_SKILL,
             }
-            if (
-                name == root.name == "mylibrary-video"
-                and hashlib.sha256(previous).hexdigest() == PREVIOUS_VIDEO_SKILL
-            ):
+            if name == root.name == "mylibrary-video" and hashlib.sha256(
+                previous
+            ).hexdigest() in (PREVIOUS_VIDEO_SKILL, LOCAL_VIDEO_SKILL):
                 updates[target] = (data, previous)
                 continue
             if hashlib.sha256(previous).hexdigest() != allowed.get(name):
@@ -200,6 +203,7 @@ def install(home, root, settings, *, topics):
                 PREVIOUS_PREVIEW_APP,
                 PREVIOUS_BATCH_APP,
                 PREVIOUS_KEEP_APP,
+                PREVIOUS_LOCAL_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
@@ -242,14 +246,23 @@ def install_vision(home, app):
             for name in ("__init__.py", "plugin.yaml")
         }
     if folder.exists():
-        for name, expected in files.items():
+        # Re-pin only an untouched plugin from the previous release.
+        current = {}
+        for name in files:
             target = folder / name
-            if (
-                target.is_symlink()
-                or not target.is_file()
-                or target.read_bytes() != expected
-            ):
+            if target.is_symlink() or not target.is_file():
                 raise Problem("PLUGIN_CONFLICT")
+            current[name] = target.read_bytes()
+        if current != files:
+            previous = dict(files)
+            previous["__init__.py"] = files["__init__.py"].replace(
+                digest, PREVIOUS_LOCAL_APP.encode()
+            )
+            if current != previous:
+                raise Problem("PLUGIN_CONFLICT")
+            replace_file(
+                folder / "__init__.py", files["__init__.py"], current["__init__.py"]
+            )
         return
     folder.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:

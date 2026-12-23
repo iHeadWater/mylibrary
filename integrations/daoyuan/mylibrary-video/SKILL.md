@@ -1,6 +1,6 @@
 ---
 name: mylibrary-video
-description: 道元本人飞书私聊中，把本地视频、飞书视频附件或 B 站视频加入 Topic 素材。保全本地原片，经授权调用百炼云端视频模型，整理带时间点的中文解读，推荐 Google Drive 上已有的 Obsidian 主题，确认后归档并更新索引。也能新建主题并归档、回读、追加主题或取消。
+description: 道元本人飞书私聊中，把本地视频、飞书视频附件、YouTube 单条链接或 B 站视频加入 Topic 素材。保全本地原片，经授权调用百炼云端视频模型，整理带时间点的中文解读，推荐 Google Drive 上已有的 Obsidian 主题，确认后归档并更新索引。也能新建主题并归档、回读、追加主题或取消。
 ---
 
 # 视频归档
@@ -21,10 +21,18 @@ MYLIBRARY_JSON
 2. needs_backup 时只读回报文件名、字节数、库内 backup_target。说明飞书缓存可能过期，请主人单独确认把原片完整备份到绑定的 Drive 库。下一条明确确认后执行 preserve，传 `{"job":"任务号","backup_confirmation":"完整备份串","path":"同一绝对路径"}`。成功后报告原片路径和 SHA-256。原片会保留，即使之后取消归档。任何报错立即停止，不删源文件，不覆盖冲突，不自行改路径。
 3. 优先云端视频分析。若 preserve 返回 cloud_confirmation，说明北京百炼 Qwen3-VL-Plus 会收到完整视频，在云端临时存储并分析画面，可能收费。等主人再发一条明确同意消息后，仅调用宿主工具 mylibrary_analyze_video，参数 `{"job":"任务号","cloud_confirmation":"完整云端串","path":"同一绝对路径"}`。工具缺失、超限、失败或密钥不可用时停止并回报，绝不本地回退、自动重试或索要密钥。fetch 的 CLOUD_NOT_CONFIGURED 仅代表普通终端无凭据，宿主工具另行校验。没有授权时可以直接采用主人提供的字幕。没有证据时默认只保留原片并等待。仅当主人明确选择“只登记待解读”才可 preview 输入 `{"job":"任务号","note":{"topics":{"实际主题slug":"本人指定的归类原因"}}}`。不得宣称已经解读。
 
-## B 站与共同归档步骤
+## YouTube 与 B 站链接
 
-1. 公开 B 站单集或 BV 号使用上述 url 方式 fetch。已有笔记直接回报。用户明确追加主题才带 additional=true。只找回笔记时用 read 和相同的 url。
-2. NO_TRANSCRIPT 时请主人提供同片 SRT 或 VTT 原始字幕及标题，作为 subtitles、title 随 url 提交。没有字幕时停止，不下载媒体。
+只通过本技能获取公开元数据和字幕，禁止另行下载音视频、读取浏览器凭据、使用第三方转写站、执行本地视频处理或调用视频模型。YouTube 仅处理单个视频，接受 https 的 youtu.be 短链、youtube.com/watch?v=… 和 /shorts/…，只取指定视频。不要手工改写或反复重试链接。先用 fetch，例如 `{"url":"https://youtu.be/abcdefghijk"}`。
+
+- 有字幕时按下文继续。标明字幕来源及范围，自动字幕可能有误。不得从标题推断内容或声称看过画面。引用时保留原视频链接及时间点。
+- 若返回 NO_TRANSCRIPT 或 YOUTUBE_UNAVAILABLE，说明失败原因，不擅自切换归档方式。可以接收本人提供的同片 SRT/VTT 与标题再 fetch。也可请本人选择仅存链接，支持同时新建 Topic。
+- 只有本人明确选择仅存 YouTube 链接时，才用 fetch 输入 `{"url":"https://youtu.be/abcdefghijk","link_only":true}`，不发起平台请求。needs_topic 时仅用 `{"job":"任务号","note":{"topics":{"实际主题slug":"本人指定的归类理由"}}}` 做 preview。需要新主题时同样加 new_topic。不要生成章节、内容推断或素材笔记。仅存链接也须在展示预览后另行确认。成功后报告 link、topic、index 和可选的 created_topic，用 mylibrary-topics show 核对链接。没有完整笔记时不用 read。
+
+## 共同归档步骤
+
+1. YouTube 单条链接、公开 B 站单集或 BV 号使用上述 url 方式 fetch。已有笔记直接回报。用户明确追加主题才带 additional=true。只找回笔记时用 read 和相同的 url。
+2. NO_TRANSCRIPT 时请主人提供同片 SRT 或 VTT 原始字幕及标题，作为 subtitles、title 随 url 提交。缺少字幕时遵循上方链接规则。
 3. 读取 video.cues，序号从 1 开始。有 next 时使用 cues 和 {"job":"任务号","offset":返回的next整数} 分页。visual=true 是模型画面描述，不是原话，时间为估计值。无字幕时不推断语音。
 4. 由你根据画面描述或字幕用中文撰写解读。只用真实证据，区分讲者观点与推论。结合 topics 的主题标题及命中理由，选最合适的一到三个主题，为每个写具体关联。没有合适主题或本人要求新建时，可在同一次 preview 提议一个新主题。通过 preview 提交下面格式的 JSON，cue 必须引用实际段号且严格递增。
 
@@ -38,4 +46,4 @@ MYLIBRARY_JSON
 6. 仅确认后调用 commit，传 {"confirmation":"该预览返回的完整确认串","choice":1}，其中 choice 为本人选择的整数编号。只在 saved 后回报已核对入库与原片（如有）、笔记、主题解读和索引路径，不能承诺手机 Obsidian 已同步。可用 pending 和 {} 查询未完成任务。incomplete 或上传中断时告知可能部分写入，主人同意重试后沿用原确认串与原编号。REMOTE_CHANGED、INDEX_STALE 或其他错误都先停止，回报错误码，不强制覆盖。不得用新任务替代中断任务。
 7. 仅当原任务因云端冲突无法继续，先说明已上传文件可能需要人工核对。只有主人再次明确要求放弃恢复并接受部分写入，才调用 abandon，传 {"confirmation":"原确认串","accept_partial":true}。该命令只释放本地队列，不回滚云盘。把 possible_files 列给主人核对，不声称已成功。
 
-终端运行 fetch、preserve 和 commit 时用 background=true、notify=true。preserve 预留 3900 秒，其余预留 900 秒。留存进程标识，通过 process 的 poll 和 log 取完整 JSON。运行中不重复提交任务。后台没有可信会话时立即停止。提交成功后用 mylibrary-topics show 只读核对，回查失败不要重新提交。
+终端运行 fetch、preserve、含新建主题的 preview 和 commit 时用 background=true、notify=true。preserve 预留 3900 秒，其余预留 900 秒。留存进程标识，通过 process 的 poll 和 log 取完整 JSON。运行中不重复提交任务。后台没有可信会话时立即停止。提交成功后用 mylibrary-topics show 只读核对，回查失败不要重新提交。

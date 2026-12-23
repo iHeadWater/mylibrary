@@ -1326,7 +1326,7 @@ requires-dist = [
     { name = "pyzotero", specifier = ">=1.13.0" },
     { name = "rapidocr-onnxruntime", marker = "extra == 'ocr'", specifier = ">=1.4" },
     { name = "requests", specifier = ">=2.31" },
-    { name = "yt-dlp", marker = "extra == 'video-notes'", specifier = ">=2024.10" },
+    { name = "yt-dlp", marker = "extra == 'video-notes'", specifier = ">=2025.11.12" },
 ]
 provides-extras = ["layout", "ocr", "paper-video", "video-notes"]
 

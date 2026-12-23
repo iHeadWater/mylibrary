@@ -4,11 +4,11 @@ import json
 import os
 from pathlib import Path
 
-from hydrolitagent.literature.video_notes import fmt
+from hydrolitagent.literature.video_notes import fmt, online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.topics import cli, search
-from hydrolitagent.topics.config import Ref, load_refs, render_refs
-from hydrolitagent.topics.scan import scan_videos
+from hydrolitagent.topics.config import Ref, load_refs
+from hydrolitagent.topics.scan import video_paths
 from scripts.hermes_video_preflight import Problem, clean
 
 from .drive import CATALOG, MANIFEST, digest
@@ -21,7 +21,7 @@ def plain(value, limit=1600):
 
 
 def source(root, bv):
-    found = [v.path for v in scan_videos(root) if bv in v.keys]
+    found = video_paths(root, bv)
     if len(found) > 1:
         raise Problem("DUPLICATE_VIDEO")
     return found[0] if found else None
@@ -60,6 +60,12 @@ def render(video, note):
         or not note["topics"]
     ):
         raise Problem("INVALID_NOTE")
+    if video.get("link_only"):
+        if set(note) != {"topics"}:
+            raise Problem("NO_VIDEO_EVIDENCE")
+        return "仅保存 YouTube 链接（未解读）\n\n" + online.youtube_link(
+            video["id"]
+        ), []
     is_file = video.get("source") == "file"
     chapters = note.get("chapters")
     minimum = 0 if is_file and not video["cues"] else 1
@@ -68,7 +74,7 @@ def render(video, note):
     title = plain(video["title"], 240)
     meta = {
         "title": title,
-        "platform": "local" if is_file else "bilibili",
+        "platform": "local" if is_file else online.platform(video["id"]),
         "source_id": "video:" + video["id"],
         "author": video["author"],
     }
@@ -85,7 +91,9 @@ def render(video, note):
         )
         evidence = video["origin"]
     else:
-        url = "https://www.bilibili.com/video/" + video["id"] + "/"
+        url = online.watch_url(video["id"])
+        if meta["platform"] == "youtube":
+            meta["url"] = url
         meta["duration_s"] = int(video["duration"])
         description = f"[原视频]({url}) · {plain(video['author'] or '未知作者')} · {fmt(video['duration'])}"
         evidence = video["origin"] + "。以下为道元解读，请对照原视频核实。"
@@ -116,7 +124,11 @@ def render(video, note):
         last = i
         cue = video["cues"][i - 1]
         sec = int(cue["start"])
-        stamp = fmt(sec) if is_file else f"[{fmt(sec)}]({url}?t={sec})"
+        stamp = (
+            fmt(sec)
+            if is_file
+            else f"[{fmt(sec)}]({online.watch_url(video['id'], sec)})"
+        )
         label = stamp + " " + plain(chapter.get("heading"), 100)
         timeline.append("- " + label)
         lines.extend(
@@ -185,11 +197,59 @@ def stage(root, rows, before, video, note, slug):
     for path in (generated, CATALOG, "topics/_generated/_topics.md", MANIFEST):
         if path in before and digest((root / path).read_bytes()) != before[path]:
             raise Problem("INDEX_STALE")
+    refs = folder / "refs.toml"
+    old, warnings = load_refs(refs)
+    if warnings:
+        raise Problem("REF_CONFLICT")
+    targets = []
+    if video.get("link_only"):
+        url = online.youtube_link(video["id"])
+        ref = cli.youtube_placeholder(video["id"])
+        result = {"link": url, "index": generated, "topic": slug}
+        required = [url]
+    else:
+        full, detail = stage_video(root, folder, video, note, slug, targets)
+        bv = video["id"]
+        ref = Ref("video", bv, plain(video["title"]))
+        if bv in entry.mapping.videos or any(
+            bv in sub.videos for sub in entry.mapping.subtopics
+        ):
+            ref = None
+        result = {
+            "source": full.relative_to(root).as_posix(),
+            "interpretation": detail.relative_to(root).as_posix(),
+            "index": generated,
+            "topic": slug,
+        }
+        required = ["sources/videos/" + full.name, "materials/视频解读/" + detail.name]
+    if ref and not any(r.kind == ref.kind and r.value == ref.value for r in old):
+        cli.record_video_ref(refs, old, ref)
+        targets.append(refs)
+    built = cli.build(root, topic=slug)
+    if not built["ok"] or built["dirty"]:
+        raise Problem("INDEX_CONFLICT")
+    page = (root / generated).read_text(encoding="utf8")
+    if not all(part in page for part in required):
+        raise Problem("INDEX_INCOMPLETE")
+    targets.extend(
+        root / p for p in (generated, CATALOG, "topics/_generated/_topics.md", MANIFEST)
+    )
+
+    def rel(path):
+        return path.relative_to(root).as_posix()
+
+    return result, {
+        rel(p): p.read_bytes()
+        for p in targets
+        if digest(p.read_bytes()) != before.get(rel(p))
+    }
+
+
+def stage_video(root, folder, video, note, slug, targets):
     bv = video["id"]
     text, timeline = render(video, note)
     filename = folder_name(video) + ".md"
     full = source(root, bv)
-    targets = []
     if full is None:
         full = root / "sources/videos" / filename
         if full.exists():
@@ -205,57 +265,10 @@ def stage(root, rows, before, video, note, slug):
         interpretation(video, note, slug, timeline, full, folder), encoding="utf8"
     )
     targets.append(detail)
-    refs = folder / "refs.toml"
-    old, warnings = load_refs(refs)
-    if warnings:
-        raise Problem("REF_CONFLICT")
-    if (
-        not any(r.kind == "video" and r.value == bv for r in old)
-        and bv not in entry.mapping.videos
-        and not any(bv in sub.videos for sub in entry.mapping.subtopics)
-    ):
-        with refs.open("ab") as f:
-            f.write(
-                (
-                    "\n"
-                    + render_refs([Ref("video", bv, plain(video["title"]))]).split(
-                        "\n", 1
-                    )[1]
-                ).encode()
-            )
-        if load_refs(refs)[0][:-1] != old or load_refs(refs)[0][-1].value != bv:
-            raise Problem("REF_CONFLICT")
-        targets.append(refs)
     log = root / "log.md"
     logged = log.read_text(encoding="utf8") if log.exists() else ""
     if bv not in logged and f"[[{full.stem}]]" not in logged:
         with log.open("ab") as f:
             f.write(f"\n- 视频入库 [[{full.stem}]]\n".encode())
         targets.append(log)
-    built = cli.build(root, topic=slug)
-    if not built["ok"] or built["dirty"]:
-        raise Problem("INDEX_CONFLICT")
-    page = (root / generated).read_text(encoding="utf8")
-    if (
-        "sources/videos/" + full.name not in page
-        or "materials/视频解读/" + detail.name not in page
-    ):
-        raise Problem("INDEX_INCOMPLETE")
-    targets.extend(
-        root / p for p in (generated, CATALOG, "topics/_generated/_topics.md", MANIFEST)
-    )
-
-    def rel(path):
-        return path.relative_to(root).as_posix()
-
-    result = {
-        "source": rel(full),
-        "interpretation": rel(detail),
-        "index": generated,
-        "topic": slug,
-    }
-    return result, {
-        rel(p): p.read_bytes()
-        for p in targets
-        if digest(p.read_bytes()) != before.get(rel(p))
-    }
+    return full, detail
