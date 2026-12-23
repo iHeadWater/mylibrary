@@ -1,0 +1,236 @@
+"""Run like a Hermes terminal, without site packages, personal configs or network."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts import hermes_video_preflight as check
+
+SCRIPT = Path(check.__file__).resolve()
+ENTRY = {
+    "slug": "flood",
+    "title": "山洪预警",
+    "path": "学习/山洪",
+    "mapping": "学习/山洪/mapping.toml",
+}
+CATALOG = {"schema_version": 1, "topics": [ENTRY]}
+
+
+@pytest.fixture
+def dm(tmp_path):
+    return dict(
+        HERMES_HOME="/opt/data",
+        HERMES_SESSION_PLATFORM="feishu",
+        HERMES_SESSION_CHAT_TYPE="dm",
+        HERMES_SESSION_PROFILE="default",
+        HERMES_SESSION_USER_ID="ou_private",
+        HERMES_SESSION_CHAT_ID="test-chat",
+        HERMES_SESSION_MESSAGE_ID="message",
+        LARK_USER_OPEN_ID="ou_private",
+        PATH=os.environ.get("PATH", ""),
+        HOME=str(tmp_path),
+        RCLONE_CONFIG=str(tmp_path / "rclone.conf"),
+    )
+
+
+def invoke(dm, *args, ok=True):
+    env = dict(dm)
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    res = subprocess.run(
+        [sys.executable, "-I", "-S", str(SCRIPT), *args],
+        env=env,
+        capture_output=True,
+        encoding="utf8",
+        timeout=20,
+        cwd=dm["HOME"],
+    )
+    assert res.returncode == (0 if ok else 2), res.stdout + res.stderr
+    assert not res.stderr
+    for token in ("ou_private", "never-print", "test-chat", dm["HOME"]):
+        assert token not in res.stdout
+    return json.loads(res.stdout)
+
+
+def test_no_drive_implicit_or_paid_calls(dm):
+    dm.update(
+        DEEPSEEK_API_KEY="never-print",
+        DASHSCOPE_API_KEY="never-print",
+        ALIYUN_MAAS_BASE_URL="https://never-print.invalid",
+        PATH="",
+    )
+    report = invoke(dm)
+    assert report["drive"]["status"] == "not_selected"
+    assert report["models"]["text"]["configured"]
+    for task in ("asr", "vision"):
+        assert report["models"][task]["configured"] is False
+        assert report["models"][task]["verified"] is False
+    dm["DASHSCOPE_BASE_URL"] = "https://never-print.invalid/compatible-mode/v1"
+    assert invoke(dm)["models"]["asr"]["configured"]
+    dm["VIDEO_NOTES_CLOUD"] = "off"
+    assert not invoke(dm)["models"]["vision"]["enabled"]
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("HERMES_SESSION_PLATFORM", "discord"),
+        ("HERMES_SESSION_CHAT_TYPE", "group"),
+        ("HERMES_SESSION_PROFILE", "coder"),
+        ("HERMES_HOME", "/opt/data/profiles/coder"),
+        ("HERMES_SESSION_MESSAGE_ID", ""),
+        ("HERMES_SESSION_USER_ID", "stranger"),
+        ("LARK_USER_OPEN_ID", ""),
+        ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:another"),
+    ],
+)
+def test_refuse_before_read(dm, key, value):
+    dm[key] = value
+    assert (
+        invoke(dm, "--drive", "gdrive:demo", ok=False)["error"] == "OWNER_DM_REQUIRED"
+    )
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "--config",
+        "local:/tmp",
+        "gdrive:../secret",
+        "gdrive:a//b",
+        "gdrive,root_folder_id=id:",
+        "gdrive:x:y",
+        "gdrive:/root",
+        "gdrive:a\\b",
+        "gdrive:foo\nbar",
+    ],
+)
+def test_invalid_drive_rejected(dm, remote):
+    assert invoke(dm, "--drive=" + remote, ok=False)["error"] == "INVALID_DRIVE"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"schema_version": True, "topics": [ENTRY]},
+        {"schema_version": 1, "topics": []},
+        {"schema_version": 1, "topics": [ENTRY, ENTRY]},
+        {"schema_version": 1, "topics": [dict(ENTRY, path="../outside")]},
+        {"schema_version": 1, "topics": [dict(ENTRY, title="a\nb")]},
+    ],
+)
+def test_invalid_catalog(bad):
+    with pytest.raises(check.Problem):
+        check.entries(bad)
+
+
+def test_metadata_only(dm, monkeypatch):
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        if args[0] == "cat":
+            if args[-1].endswith(".toml"):
+                return 'topic="flood"\ntitle="山洪预警"'.encode()
+            return json.dumps(CATALOG).encode()
+        if args[-1].endswith(".obsidian"):
+            return json.dumps({"IsDir": True, "ID": "opaque"}).encode()
+        size = (
+            len('topic="flood"\ntitle="山洪预警"'.encode())
+            if args[-1].endswith(".toml")
+            else len(json.dumps(CATALOG))
+        )
+        return json.dumps({"IsDir": False, "Size": size}).encode()
+
+    monkeypatch.setattr(check, "rclone", fake)
+    report = check.inspect_drive("gdrive:")
+    assert report["topic_count"] == 1 and report["samples"] == [
+        {"slug": "flood", "title": "山洪预警"}
+    ]
+    assert report["write_verified"] is False
+    assert [a[0] for a in calls].count("cat") == 2
+    assert all(a[0] in {"cat", "lsjson"} for a in calls)
+    assert all("--count" in a for a in calls if a[0] == "cat")
+
+
+@pytest.mark.skipif(not shutil.which("rclone"), reason="requires rclone local backend")
+def test_real_rclone_local(tmp_path, dm):
+    # Use the same file layout as the topic registry with a non-default folder.
+    Path(dm["RCLONE_CONFIG"]).write_text("[gdrive]\ntype = local\n", encoding="utf8")
+    root = tmp_path / "Vault"
+    (root / ".obsidian").mkdir(parents=True)
+    index = root / "topics/_generated/_topics.json"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps(CATALOG), encoding="utf8")
+    mapping = root / ENTRY["mapping"]
+    mapping.parent.mkdir(parents=True)
+    mapping.write_text('topic="flood"\ntitle="山洪预警"\n', encoding="utf8")
+
+    def snapshot():
+        return {
+            f.relative_to(root): f.read_bytes() for f in root.rglob("*") if f.is_file()
+        }
+
+    before = snapshot()
+    report = invoke(dm, "--drive", "gdrive:Vault")
+    assert report["drive"]["status"] == "sample_verified"
+    assert report["drive"]["samples"][0]["title"] == "山洪预警"
+    assert not report["models"]["text"]["configured"]
+    assert before == snapshot()
+    mapping.write_text('topic="other"\ntitle="changed"', encoding="utf8")
+    fail = invoke(dm, "--drive", "gdrive:Vault", ok=False)
+    assert fail["error"] == "STALE_CATALOG"
+    assert "山洪预警" not in json.dumps(fail, ensure_ascii=False)
+    assert (
+        invoke(dm, "--drive", "gdrive:never-print", ok=False)["error"]
+        == "DRIVE_UNAVAILABLE"
+    )
+
+
+@pytest.mark.parametrize("rel", ["_topics.json", "mapping.toml"])
+@pytest.mark.parametrize(
+    "meta",
+    [{"IsDir": True}, {"IsDir": False, "Size": 9999999}, {"IsDir": False, "Size": -1}],
+)
+def test_never_cat_directory_or_unbounded_file(monkeypatch, rel, meta):
+    def fake(*args):
+        target = args[-1]
+        if target.endswith(rel):
+            assert args[0] == "lsjson"
+            return json.dumps(meta).encode()
+        if args[0] == "lsjson":
+            return json.dumps(
+                dict(IsDir=target.endswith(".obsidian"), Size=len(json.dumps(CATALOG)))
+            ).encode()
+        return json.dumps(CATALOG).encode()
+
+    monkeypatch.setattr(check, "rclone", fake)
+    with pytest.raises(check.Problem):
+        check.inspect_drive("gdrive:Vault")
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://bad host",
+        "https://user@host",
+        "https://example.org:invalid",
+        "https://example.org/?secret",
+    ],
+)
+def test_malformed_endpoint_rejected(base, dm):
+    dm.update(
+        DASHSCOPE_BASE_URL=base,
+        DASHSCOPE_API_KEY="never-print",
+        VIDEO_NOTES_CLOUD="invalid",
+    )
+    report = invoke(dm)["models"]
+    assert report["cloud_mode"] == "invalid"
+    assert not report["asr"]["configured"]
+    assert report["asr"]["enabled"] is None
