@@ -28,8 +28,8 @@ def session(hermes: bool) -> tuple[str, str]:
     if env["CHAT_TYPE"] != "dm":
         raise TopicsError("PRIVATE_CHAT_REQUIRED", "仅限私聊")
     home = Path(os.getenv("HERMES_HOME", ""))
-    if (os.environ.get("HERMES_PROFILE") != "daoyuan"
-            or env["PROFILE"] not in ("", "daoyuan")
+    profiles = (os.getenv("HERMES_PROFILE", ""), env["PROFILE"])
+    if ("daoyuan" not in profiles or any(p not in ("", "daoyuan") for p in profiles)
             or not home.is_absolute() or home != home.resolve()
             or home.parts[-3:] != ("data", "profiles", "daoyuan")
             or env["PLATFORM"] != "feishu"):

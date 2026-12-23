@@ -353,3 +353,10 @@ def test_missing_session_never_falls_back_to_local_in_hermes(monkeypatch):
 def test_relative_daoyuan_home_rejected(run, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", "data/profiles/daoyuan")
     run("doctor", {}, error="DAOYUAN_REQUIRED")
+
+
+def test_gateway_route_without_process_profile(run, monkeypatch):
+    monkeypatch.delenv("HERMES_PROFILE")
+    assert run("doctor", {})["hermes"]
+    monkeypatch.delenv("HERMES_SESSION_PROFILE")
+    run("doctor", {}, error="DAOYUAN_REQUIRED")
