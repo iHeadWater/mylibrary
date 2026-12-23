@@ -1,4 +1,4 @@
-# 在道元私聊里新建主题和归档 B 站视频
+# 在道元私聊里新建主题和归档本地、飞书与 B 站视频
 
 只想查询已有主题时，可单独安装[道元只读主题技能](daoyuan_topics.md)。
 
@@ -8,22 +8,42 @@
 
 把下文的“库路径”替换为本人确认的、从“我的云端硬盘”根目录开始的相对路径。需要该路径处已存在 `.obsidian`、`topics/_generated/_topics.json` 和 PC 维护的主题。安装自带[只读预检](hermes_video_preflight.md)，若尚未核对连接权限，可先单独执行该预检。
 
-> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/9162c2744da8de0349a730ac89a9940eb05b6c4b/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 ad212039225ce0cc5e23c944a20086d74f322187c6881957574d3e757c55abfe 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
+> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/b265722287c9296fcc43a480606de4f766d45f53/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 60e77b99aee08134fd8e5ad9a34a437f192ba0ab80aaa9aafc5ad82347899295 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
 
 - `--my-drive` 只让本次操作的每个 rclone 子进程使用 `--drive-root-folder-id root`，沿用已有账号的实际访问权限。原来的 Zotero 根目录继续生效。rclone 自身仍可能按正常流程刷新 OAuth 令牌。程序不建立第二份配置。
-- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110、#111 和 #112 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
+- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110、#111、#112 和 #113 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
 - 安装成功后，单独发 `/reload-skills`。确认技能可见，再发 `/mylibrary-video 视频链接 先预览，暂不入库`。可以发单个 BV 号或标准 HTTPS 链接。b23.tv 只接受一次跳转到受支持的地址。拒绝多分 P、合集及超过两小时的视频。
 
-## 保留本地主题管理说明，只升级应用
+## 升级视频技能，保留本地主题管理说明
 
-若普通安装返回 `SKILL_CONFLICT`，请先核对改动。仅在确认需要保留 `skills/mylibrary-topic-manage/SKILL.md` 的本地补充，且视频技能仍为原版时使用本命令。先等道元的写入任务结束。使用上方已校验的安装器，将“完整摘要”替换为核对过的本地管理技能文件的 SHA-256（64 位小写十六进制），并填入原来绑定的库路径。
+若普通安装返回 `SKILL_CONFLICT`，先核对本地改动。对于 #111、#112 或 #113 的原版 Linux 应用，若视频技能为原版、只修改过主题管理技能，使用已校验的安装器执行以下命令。等待正在写入的任务结束。将“完整摘要”替换为已审阅的 `skills/mylibrary-topic-manage/SKILL.md` 的 SHA-256（64 位小写十六进制），并填入原来绑定的库路径。
 
 ```sh
-/opt/hermes/.venv/bin/python3 -I -S "安装器路径" upgrade-app --my-drive --drive "gdrive:库路径" --keep-manage-sha256 "完整摘要"
+/opt/hermes/.venv/bin/python3 -I -S "安装器路径" upgrade-video --my-drive --drive "gdrive:库路径" --keep-manage-sha256 "完整摘要"
 ```
 
-- 支持 #111、#112 的原版 Linux 应用以及本版本重试。程序会核对本人、库绑定、下载组件、应用摘要、两版内置技能模板和本地文件。摘要只能确认本地文件与审阅时一致，不代表仓库认可其内容。遇到冲突立即停止，不恢复模板、不强制覆盖。
-- 成功时仅替换 `mylibrary-video/app.zip`，保留技能、设置和任务记录。核对返回的 `app_sha256` 和 `kept_manage_sha256`。技能已加载时无需刷新，下次调用即使用新程序。请勿重新提交已经完成的任务。
+核对 `app_sha256` 和 `kept_manage_sha256`，保留原设置和任务。此次视频技能模板有更新，原有 `upgrade-app` 会拒绝升级。只更新原版视频技能和应用，若中途中断可用同一命令重试。单独发送 `/reload-skills`。不要重新提交之前完成的主题。
+
+## 百炼视频理解工具
+
+Hermes 会从普通终端移除模型凭据。需要视觉解读时，在专用道元 Linux 容器中通过已校验的同版安装器单独安装宿主插件。安装操作只写本 profile 的插件目录，不自动获得权限。已存在的不同版本会报冲突，不覆盖。
+
+```sh
+/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install-vision --my-drive --drive "gdrive:库路径"
+```
+
+- 宿主管理员需核对插件后，在道元 profile 执行 `hermes plugins enable mylibrary-vision`。网关加载后确认工具 `mylibrary_analyze_video` 可见。仅刷新技能不一定会加载插件，部分环境需要重新启动道元网关。禁止在其他 profile 或多 profile 混用的进程启用。
+- 插件检查宿主 `HERMES_PROFILE=daoyuan`、活动 profile 和飞书私聊，使用固定摘要的独立应用进程。宿主需要已有的 `DASHSCOPE_API_KEY` 与北京百炼公共 API 权限。仅接受 `https://dashscope.aliyuncs.com/compatible-mode/v1` 和对应的原生主机，专属域名暂不支持。不要在聊天中传密钥。设置 `VIDEO_NOTES_CLOUD=off` 可禁用。未验证的应用升级后插件将停止工作。
+- 工具将整段原片以 128 KiB 分块传至百炼指定的临时 OSS，使用 Qwen3-VL-Plus 分析画面。API 请求发往北京百炼，临时存储位置及保留时间由供应商决定。可能产生费用。仅在明确授权后使用。模型看图无法代替语音转写，可以同时提供字幕。
+- 本版云端上传上限 256 MiB，支持 mp4、mov、webm、mkv、avi。供应商的实际限制可能更低。m4v 也可备份。超过限制或模型不可用时保留原片，不切片、不转码、不重试付费请求。
+
+## 本地文件和飞书附件
+
+1. 在道元私聊指定已有视频的绝对路径，或发送视频附件后说“请用 MyLibrary 先核对这段视频，再备份、分析并加入指定 Topic”。仅处理一个明确的文件。飞书网关会先接收并缓存附件，这一步早于技能，仍会占用空间。大文件优先用已有挂载，避免通过飞书重传。
+2. 可用道元 profile 下的 `cache/documents`、`cache/videos`、`document_cache`、`video_cache`、`workspace`、`videos`、`downloads`、`cache/scratch` 和 `mylibrary-video/inbox`。宿主可用 `MYLIBRARY_VIDEO_ROOT` 指定额外的专用只读挂载目录。禁止链接、设备、隐藏路径和目录遍历。初检只看文件标记与 PC 抽样指纹。剩余空间不足 256 MiB 时停止新任务。
+3. `fetch` 返回 `needs_backup`，核对名称、大小和目的地。明确确认后 `preserve` 计算完整 SHA-256、MD5，使用 Linux 打开的文件描述符直接传至已绑定的 Drive 库 `media/videos/local-…/original.<扩展名>`。核对 Drive 返回的大小与 MD5。不改源文件，不在容器复制原片。失败时保留源文件，原命令可复查已上传对象，冲突时停下。备份独立于笔记，取消后原片仍在 Drive，后续同步可能占用其他设备空间。
+4. 如需云端分析，在备份完成后另发明确授权。用宿主工具分析，保留视频原有声音，画面时间点为估计值。飞书缓存如果在此之前过期，原片仍有备份，工具会停止。备份后仅在明确要求时可以只登记“待解读”素材，不能从文件名猜内容。
+5. 看到预览后另行确认主题。完整笔记链接原片，包含文件信息及校验值，主题解读链接完整笔记。复用 PC 的命名、主题目录、关联与索引逻辑。相同原片再次提交时会核对完整摘要。老 PC 笔记缺少原片校验信息会返回 `ORIGINAL_UNVERIFIED`，避免误报已备份。重复追加到其他主题会复用完整笔记。
 
 ## 新建主题
 
@@ -47,10 +67,10 @@
 
 每批只上传明确列出的文件。网络中断可能留下部分写入。恢复时重新核对远端状态，跳过已经一致的文件。升级不需要重新提交已入库的主题。#111 的旧预览可以直接确认，可能需要额外读取一次清单。视频归档仍沿用原提交顺序。
 
-## 视频首次验收
+## B 站视频首次验收
 
-1. 用户把公开单集发给道元。优先使用平台字幕。若下载受限，可直接给出同一视频的 SRT 或 VTT 字幕、标题和 BV 号。只有标题、简介或弹幕时停止。用户明确要求配图时下载媒体并用 ffmpeg 抽取至多四张图。已有授权时道元可以进一步看图。
-2. 无字幕时，主人明确同意后可以用 `transcribe: true` 尝试本地中文转写。需要 uv、ffmpeg、足够的 CPU、磁盘及网络。uv 在隔离环境安装 faster-whisper 1.2.1 和依赖，首次从 Hugging Face 获取 small 权重。下载受限时可回到字幕方式。未集成付费百炼转写接口。解释文字由道元自己的对话模型根据带编号的原文生成，程序核实引用的段号与实际时间点，不能代替人工核对解读。
+1. 用户把公开单集发给道元。优先使用平台字幕。若下载受限，可直接给出同一视频的 SRT 或 VTT 字幕、标题和 BV 号。只有标题、简介或弹幕时停止。
+2. 为限制存储占用，道元入口禁用本地转写和抽帧。以前的 `transcribe`、`frames` 请求会返回 `LOCAL_PROCESSING_DISABLED`。PC 版仍按本机配置工作。
 3. 预览时检查关键时间点、证据、局限及推荐主题。可回复“取消”。同一飞书用户和会话中的后续消息才能确认，例如“确认归档到第 1 个主题”。选择其他主题时重新预览。由技能核实用户意图，命令行额外检查会话、确认串、消息、选择和有效期。不要在 PC 同时改库。
 4. 收到 `saved` 后可从主题实际目录的 `materials/视频解读/` 打开解读，跳到 `sources/videos/` 的完整笔记。配图位于 `media/videos/<BV>/`。核对主题的 `refs.toml`、`topics/_generated/<slug>.md`、全局目录和生成清单。全局目录在主题位置不变时通常内容不变。只上传改变的文件。不会修改手写路线或映射。手机 Obsidian 同步状态需另行确认。
 5. 重发同一链接可回读。明确“追加到另一个主题”时复用完整笔记，只新增相应解读和引用。试用结束无需删除既有网页试用库。
@@ -64,4 +84,4 @@
 
 ## 开发验证
 
-从仓库根目录执行 `uv run --no-sync pytest tests/test_daoyuan_video.py tests/test_daoyuan_install.py tests/test_hermes_video_preflight.py -rs`。完整隔离测试需要 rclone 和 ffmpeg。使用本地后端及临时主题库，仅为本地目录模拟 Google Drive 的标记 ID。自动测试不会调用真实模型或用户的云盘。
+从仓库根目录执行 `uv run --no-sync pytest tests/test_daoyuan_video.py tests/test_daoyuan_cloud_video.py tests/test_daoyuan_install.py tests/test_hermes_video_preflight.py -rs`。完整隔离测试需要 rclone 和 ffmpeg。使用本地后端及临时主题库，仅为本地目录模拟 Google Drive 的标记 ID。自动测试不会调用真实模型或用户的云盘。
