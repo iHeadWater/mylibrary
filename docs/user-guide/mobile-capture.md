@@ -6,9 +6,11 @@
 
 道元使用独立的飞书应用。新版只允许道元的本人私聊。技能已移出 MyOpenClaw 镜像统一复制的 skills 目录。不同 profile 仍共享数据卷，入口限制不能隔离拥有宿主文件访问权限的进程。
 
-1. **停用旧入口。** 如果原来在爱玛士装过在线试用版，先核对默认目录下 `~/.hermes/skills/mylibrary-phone/SKILL.md` 的标识与程序路径。确认属于本试用版后，把该技能文件夹和 `~/.hermes/mylibrary-phone-test/app.zip` 移至不参与技能发现的独立备份目录，避免覆盖已有文件。保留 vault、state 和旧笔记。在爱玛士单独发 `/reload-skills`，确认命令已消失。没有安装时跳过。不要操作道元的目录。
+旧入口的处理完全可选，使用道元无需停用其他机器人。
+
+1. **按需停用旧入口。** 如果原来在爱玛士装过在线试用版，先核对默认目录下 `~/.hermes/skills/mylibrary-phone/SKILL.md` 的标识与程序路径。确认属于本试用版后，把该技能文件夹和 `~/.hermes/mylibrary-phone-test/app.zip` 移至不参与技能发现的独立备份目录，避免覆盖已有文件。保留 vault、state 和旧笔记。在爱玛士单独发 `/reload-skills`，确认命令已消失。没有安装时跳过。不要操作道元的目录。
 2. **核对镜像和挂载。** 若默认服务使用过旧版 Compose 挂载，恢复原 Compose 文件列表并仅重建该旧服务。若镜像自带旧版 `/opt/mylibrary-skills/mylibrary-capture`，还需在默认 profile 禁用该技能或更新镜像，并检查 `/mylibrary-capture` 不再可用。新版不远程删除或自动迁移旧文件。
-3. **只在道元绑定主人。** 宿主给 `hermes-daoyuan` 设置 `HYDROLITAGENT_CAPTURE_OWNER`，格式为 `feishu:` 加道元应用下本人的网关用户标识。若单一白名单与网关用户标识一致，可使用[只给道元传入标识的叠加配置](https://github.com/iHeadWater/mylibrary/blob/0e8052b18470fa36655ef4c69b8f01c7321871de/scripts/hermes_video_preflight.md)。首次修改容器环境需重建道元。不要复用爱玛士的 Open ID，也不要从第一条私聊自动认领主人。
+3. **核对道元身份。** 在线安装和试用程序每次都优先核对宿主设置的 `HYDROLITAGENT_CAPTURE_OWNER`。只有该变量不存在且网关标明 `HERMES_SESSION_PROFILE=daoyuan` 时，才只读检查道元自己的 `/opt/data/profiles/daoyuan/.env`。只接受一条 `FEISHU_ALLOWED_USERS`，须为单个与私聊用户完全一致的标识。配置须由可信宿主管理。程序不执行或导出该文件，不自行添加用户。进程缺少 `HERMES_PROFILE` 时可直接使用上述网关路由，若两者冲突则拒绝。源码挂载仍需显式传入主人标识。
 4. **独立核对云盘。** 道元采用自己的运行配置。此前在爱玛士做的 Drive 检查不能证明道元也有权限。下方网页试用版只写自己的测试目录。
 
 ## 从飞书私聊在线安装
@@ -18,14 +20,14 @@
 把下面这条消息发给道元，授权它在当前私聊执行一次安装。只使用本人信任的安装器版本。
 
 ```text
-请在道元飞书私聊的本地终端，从 https://raw.githubusercontent.com/iHeadWater/mylibrary/bd566ea2e90ad033653732027c814b1c1ce700a4/scripts/install_hermes_phone.py 下载到临时目录。先校验文件 SHA-256 为 2e5dd029511f0fbd378dc46028f211cae0884cb269da3c61892df5057ca65c50，一致后才用 /opt/hermes/.venv/bin/python3 -I -S "安装器实际路径" install 运行。不要修改身份或配置，不输出环境变量。失败就停下并返回错误码，成功后告诉我主题数。
+请在道元飞书私聊的本地终端，从 https://raw.githubusercontent.com/iHeadWater/mylibrary/d65f0535fb3c5cb37e1b62799c7d615d76e5a671/scripts/install_hermes_phone.py 下载到临时目录。先校验文件 SHA-256 为 46b415b47218be63a6fcc30a8d2ddbe6ae3c8df0f46005266cbab24547d8d3f3，一致后才用 /opt/hermes/.venv/bin/python3 -I -S "安装器实际路径" install 运行。不要修改身份或配置，不输出环境变量。失败就停下并返回错误码，成功后告诉我主题数。
 ```
 
 看到 `ok=true`、`topics=2` 后，在同一私聊里单独发送 `/reload-skills`。接着发送 `/mylibrary-phone` 和一篇公开网页链接。可先试包含“山洪预警”或“雷达降水”的文章，回复编号后再发“看全文笔记”。已安装的试用技能直接调用本地程序，无需再次下载安装。网页阅读和模型仍使用 Hermes 现有能力。
 
-安装器每次安装会下载 [MyLibrary 固定版本](https://github.com/iHeadWater/mylibrary/tree/c2b6513533ef2bb2ae0ae20dfa27ff4a45f92e3b) 的源码 ZIP，仅在内存读取指定文件，核对内容摘要后生成本地应用。只写入 `$HERMES_HOME/mylibrary-phone-test/` 和 `$HERMES_HOME/skills/mylibrary-phone/`。前者保留应用、试用库和待确认任务。多个 profile 共享宿主数据卷，请只用公开试读资料。试用版禁用同步，不操作真实 Drive 或 Zotero。
+安装器每次安装会下载 [MyLibrary 固定版本](https://github.com/iHeadWater/mylibrary/tree/028fb7c4152013048f4bebd59af356a90cdf63bd) 的源码 ZIP，仅在内存读取指定文件，核对内容摘要后生成本地应用。只写入 `$HERMES_HOME/mylibrary-phone-test/` 和 `$HERMES_HOME/skills/mylibrary-phone/`。前者保留应用、试用库和待确认任务。多个 profile 共享宿主数据卷，请只用公开试读资料。试用版禁用同步，不操作真实 Drive 或 Zotero。
 
-- `OWNER_NOT_CONFIGURED` 或 `OWNER_MISMATCH` 表示无法核实主人。只接受宿主预设的单个主人。部分飞书应用给出的是租户 user_id，和应用 open_id 不同。不要让模型自行设置身份。
+- `OWNER_NOT_CONFIGURED` 或 `OWNER_MISMATCH` 表示无法核实主人。显式主人为空或不匹配时拒绝回退。单人白名单模式不接受通配符、重复项、多用户、链接文件、超过 64 KiB 或格式不明确的配置。部分飞书应用给出的是租户 user_id，和应用 open_id 不同。不要让模型自行设置身份。
 - `SKILL_CONFLICT` 或 `TRIAL_VERSION_CONFLICT` 表示本机已存在不同版本（可能是早期手传包）。保留原有文件，先核对来源。安装器不会替换旧版本。
 - `SOURCE_MISMATCH` 表示源码校验失败。停止安装，不跳过校验。
 
