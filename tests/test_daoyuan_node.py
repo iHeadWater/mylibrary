@@ -348,13 +348,23 @@ def test_isolated_child_real_brief(service, monkeypatch, tmp_path):
     assert service.asset(JOB, SCOPE, 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Linux runner")
-def test_timeout_kills_child(service, monkeypatch):
+@pytest.mark.skipif(os.name != "posix", reason="runner requires POSIX process groups")
+def test_runner_checks_platform_before_claim_and_timeout_before_launch(
+    service, monkeypatch
+):
     from hydrolitagent.daoyuan.worker import runner
 
     monkeypatch.setenv("MYLIBRARY_DEDICATED_NODE", "1")
     monkeypatch.setattr(runner, "TIMEOUT", -1)
+    monkeypatch.setattr(
+        runner.subprocess, "Popen", lambda *a, **kw: pytest.fail("unexpected child")
+    )
     service.call(JOB, SCOPE, "submit", REQUEST)
+    if pipeline.sys.platform != "linux":
+        with pytest.raises(Problem, match="DEDICATED_NODE_REQUIRED"):
+            runner.run_one(service)
+        assert service.call(JOB, SCOPE, "status")["status"] == "queued"
+        return
     runner.run_one(service)
     assert service.call(JOB, SCOPE, "status")["error"] == "NODE_TIMEOUT"
 
