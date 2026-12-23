@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -176,7 +177,13 @@ def test_interrupted_delivery_resumes(setup, monkeypatch):
     assert list((vault / "sources/videos").glob("*.md"))
     assert run("fetch", url=URL)["status"] == "incomplete"
     monkeypatch.setattr(drive, "upload", original)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "retry")
     assert run("commit", confirmation=confirmation, choice=1)["status"] == "saved"
+    assert (
+        run("commit", confirmation=confirmation, choice=1)["status"] == "already_saved"
+    )
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run("analyze", job="a" * 20)
     assert len(list((vault / "sources/videos").glob("*.md"))) == 1
     assert (vault / "log.md").read_text(encoding="utf8").count(BV) == 1
 
@@ -990,3 +997,377 @@ def test_batch_checks_on_all_platforms(tmp_path, failure):
         publish()
         assert calls == [paths - shared, shared - {CATALOG}, {CATALOG}]
         assert remote == changes
+
+
+@pytest.mark.parametrize("attachment", [False, True])
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_local_video_roundtrip_without_media_processing(setup, monkeypatch, attachment):
+    from hydrolitagent.literature.video_notes import local
+    import json
+
+    run, vault, drive = setup
+    home = Path(auth.PROFILE_HOME)
+    folder = home / ("cache/documents" if attachment else "workspace")
+    folder.mkdir(parents=True)
+    path = folder / (("doc_0123456789ab_" if attachment else "") + "山洪预警.mp4")
+    raw = b"\x00\x00\x00\x18ftypisom" + b"not-a-decoded-video" * 2000
+    path.write_bytes(raw)
+    expected = local.fingerprint(path)
+    before = snapshot(vault)
+
+    def forbidden(*a, **kw):
+        pytest.fail("unexpected media processing")
+
+    for obj, keys in [
+        (media, ("collect", "download", "transcript", "extract", "command")),
+        (local, ("probe", "collect", "prepare")),
+    ]:
+        for name in keys:
+            monkeypatch.setattr(obj, name, forbidden)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fake-never-send")
+    monkeypatch.setattr(media.http.client, "HTTPSConnection", forbidden)
+    args = {"path": str(path)}
+    if attachment:
+        args["subtitles"] = SRT
+    fetched = run("fetch", **args)
+    assert fetched["video"]["id"] == expected
+    assert fetched["video"]["title"] == "山洪预警"
+    assert fetched["video"]["source"] == "file"
+    assert fetched["video"]["attachment"] == attachment
+    assert str(path) not in json.dumps(fetched, ensure_ascii=False)
+    assert fetched["status"] == "needs_backup"
+    assert not fetched["video"].get("cues")
+    backup = {
+        "job": fetched["job"],
+        "path": str(path),
+        "backup_confirmation": fetched["backup_confirmation"],
+    }
+    with pytest.raises(auth.Problem, match="BACKUP_CONFIRMATION_REQUIRED"):
+        run("preserve", **backup)
+    with pytest.raises(auth.Problem, match="BACKUP_REQUIRED"):
+        run("preview", job=fetched["job"], note=NOTE)
+    assert snapshot(vault) == before
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "backup")
+    fetched = run("preserve", **backup)
+    original = fetched["video"]["original"]
+    assert (vault / original).read_bytes() == raw
+    assert run("preserve", **backup)["video"]["original"] == original
+    assert snapshot(vault) == {**before, original: raw}
+    before = snapshot(vault)
+    if not attachment:
+        assert fetched["status"] == "needs_topic"
+        assert not fetched["video"]["cues"]
+        with pytest.raises(auth.Problem, match="NO_VIDEO_EVIDENCE"):
+            run("preview", job=fetched["job"], note=NOTE)
+    else:
+        assert fetched["status"] == "needs_analysis"
+    note = NOTE if attachment else {"topics": {"flood": "主人指定的研究资料"}}
+    preview = run("preview", job=fetched["job"], note=note)
+    assert "bilibili" not in preview["markdown"]
+    assert ("00:45" if attachment else "待解读") in preview["markdown"]
+    assert snapshot(vault) == before
+    assert all(
+        raw not in data and str(path).encode() not in data
+        for data in snapshot(home / "state").values()
+    )
+    with pytest.raises(auth.Problem, match="CONFIRMATION_REQUIRED"):
+        run("commit", confirmation=preview["confirmation"], choice=1)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "second")
+    saved = run("commit", confirmation=preview["confirmation"], choice=1)
+    assert saved["topic"] == "flood"
+    assert saved["status"] == "saved"
+    files = snapshot(vault)
+    assert [name for name, data in files.items() if raw in data] == [original]
+    assert original in files[saved["source"]].decode()
+    assert saved["original"] == original
+    assert all(str(path).encode() not in data for data in files.values())
+    assert path.read_bytes() == raw
+    assert b"video:" + expected.encode() in files[saved["source"]]
+    assert "local" in files[saved["source"]].decode()
+    assert ("雷达降雨" if attachment else "待解读") in files[
+        saved["interpretation"]
+    ].decode()
+    assert saved["source"] in files[saved["index"]].decode()
+    assert expected in [x.value for x in load_refs(vault / "学习/山洪/refs.toml")[0]]
+    renamed = path.rename(folder / "renamed.mp4")
+    assert run("fetch", path=str(renamed))["status"] == "already_saved"
+    (vault / original).write_bytes(b"corrupt")
+    with pytest.raises(auth.Problem, match="ORIGINAL_CONFLICT"):
+        run("fetch", path=str(renamed))
+    (vault / original).write_bytes(raw)
+    renamed.unlink()
+    assert run("read", video_id=expected)["markdown"] == files[saved["source"]].decode()
+    assert cli.build(vault, topic="flood")["ok"] and snapshot(vault) == files
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_local_video_rejects_unsafe_paths_and_heavy_modes(setup):
+    run, vault, drive = setup
+    home = Path(auth.PROFILE_HOME)
+    folder = home / "cache/documents"
+    folder.mkdir(parents=True)
+    good = folder / "test.mp4"
+    good.write_bytes(b"\x00\x00\x00\x18ftypisom" * 100)
+    bad = folder / "not-video.mp4"
+    bad.write_bytes(b"invalid")
+    forbidden = home / "secret.mp4"
+    forbidden.write_bytes(good.read_bytes())
+    link = folder / "link.mp4"
+    link.symlink_to(forbidden)
+    for value in (
+        bad,
+        forbidden,
+        link,
+        folder,
+        folder / ".." / "documents" / good.name,
+        "relative.mp4",
+        "file:///etc/passwd",
+    ):
+        with pytest.raises(auth.Problem, match="INVALID_LOCAL_VIDEO"):
+            run("fetch", path=str(value))
+    for params in (
+        {"frames": True},
+        {"transcribe": True},
+        {"url": BV},
+        {"upload": True},
+    ):
+        with pytest.raises(auth.Problem, match="INVALID_REQUEST"):
+            run("fetch", path=str(good), **params)
+    for flag in ("frames", "transcribe"):
+        with pytest.raises(auth.Problem, match="LOCAL_PROCESSING_DISABLED"):
+            run("fetch", url=BV, **{flag: True})
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_cloud_video_explicit_consent_and_visual_citations(setup, monkeypatch):
+    from hydrolitagent.daoyuan import cloud_video
+
+    run, vault, _ = setup
+    clip = Path(auth.PROFILE_HOME) / "cache/videos/clip.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"0000ftypisom" * 50)
+    before = snapshot(vault)
+    monkeypatch.setenv("VIDEO_NOTES_CLOUD", "on")
+    monkeypatch.setenv(
+        "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    monkeypatch.delenv("DASHSCOPE_API_HOST", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    a = run("fetch", path=str(clip), request_cloud=True)
+    assert a["cloud"] == "CLOUD_NOT_CONFIGURED"
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test")
+    a = run("fetch", path=str(clip), request_cloud=True)
+    assert "cloud_confirmation" not in a
+    args = {"job": a["job"], "cloud_confirmation": "wrong", "path": str(clip)}
+    calls = []
+
+    def analyze(stream, size, suffix):
+        calls.append(size)
+        return [{"start": 5, "end": 10, "text": "画面显示雷达反射率与地面观测对比。"}]
+
+    monkeypatch.setattr(cloud_video, "analyze", analyze)
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run("analyze", **args)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "cloud_reply")
+    backup = run(
+        "preserve",
+        job=a["job"],
+        path=str(clip),
+        backup_confirmation=a["backup_confirmation"],
+    )
+    args["cloud_confirmation"] = backup["cloud_confirmation"]
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run("analyze", **args)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "analyze_reply")
+    before = snapshot(vault)
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run("analyze", **dict(args, cloud_confirmation="wrong"))
+    other = clip.with_name("changed.mp4")
+    other.write_bytes(clip.read_bytes())
+    with pytest.raises(auth.Problem, match="LOCAL_VIDEO_CHANGED"):
+        run("analyze", **dict(args, path=str(other)))
+    assert not calls
+    got = run("analyze", **args)
+    assert got["video"]["visual_only"] and got["video"]["cues"][0]["start"] == 5
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run("analyze", **args)
+    assert calls == [clip.stat().st_size]
+    preview = run(
+        "preview", job=a["job"], note=dict(NOTE, chapters=NOTE["chapters"][:1])
+    )
+    assert (
+        "云端画面描述" in preview["markdown"] and "原文片段" not in preview["markdown"]
+    )
+    assert snapshot(vault) == before
+    run("cancel", job=a["job"])
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "other-request")
+    second = run("fetch", path=str(clip), request_cloud=True)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "other-backup")
+    b = run(
+        "preserve",
+        job=second["job"],
+        path=str(clip),
+        backup_confirmation=second["backup_confirmation"],
+    )
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "analyze_reply")
+    with pytest.raises(auth.Problem, match="CLOUD_CONFIRMATION_REQUIRED"):
+        run(
+            "analyze",
+            job=second["job"],
+            path=str(clip),
+            cloud_confirmation=b["cloud_confirmation"],
+        )
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "prior-commit")
+    state = Path(auth.PROFILE_HOME) / "state"
+    prior = workflow.load(state / (second["job"] + ".json"))
+    workflow.save(
+        state / "00000000000000000000.json",
+        {
+            "scope": prior["scope"],
+            "created": prior["created"],
+            "reply": "prior-commit",
+            "confirmation": "previous-confirmation",
+        },
+    )
+    with pytest.raises(auth.Problem, match="CONFIRMATION_REQUIRED"):
+        run(
+            "analyze",
+            job=second["job"],
+            path=str(clip),
+            cloud_confirmation=b["cloud_confirmation"],
+        )
+    assert len(calls) == 1
+
+
+def test_storage_guard_stops_before_checkout(setup, monkeypatch):
+    run, vault, drive = setup
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: type("Usage", (), {"free": 1000})
+    )
+    monkeypatch.setattr(drive, "checkout", lambda *a: pytest.fail("unexpected staging"))
+    with pytest.raises(auth.Problem, match="LOW_DISK_SPACE"):
+        run("fetch", path="/not/opened.mp4")
+    assert run("pending")["status"] == "clear"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_sparse_video_reads_only_bounded_samples(tmp_path, monkeypatch):
+    import tracemalloc
+    from hydrolitagent.daoyuan import local_video
+
+    home = tmp_path.resolve()
+    monkeypatch.setattr(auth, "PROFILE_HOME", str(home))
+    clip = home / "videos/movie.mp4"
+    clip.parent.mkdir()
+    with clip.open("wb") as stream:
+        stream.write(b"0000ftypisom")
+        stream.truncate(3 * 1024**3)
+    tracemalloc.start()
+    try:
+        video, stamp = local_video.inspect({"path": str(clip)})
+        assert tracemalloc.get_traced_memory()[1] < 1024**2
+    finally:
+        tracemalloc.stop()
+    assert video["bytes"] == 3 * 1024**3 and stamp
+    assert list(clip.parent.iterdir()) == [clip]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_original_conflict_cannot_overwrite_or_publish(setup, monkeypatch):
+    run, vault, _ = setup
+    clip = Path(auth.PROFILE_HOME) / "videos/meeting.mp4"
+    clip.parent.mkdir()
+    clip.write_bytes(b"0000ftypisom" * 50)
+    a = run("fetch", path=str(clip))
+    dest = vault / a["backup_target"]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"other file")
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "confirm")
+    args = {
+        "job": a["job"],
+        "path": str(clip),
+        "backup_confirmation": a["backup_confirmation"],
+    }
+    before = snapshot(vault)
+    with pytest.raises(auth.Problem, match="ORIGINAL_CONFLICT"):
+        run("preserve", **args)
+    assert snapshot(vault) == before
+    dest.unlink()
+    run("preserve", **args)
+    preview = run("preview", job=a["job"], note={"topics": {"flood": "指定材料"}})
+    dest.write_bytes(b"corrupted after preview")
+    before = snapshot(vault)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "write")
+    with pytest.raises(auth.Problem, match="ORIGINAL_CONFLICT"):
+        run("commit", confirmation=preview["confirmation"], choice=1)
+    assert snapshot(vault) == before and run("pending")["status"] == "clear"
+
+
+@pytest.mark.parametrize("size", [12, 4 * 1024**2 + 1, 9 * 1024**2])
+def test_pc_fingerprint_format(size):
+    import hashlib
+    import io
+    from hydrolitagent.literature.video_notes import local
+
+    raw = (b"abcdefgh" * (size // 8 + 1))[:size]
+    sample = raw[: local.CHUNK] + (
+        raw[-local.CHUNK :] if size > 2 * local.CHUNK else b""
+    )
+    assert (
+        local.fingerprint_stream(io.BytesIO(raw), size)
+        == "local-" + hashlib.sha1(str(size).encode() + sample).hexdigest()[:10]
+    )
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux gateway file descriptors")
+def test_visual_and_subtitles_archive_then_add_second_topic(setup, monkeypatch):
+    from hydrolitagent.daoyuan import cloud_video
+
+    run, vault, _ = setup
+    path = Path(auth.PROFILE_HOME) / "cache/documents/doc_aaaaaaaaaaaa_水情.mp4"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"0000ftypisom" * 100)
+    monkeypatch.setenv("VIDEO_NOTES_CLOUD", "auto")
+    monkeypatch.setattr(
+        cloud_video,
+        "analyze",
+        lambda *a: [{"start": 15, "end": 23, "text": "图中显示水文观测断面分布。"}],
+    )
+    for idx, topic in enumerate(("flood", "rain")):
+
+        def message(action):
+            monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", str(idx) + action)
+
+        message("fetch")
+        a = run(
+            "fetch",
+            path=str(path),
+            additional=bool(idx),
+            subtitles=SRT,
+            request_cloud=True,
+        )
+        message("backup")
+        b = run(
+            "preserve",
+            job=a["job"],
+            path=str(path),
+            backup_confirmation=a["backup_confirmation"],
+        )
+        message("vision")
+        evidence = run(
+            "analyze",
+            job=a["job"],
+            path=str(path),
+            cloud_confirmation=b["cloud_confirmation"],
+        )
+        assert [c["start"] for c in evidence["video"]["cues"]] == [0, 15, 45]
+        note = dict(NOTE, topics={topic: NOTE["topics"][topic]})
+        preview = run("preview", job=a["job"], note=note)
+        message("commit")
+        result = run("commit", confirmation=preview["confirmation"], choice=1)
+        full = (vault / result["source"]).read_text(encoding="utf8")
+        assert "云端画面描述" in full and "原文片段" in full
+        assert (vault / result["original"]).read_bytes() == path.read_bytes()
+        assert result["source"] in (vault / result["index"]).read_text(encoding="utf8")
+    assert len(list((vault / "sources/videos").glob("*.md"))) == 1
+    assert (vault / "log.md").read_text(encoding="utf8").count("视频入库") == 1

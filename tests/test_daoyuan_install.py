@@ -430,3 +430,120 @@ def test_bootstrap_upgrade_app(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subprocess, "call", execute)
     assert install.main() == 0
+
+
+def test_upgrade_video_updates_only_factory_video_skill(tmp_path, monkeypatch):
+    from scripts.hermes_video_preflight import Problem
+    from hydrolitagent.daoyuan import entry
+
+    home = tmp_path.resolve()
+    root = home / "mylibrary-video"
+    (root / "state").mkdir(parents=True)
+    (root / "state/job.json").write_bytes(b"saved")
+    (root / "settings.json").write_bytes(b"{}")
+    (root / "yt_dlp.whl").write_bytes(b"wheel")
+    monkeypatch.setattr(media, "WHEEL_SHA", hashlib.sha256(b"wheel").hexdigest())
+    app = home / "new.zip"
+    data = source(home)
+    install.build(data, app, install.digest(install.sources(data)))
+    monkeypatch.setattr(sys, "argv", [str(app)])
+    old = root / "app.zip"
+    video = home / "skills/mylibrary-video/SKILL.md"
+    manage = home / "skills/mylibrary-topic-manage/SKILL.md"
+    for p in [video, manage]:
+        p.parent.mkdir(parents=True)
+    manage.write_bytes(b"custom")
+    digest = hashlib.sha256(b"custom").hexdigest()
+    with ZipFile(app) as bundle, ZipFile(old, "w") as prior:
+        prior.writestr("SKILL.md", b"old factory")
+        prior.writestr(entry.MANAGE_TEMPLATE, bundle.read(entry.MANAGE_TEMPLATE))
+        expected = bundle.read("SKILL.md")
+    prior_bytes = old.read_bytes()
+    monkeypatch.setattr(
+        entry, "PREVIOUS_KEEP_APP", hashlib.sha256(prior_bytes).hexdigest()
+    )
+    monkeypatch.setattr(
+        entry, "PREVIOUS_VIDEO_SKILL", hashlib.sha256(b"old factory").hexdigest()
+    )
+    video.write_bytes(b"locally modified")
+    with pytest.raises(Problem, match="SKILL_CONFLICT"):
+        entry.upgrade_app(home, root, {}, digest, update_video=True)
+    assert old.read_bytes() == prior_bytes
+    video.write_bytes(b"old factory")
+    with pytest.raises(Problem, match="SKILL_CONFLICT"):
+        entry.upgrade_app(home, root, {}, digest)
+    for _ in range(2):
+        assert (
+            entry.upgrade_app(home, root, {}, digest, update_video=True)["next"]
+            == "/reload-skills"
+        )
+        assert video.read_bytes() == expected and old.read_bytes() == app.read_bytes()
+        assert manage.read_bytes() == b"custom"
+        assert (root / "state/job.json").read_bytes() == b"saved"
+
+
+def test_host_tool_pins_app_limits_operation_and_keeps_profile_separate(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+    import runpy
+    from types import SimpleNamespace
+
+    home = tmp_path.resolve()
+    app = home / "mylibrary-video/app.zip"
+    app.parent.mkdir()
+    data = source(home)
+    install.build(data, app, install.digest(install.sources(data)))
+    target = home / "plugins/mylibrary-vision"
+    entry.install_vision(home, app)
+    entry.install_vision(home, app)
+    mod = runpy.run_path(str(target / "__init__.py"))
+    session = {
+        "HERMES_SESSION_PLATFORM": "feishu",
+        "HERMES_SESSION_PROFILE": "daoyuan",
+        "HERMES_SESSION_CHAT_TYPE": "dm",
+        "HERMES_SESSION_MESSAGE_ID": "r",
+        "HERMES_SESSION_CHAT_ID": "c",
+        "HERMES_SESSION_USER_ID": "tester",
+    }
+    monkeypatch.setitem(
+        sys.modules,
+        "gateway.session_context",
+        SimpleNamespace(get_session_env=lambda name: session.get(name, "")),
+    )
+    monkeypatch.setitem(
+        sys.modules, "hermes_constants", SimpleNamespace(get_hermes_home=lambda: home)
+    )
+    monkeypatch.setenv("HERMES_PROFILE", "daoyuan")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fake-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "other-secret")
+    tools = {}
+    mod["register"](SimpleNamespace(register_tool=lambda **kw: tools.update(kw)))
+    assert tools["name"] == "mylibrary_analyze_video"
+    args = {"job": "a" * 20, "path": "/fake/video.mp4", "cloud_confirmation": "a" * 32}
+    calls = []
+
+    def execute(command, **kwargs):
+        assert command[1:3] == ["-I", "-S"] and command[-1] == "analyze"
+        assert Path(command[3]).read_bytes() == app.read_bytes()
+        assert "other-secret" not in repr(kwargs) and "fake-key" not in str(command)
+        assert json.loads(kwargs["input"]) == args
+        calls.append(True)
+        return SimpleNamespace(stdout=b'{"ok":true}', returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", execute)
+    call = tools["handler"]
+    assert json.loads(call(args))["ok"]
+    session["HERMES_SESSION_PROFILE"] = "other"
+    assert not json.loads(call(args))["ok"]
+    session["HERMES_SESSION_PROFILE"] = "daoyuan"
+    original = app.read_bytes()
+    app.write_bytes(b"changed")
+    assert not json.loads(call(args))["ok"]
+    assert len(calls) == 1
+    (target / "plugin.yaml").write_bytes(b"user edit")
+    app.write_bytes(original)
+    with pytest.raises(Problem, match="PLUGIN_CONFLICT"):
+        entry.install_vision(home, app)
