@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -23,6 +24,13 @@ def session(hermes: bool) -> tuple[str, str]:
         raise TopicsError("SESSION_REQUIRED", "需要由 Hermes 网关注入消息与私聊身份")
     if env["CHAT_TYPE"] != "dm":
         raise TopicsError("PRIVATE_CHAT_REQUIRED", "仅限私聊")
+    if (os.environ.get("HERMES_PROFILE") != "daoyuan"
+            or env["PROFILE"] not in ("", "daoyuan")
+            or Path(os.getenv("HERMES_HOME", "")).parts[-3:] != ("data", "profiles", "daoyuan")
+            or env["PLATFORM"] != "feishu"):
+        raise TopicsError("DAOYUAN_REQUIRED", "请使用道元飞书私聊")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", env["USER_ID"]):
+        raise TopicsError("OWNER_REQUIRED", "未授权的采集用户")
     if os.environ.get("HYDROLITAGENT_CAPTURE_OWNER") != env["PLATFORM"] + ":" + env["USER_ID"]:
         raise TopicsError("OWNER_REQUIRED", "未授权的采集用户")
     message = env.pop("MESSAGE_ID")

@@ -16,6 +16,7 @@ def phone(tmp_path):
     env = dict(os.environ, HYDROLITAGENT_TOPICS_VAULT=str(root),
                HYDROLITAGENT_CAPTURE_STATE=str(tmp_path / "state"),
                HYDROLITAGENT_CAPTURE_OWNER="feishu:tester",
+               HERMES_HOME="/opt/data/profiles/daoyuan", HERMES_PROFILE="daoyuan",
                HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_PLATFORM="feishu",
                HERMES_SESSION_USER_ID="tester", HERMES_SESSION_CHAT_ID="test-dm",
                HERMES_SESSION_MESSAGE_ID="first", PYTHONUTF8="1")
@@ -81,15 +82,16 @@ def test_hermes_skill_and_compose_overlay():
     import yaml
 
     root = Path(__file__).resolve().parents[1]
-    skill = root / "skills/mylibrary-capture/SKILL.md"
+    assert not (root / "skills/mylibrary-capture").exists()
+    skill = root / "integrations/daoyuan/mylibrary-capture/SKILL.md"
     front = yaml.safe_load(skill.read_text(encoding="utf-8").split("---")[1])
     assert front["name"] == "mylibrary-capture"
     overlay = root / "docker/compose.hermes-capture.yml"
     cfg = yaml.safe_load(overlay.read_text(encoding="utf-8"))
-    assert set(cfg["services"]) == {"hermes"}
-    service = cfg["services"]["hermes"]
+    assert set(cfg["services"]) == {"hermes-daoyuan"}
+    service = cfg["services"]["hermes-daoyuan"]
     assert "HYDROLITAGENT_CAPTURE_REMOTE" not in service["environment"]
     assert all(v["read_only"] and not v["bind"]["create_host_path"] for v in service["volumes"])
     assert {v["target"] for v in service["volumes"]} == {
-        "/opt/mylibrary-mobile/hydrolitagent", "/opt/mylibrary-skills/mylibrary-capture"
+        "/opt/mylibrary-mobile/hydrolitagent", "/opt/data/profiles/daoyuan/skills/mylibrary-capture"
     }

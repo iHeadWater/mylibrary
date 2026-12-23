@@ -15,6 +15,9 @@ from hydrolitagent.topics.config import load_refs
 def vault(tmp_path, monkeypatch, capsys):
     root = tmp_path / "vault"
     root.mkdir()
+    monkeypatch.setenv("HERMES_HOME", "/opt/data/profiles/daoyuan")
+    monkeypatch.setenv("HERMES_PROFILE", "daoyuan")
+    monkeypatch.setenv("HERMES_SESSION_PROFILE", "daoyuan")
     monkeypatch.setenv("HYDROLITAGENT_CAPTURE_STATE", str(tmp_path / "private"))
     monkeypatch.setenv("HYDROLITAGENT_CAPTURE_OWNER", "feishu:owner")
     monkeypatch.delenv("HYDROLITAGENT_CAPTURE_AUTO_EXACT", raising=False)
@@ -323,3 +326,8 @@ def test_hash_route_is_not_a_section_anchor():
     assert source_id(root + "#/article/1") != source_id(root + "#/article/2")
     assert source_id(root + "#!/a") != source_id(root + "#!/b")
     assert source_id(root + "#section") == source_id(root)
+
+@pytest.mark.parametrize("field", ["HERMES_PROFILE", "HERMES_SESSION_PROFILE", "HERMES_HOME"])
+def test_wrong_hermes_profile_rejected_before_capture(run, monkeypatch, field):
+    monkeypatch.setenv(field, "/opt/data" if field == "HERMES_HOME" else "default")
+    run("doctor", {}, error="DAOYUAN_REQUIRED")
