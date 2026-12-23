@@ -24,14 +24,16 @@ CATALOG = {"schema_version": 1, "topics": [ENTRY]}
 @pytest.fixture
 def dm(tmp_path):
     return dict(
-        HERMES_HOME="/opt/data",
+        HERMES_HOME="/opt/data/profiles/daoyuan",
+        HERMES_PROFILE="daoyuan",
         HERMES_SESSION_PLATFORM="feishu",
         HERMES_SESSION_CHAT_TYPE="dm",
-        HERMES_SESSION_PROFILE="default",
+        HERMES_SESSION_PROFILE="daoyuan",
         HERMES_SESSION_USER_ID="ou_private",
         HERMES_SESSION_CHAT_ID="test-chat",
         HERMES_SESSION_MESSAGE_ID="message",
-        LARK_USER_OPEN_ID="ou_private",
+        LARK_USER_OPEN_ID="ou_default",
+        HYDROLITAGENT_CAPTURE_OWNER="feishu:ou_private",
         PATH=os.environ.get("PATH", ""),
         HOME=str(tmp_path),
         RCLONE_CONFIG=str(tmp_path / "rclone.conf"),
@@ -85,7 +87,12 @@ def test_no_drive_implicit_or_paid_calls(dm):
         ("HERMES_HOME", "/opt/data/profiles/coder"),
         ("HERMES_SESSION_MESSAGE_ID", ""),
         ("HERMES_SESSION_USER_ID", "stranger"),
-        ("LARK_USER_OPEN_ID", ""),
+        ("HERMES_HOME", "/opt/data"),
+        ("HERMES_PROFILE", "default"),
+        ("HERMES_PROFILE", ""),
+        ("HERMES_SESSION_PROFILE", "default"),
+        ("HYDROLITAGENT_CAPTURE_OWNER", ""),
+        ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:ou_private,ou_second"),
         ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:another"),
     ],
 )
@@ -309,3 +316,25 @@ def test_unreadable_module_path_does_not_leak(dm, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert not captured.err and "never-print" not in captured.out
     assert json.loads(captured.out)["error"] == "MODULE_PROBE_FAILED"
+
+
+def test_no_default_lark_fallback(dm):
+    dm.update(LARK_USER_OPEN_ID="ou_private", HYDROLITAGENT_CAPTURE_OWNER="")
+    assert invoke(dm, ok=False)["error"] == "OWNER_DM_REQUIRED"
+
+
+def test_default_gateway_cannot_read_even_with_matching_owner(dm):
+    dm.update(
+        HERMES_HOME="/opt/data",
+        HERMES_SESSION_PROFILE="default",
+        HERMES_PROFILE="default",
+        LARK_USER_OPEN_ID="ou_private",
+    )
+    assert invoke(dm, "--drive", "gdrive:Vault", ok=False) == dict(
+        ok=False, error="OWNER_DM_REQUIRED"
+    )
+
+
+def test_dedicated_bot_without_route(dm):
+    dm["HERMES_SESSION_PROFILE"] = ""
+    assert invoke(dm)["drive"]["status"] == "not_selected"

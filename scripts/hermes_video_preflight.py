@@ -1,4 +1,4 @@
-"""Read-only preflight for MyOpenClaw's default Hermes. Python 3.12+, no dependencies.
+"""Read-only preflight for MyOpenClaw's dedicated Daoyuan bot. Python 3.12+, no dependencies.
 
 Check the terminal's capabilities, not the parent gateway's credentials. Never
 probe a paid endpoint, read note bodies, enumerate remote roots or write a vault.
@@ -32,17 +32,14 @@ def require_owner():
     get = os.environ.get
     user = get("HERMES_SESSION_USER_ID", "")
     owner = get("HYDROLITAGENT_CAPTURE_OWNER", "")
-    if not owner:
-        uid = get("LARK_USER_OPEN_ID", "")
-        if re.fullmatch(r"ou_[a-zA-Z0-9_-]+", uid):
-            owner = "feishu:" + uid
     if not (
-        user
+        re.fullmatch(r"[A-Za-z0-9_-]+", user)
         and owner == "feishu:" + user
         and get("HERMES_SESSION_PLATFORM") == "feishu"
         and get("HERMES_SESSION_CHAT_TYPE") == "dm"
-        and get("HERMES_HOME") == "/opt/data"
-        and get("HERMES_SESSION_PROFILE", "") in ("", "default")
+        and get("HERMES_HOME") == "/opt/data/profiles/daoyuan"
+        and get("HERMES_PROFILE") == "daoyuan"
+        and get("HERMES_SESSION_PROFILE", "") in ("", "daoyuan")
         and get("HERMES_SESSION_MESSAGE_ID")
         and get("HERMES_SESSION_CHAT_ID")
     ):
