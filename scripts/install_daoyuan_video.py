@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "c1a040516e66381a2a80b494340c4448dfdd4656"
-EXPECTED = "d5c11330a8940222064be2f603d586290e2ab9cd38072da0d49490ba6fb3adbf"
+REVISION = "f006c32ead3af90228da5d4209a216f0bea6030f"
+EXPECTED = "ad888fd320e013bd53ff22725c11361d8c59f67675498beb1b4a4418e7b8603f"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
@@ -42,7 +42,7 @@ MEMBERS = (
     ),
     *(
         f"hydrolitagent/literature/video_notes/{name}.py"
-        for name in ("__init__", "naming", "subs", "local")
+        for name in ("__init__", "naming", "subs", "local", "online")
     ),
     *(
         f"hydrolitagent/topics/{name}.py"
