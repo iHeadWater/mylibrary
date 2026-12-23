@@ -339,7 +339,8 @@ def test_single_user_gateway_install_and_revocation(routed, monkeypatch):
         "FEISHU_ALLOWED_USERS=other",
         "FEISHU_ALLOWED_USERS=ou_tester\nFEISHU_ALLOWED_USERS=ou_tester",
         'TEXT="x\nFEISHU_ALLOWED_USERS=ou_tester\nend"',
-        "FEISHU_ALLOWED_USERS=ou_tester\n" + "#" * 131072,
+        # pytest copies parameter IDs into PYTEST_CURRENT_TEST on Windows.
+        pytest.param("FEISHU_ALLOWED_USERS=ou_tester\n" + "#" * 131072, id="oversized"),
         "FEISHU_ALLOWED_USERS=ou_tester\nHYDROLITAGENT_CAPTURE_OWNER=feishu:other",
     ],
 )
