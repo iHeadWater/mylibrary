@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "f006c32ead3af90228da5d4209a216f0bea6030f"
-EXPECTED = "ad888fd320e013bd53ff22725c11361d8c59f67675498beb1b4a4418e7b8603f"
+REVISION = "4136a5ade3fa82b03ff0b9a867eb04a701d430e5"
+EXPECTED = "fc1b15ba3cb05621ab0f319d954c9542f64990dfcd3fe6b5b280694c368d9b4f"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
@@ -36,6 +36,9 @@ MEMBERS = (
             "cloud_video",
             "notes",
             "workflow",
+            "contract",
+            "remote",
+            "delivery",
             "creation",
             "query",
         )
@@ -146,7 +149,14 @@ def main():
         "install-vision",
     )
     upgrading = (
-        len(sys.argv) == 7
+        (
+            len(sys.argv) == 7
+            or (
+                len(sys.argv) == 9
+                and sys.argv[1] == "upgrade-video"
+                and sys.argv[7] == "--reviewed-video-sha256"
+            )
+        )
         and sys.argv[1] in ("upgrade-app", "upgrade-video")
         and sys.argv[5] == "--keep-manage-sha256"
     )
