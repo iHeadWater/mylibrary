@@ -274,3 +274,105 @@ def test_no_cross_app_fallback(run):
     env.update(HYDROLITAGENT_CAPTURE_OWNER="", LARK_USER_OPEN_ID="ou_tester")
     assert call("install", ok=False)["error"] == "OWNER_NOT_CONFIGURED"
     assert not list(home.iterdir())
+
+
+@pytest.fixture
+def routed(online, monkeypatch):
+    # Point only the isolated copy at a synthetic MyOpenClaw profile.
+    monkeypatch.setattr(phone, "PROFILE_HOME", str(online), raising=False)
+    monkeypatch.delenv("HERMES_PROFILE")
+    monkeypatch.delenv("HYDROLITAGENT_CAPTURE_OWNER")
+    monkeypatch.delenv("FEISHU_ALLOWED_USERS", raising=False)
+    installer = online / "installer.py"
+    installer.write_text(
+        Path(phone.__file__)
+        .read_text(encoding="utf8")
+        .replace('"/opt/data/profiles/daoyuan"', repr(str(online))),
+        encoding="utf8",
+    )
+    monkeypatch.setattr(phone, "__file__", str(installer))
+    (online / ".env").write_text(
+        '# profile\nOTHER=never-print\nFEISHU_ALLOWED_USERS="ou_tester"\n'
+    )
+    return online
+
+
+def test_single_user_gateway_install_and_revocation(routed, monkeypatch):
+    original = (routed / ".env").read_bytes()
+    data = archive()
+    monkeypatch.setattr(phone, "download", lambda: data)
+    monkeypatch.setattr(phone, "EXPECTED", phone.digest(phone.read_sources(data)))
+    env = os.environ.copy()
+    assert phone.install() == 0
+    assert (routed / ".env").read_bytes() == original
+    app = routed / "mylibrary-phone-test/app.zip"
+
+    def doctor():
+        ret = subprocess.run(
+            [sys.executable, "-I", "-S", str(app), "capture", "doctor", "--json"],
+            env=env,
+            check=False,
+            capture_output=True,
+            encoding="utf8",
+        )
+        assert "ou_tester" not in ret.stdout + ret.stderr
+        assert "never-print" not in ret.stdout + ret.stderr
+        return json.loads(ret.stdout)
+
+    assert doctor()["ok"]
+    (routed / ".env").write_text("FEISHU_ALLOWED_USERS=someone_else\n")
+    assert doctor()["error"] == "OWNER_MISMATCH"
+    (routed / ".env").unlink()
+    assert doctor()["error"] == "OWNER_NOT_CONFIGURED"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "export\tFEISHU_ALLOWED_USERS=ou_tester",
+        "FEISHU_ALLOWED_USERS=ou_tester\n#x\rFEISHU_ALLOWED_USERS=other",
+        "FEISHU_ALLOWED_USERS=ou_tester\nOTHER=X\u2028FEISHU_ALLOWED_USERS=other",
+        "FEISHU_ALLOWED_USERS=*",
+        "FEISHU_ALLOWED_USERS=ou_tester,other",
+        "FEISHU_ALLOWED_USERS=ou_tester\nexport FEISHU_ALLOWED_USERS=other",
+        "FEISHU_ALLOWED_USERS=\u0024USER",
+        "FEISHU_ALLOWED_USERS=other",
+        "FEISHU_ALLOWED_USERS=ou_tester\nFEISHU_ALLOWED_USERS=ou_tester",
+        'TEXT="x\nFEISHU_ALLOWED_USERS=ou_tester\nend"',
+        "FEISHU_ALLOWED_USERS=ou_tester\n" + "#" * 131072,
+        "FEISHU_ALLOWED_USERS=ou_tester\nHYDROLITAGENT_CAPTURE_OWNER=feishu:other",
+    ],
+)
+def test_ambiguous_profile_refused_before_download(routed, line, monkeypatch):
+    (routed / ".env").write_text(line, encoding="utf8")
+    monkeypatch.setattr(phone, "download", lambda: pytest.fail("unauthorized"))
+    with pytest.raises(SystemExit):
+        phone.install()
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("HERMES_SESSION_PROFILE", ""),
+        ("HERMES_PROFILE", "default"),
+        ("HERMES_SESSION_CHAT_TYPE", "group"),
+        ("HERMES_SESSION_USER_ID", "other"),
+        ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:other"),
+        ("HYDROLITAGENT_CAPTURE_OWNER", ""),
+        ("FEISHU_ALLOWED_USERS", "other"),
+        ("HERMES_HOME", "/opt/data"),
+    ],
+)
+def test_no_override_from_profile(routed, monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    with pytest.raises(SystemExit):
+        phone.context()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux symlink guard")
+def test_linked_profile_file_refused(routed):
+    path = routed / ".env"
+    path.rename(routed / "other")
+    path.symlink_to(routed / "other")
+    with pytest.raises(SystemExit):
+        phone.context()
