@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -24,18 +25,71 @@ def read_settings(root):
     return json.loads(path.read_bytes())
 
 
+# Only replace the previously published Linux video bundle and skill.
+OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6b"
+OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
+
+
+def replace_file(path, data, expected):
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "new"
+        staged.write_bytes(data)
+        if (
+            path.resolve() != path
+            or not path.is_file()
+            or path.read_bytes() != expected
+        ):
+            raise Problem("INSTALL_CONFLICT")
+        os.replace(staged, path)
+
+
+def install_skill(target, data, previous):
+    if previous is not None:
+        replace_file(target, data, previous)
+        return
+    if target.resolve() != target or target.parent.exists():
+        raise Problem("SKILL_CONFLICT")
+    skills = target.parent.parent
+    skills.mkdir(exist_ok=True)
+    # Publish the entire new directory so an interruption cannot leave it empty.
+    with tempfile.TemporaryDirectory(dir=skills) as tmp:
+        staged = Path(tmp) / "skill"
+        staged.mkdir()
+        (staged / "SKILL.md").write_bytes(data)
+        try:
+            staged.rename(target.parent)
+        except OSError:
+            raise Problem("SKILL_CONFLICT") from None
+
+
 def install(home, root, settings, *, topics):
     if not topics:
         from . import media
     app = Path(sys.argv[0]).resolve()
     with ZipFile(app) as archive:
-        skill = archive.read("SKILL.md")
-    target = home / "skills" / root.name / "SKILL.md"
-    if target.resolve() != target or (
-        target.parent.exists()
-        and (not target.is_file() or target.read_bytes() != skill or not root.exists())
-    ):
-        raise Problem("SKILL_CONFLICT")
+        skills = {root.name: archive.read("SKILL.md")}
+        if not topics:
+            skills["mylibrary-topic-manage"] = archive.read(
+                "integrations/daoyuan/mylibrary-topic-manage/SKILL.md"
+            )
+    updates = {}
+    for name, data in skills.items():
+        target = home / "skills" / name / "SKILL.md"
+        if target.resolve() != target or (
+            target.parent.exists() and (not target.is_file() or not root.exists())
+        ):
+            raise Problem("SKILL_CONFLICT")
+        previous = None
+        if target.exists():
+            previous = target.read_bytes()
+            if previous == data:
+                continue
+            if (
+                name != "mylibrary-video"
+                or hashlib.sha256(previous).hexdigest() != OLD_VIDEO_SKILL
+            ):
+                raise Problem("SKILL_CONFLICT")
+        updates[target] = (data, previous)
     if root.exists():
         for name in ("app.zip", "settings.json", "yt_dlp.whl", "state"):
             if (root / name).is_symlink():
@@ -43,7 +97,7 @@ def install(home, root, settings, *, topics):
         if (
             read_settings(root) != settings
             or (not topics and not (root / "state").is_dir())
-            or (root / "app.zip").read_bytes() != app.read_bytes()
+            or not (root / "app.zip").is_file()
             or (
                 not topics
                 and hashlib.sha256((root / "yt_dlp.whl").read_bytes()).hexdigest()
@@ -51,6 +105,15 @@ def install(home, root, settings, *, topics):
             )
         ):
             raise Problem("INSTALL_CONFLICT")
+        current = (root / "app.zip").read_bytes()
+        if current != app.read_bytes():
+            if topics or hashlib.sha256(current).hexdigest() != OLD_VIDEO_APP:
+                raise Problem("INSTALL_CONFLICT")
+            if (root / "state" / "lock").is_symlink():
+                raise Problem("UNSAFE_PATH")
+            with closing(sqlite3.connect(root / "state" / "lock", timeout=1)) as lock:
+                lock.execute("BEGIN IMMEDIATE")
+                replace_file(root / "app.zip", app.read_bytes(), current)
     else:
         with tempfile.TemporaryDirectory(dir=home) as tmp:
             folder = Path(tmp) / "deployment"
@@ -68,10 +131,8 @@ def install(home, root, settings, *, topics):
                 (folder / "yt_dlp.whl").write_bytes(wheel)
             (folder / "settings.json").write_text(json.dumps(settings), encoding="utf8")
             folder.rename(root)
-    if not target.exists():
-        target.parent.mkdir(exist_ok=True, parents=True)
-        with target.open("xb") as f:
-            f.write(skill)
+    for target, (data, previous) in updates.items():
+        install_skill(target, data, previous)
 
 
 def dispatch(args, *, topics=False):
@@ -108,6 +169,8 @@ def dispatch(args, *, topics=False):
         query.PARAMS
         if topics
         else (
+            "create",
+            "pending",
             "fetch",
             "preview",
             "cues",

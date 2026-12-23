@@ -512,7 +512,12 @@ def _vault_rel(vault_root: Path, target: Path) -> str:
         ) from exc
 
 
-def _index_template(slug: str, title: str, generated: Path, topic_dir: Path) -> str:
+def _index_template(
+    slug: str, title: str, generated: Path, topic_dir: Path,
+    goal: str = "", steps: tuple[str, ...] = (),
+) -> str:
+    goal = goal or "<!-- 这个主题要回答什么问题 -->"
+    route = "\n".join(f"{i}. {step}" for i, step in enumerate(steps or ("",), 1))
     rel = Path(os.path.relpath(generated, topic_dir)).as_posix()
     return (
         f"# {title}\n"
@@ -522,11 +527,11 @@ def _index_template(slug: str, title: str, generated: Path, topic_dir: Path) -> 
         "\n"
         "## 目标\n"
         "\n"
-        "<!-- 这个主题要回答什么问题 -->\n"
+        f"{goal}\n"
         "\n"
         "## 路线\n"
         "\n"
-        "1. \n"
+        f"{route}\n"
     )
 
 
@@ -572,20 +577,31 @@ def _new_error(operation: str, code: str, message: str, **extra) -> dict:
 
 
 def cmd_new(args) -> dict:
-    vault = _vault_root(args)
+    return create_topic(
+        _vault_root(args), args.slug, args.title, path=args.path,
+        dry_run=args.dry_run, no_build=args.no_build,
+    )
+
+
+def create_topic(
+    vault: Path, slug: str, title: str, *, path: str | None = None,
+    dry_run: bool = False, no_build: bool = False,
+    goal: str = "", steps: tuple[str, ...] = (),
+) -> dict:
+    """Create a PC-compatible topic, optionally with an initial learning route."""
     topics_root = resolve_topics_root(vault)
-    slug = args.slug.strip()
+    slug = slug.strip()
     if not SLUG_PATTERN.fullmatch(slug):
         raise TopicsError("TOPIC_INVALID", f"主题标识不合法：{slug}")
-    title = " ".join(args.title.split())
+    title = " ".join(title.split())
     if not title:
         raise TopicsError("TITLE_REQUIRED", "标题不能为空")
 
-    if not args.path and is_redirected(topics_root / slug):
+    if not path and is_redirected(topics_root / slug):
         raise TopicsError("TOPIC_DIR_REDIRECTED", f"主题目录是链接：{slug}")
     target = (
-        resolve_in_vault(vault, args.path, code="PATH_OUTSIDE_VAULT", label="主题路径")
-        if args.path
+        resolve_in_vault(vault, path, code="PATH_OUTSIDE_VAULT", label="主题路径")
+        if path
         else (topics_root / slug)
     )
     target = target.resolve()
@@ -612,23 +628,23 @@ def cmd_new(args) -> dict:
 
     generated = topics_root / "_generated" / f"{slug}.md"
     planned = {
-        INDEX_FILENAME: _index_template(slug, title, generated, target),
+        INDEX_FILENAME: _index_template(slug, title, generated, target, goal, steps),
         MAPPING_FILENAME: _mapping_template(slug, title),
         REFS_FILENAME: REFS_HEADER,
     }
     created: list[str] = []
     kept: list[str] = []
-    if not args.dry_run:
+    if not dry_run:
         target.mkdir(parents=True, exist_ok=True)
         for name, text in planned.items():
-            path = target / name
-            if name == INDEX_FILENAME and path.exists():
+            file = target / name
+            if name == INDEX_FILENAME and file.exists():
                 kept.append(name)
                 continue
-            if path.exists():
+            if file.exists():
                 kept.append(name)
                 continue
-            atomic_write_text(path, text)
+            atomic_write_text(file, text)
             created.append(name)
         if register:
             _write_registry(
@@ -644,7 +660,7 @@ def cmd_new(args) -> dict:
     report = {
         "operation": "topics_new",
         "ok": True,
-        "dry_run": bool(args.dry_run),
+        "dry_run": bool(dry_run),
         "slug": slug,
         "title": title,
         "path": str(target),
@@ -653,7 +669,7 @@ def cmd_new(args) -> dict:
         "kept": kept,
         "exit_code": 0,
     }
-    if not args.dry_run and not args.no_build:
+    if not dry_run and not no_build:
         built = build(vault, topic=slug)
         report["build"] = built
         report["exit_code"] = int(built.get("exit_code", 0))

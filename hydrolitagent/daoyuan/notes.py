@@ -118,6 +118,30 @@ def render(video, note):
     return "\n".join(lines), timeline
 
 
+def interpretation(video, note, slug, timeline, full, folder):
+    link = Path(os.path.relpath(full, folder / "materials/视频解读")).as_posix()
+    return "\n".join(
+        [
+            "# " + plain(video["title"]),
+            "",
+            plain(note["summary"]),
+            "",
+            "## 与本主题的关系",
+            "",
+            plain(note["topics"][slug]),
+            "",
+            *timeline,
+            "",
+            "## 适用条件与局限",
+            "",
+            plain(note["limits"]),
+            "",
+            f"[完整笔记](<{link}>)",
+            "",
+        ]
+    )
+
+
 def stage(root, rows, before, video, note, slug):
     items = catalog(root, rows)
     entry = next((i for i in items if i.mapping.slug == slug), None)
@@ -148,29 +172,8 @@ def stage(root, rows, before, video, note, slug):
     if detail.exists():
         raise Problem("INTERPRETATION_EXISTS")
     detail.parent.mkdir(parents=True, exist_ok=True)
-    link = Path(os.path.relpath(full, detail.parent)).as_posix()
     detail.write_text(
-        "\n".join(
-            [
-                "# " + plain(video["title"]),
-                "",
-                plain(note["summary"]),
-                "",
-                "## 与本主题的关系",
-                "",
-                plain(note["topics"][slug]),
-                "",
-                *timeline,
-                "",
-                "## 适用条件与局限",
-                "",
-                plain(note["limits"]),
-                "",
-                f"[完整笔记](<{link}>)",
-                "",
-            ]
-        ),
-        encoding="utf8",
+        interpretation(video, note, slug, timeline, full, folder), encoding="utf8"
     )
     targets.append(detail)
     refs = folder / "refs.toml"
