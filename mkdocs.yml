@@ -69,6 +69,7 @@ nav:
       - 论文动画课: user-guide/paper-video.md
       - 视频笔记: user-guide/video-notes.md
       - 主题素材索引: user-guide/topics.md
+      - PC 和道元共享主题查询: user-guide/library-service.md
       - 手机私聊收网页: user-guide/mobile-capture.md
       - 文献深度处理: user-guide/literature.md
       - Zotero 配置参考: user-guide/config.md
@@ -113,6 +114,7 @@ nav:
           - 下载增加浏览器兜底: adr/0006-download-browser-fallback.md
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
           - 主题位置清单（不建数据库）: adr/0008-topic-location-catalog.md
+          - 共享查询的权限边界: adr/0009-library-query-service.md
   - 版本说明:
       - 全部版本: releases/index.md
       - v0.1.7: releases/v0.1.7.md
