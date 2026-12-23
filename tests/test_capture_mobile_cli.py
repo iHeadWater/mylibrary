@@ -16,7 +16,7 @@ def phone(tmp_path):
     env = dict(os.environ, HYDROLITAGENT_TOPICS_VAULT=str(root),
                HYDROLITAGENT_CAPTURE_STATE=str(tmp_path / "state"),
                HYDROLITAGENT_CAPTURE_OWNER="feishu:tester",
-               HERMES_HOME="/opt/data/profiles/daoyuan", HERMES_PROFILE="daoyuan",
+               HERMES_HOME=str(tmp_path.resolve() / "data/profiles/daoyuan"), HERMES_PROFILE="daoyuan",
                HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_PLATFORM="feishu",
                HERMES_SESSION_USER_ID="tester", HERMES_SESSION_CHAT_ID="test-dm",
                HERMES_SESSION_MESSAGE_ID="first", PYTHONUTF8="1")

@@ -16,7 +16,10 @@ TTL = 30 * 60
 
 
 def session(hermes: bool) -> tuple[str, str]:
-    if not hermes and not any(k.startswith("HERMES_SESSION_") for k in os.environ):
+    if not hermes and not any(
+        k in ("HERMES_HOME", "HERMES_PROFILE") or k.startswith("HERMES_SESSION_")
+        for k in os.environ
+    ):
         return "local", ""
     env = {key: os.environ.get("HERMES_SESSION_" + key, "") for key in (
         "PLATFORM", "CHAT_ID", "USER_ID", "THREAD_ID", "PROFILE", "KEY", "ID", "CHAT_TYPE", "MESSAGE_ID")}
@@ -24,9 +27,11 @@ def session(hermes: bool) -> tuple[str, str]:
         raise TopicsError("SESSION_REQUIRED", "需要由 Hermes 网关注入消息与私聊身份")
     if env["CHAT_TYPE"] != "dm":
         raise TopicsError("PRIVATE_CHAT_REQUIRED", "仅限私聊")
+    home = Path(os.getenv("HERMES_HOME", ""))
     if (os.environ.get("HERMES_PROFILE") != "daoyuan"
             or env["PROFILE"] not in ("", "daoyuan")
-            or Path(os.getenv("HERMES_HOME", "")).parts[-3:] != ("data", "profiles", "daoyuan")
+            or not home.is_absolute() or home != home.resolve()
+            or home.parts[-3:] != ("data", "profiles", "daoyuan")
             or env["PLATFORM"] != "feishu"):
         raise TopicsError("DAOYUAN_REQUIRED", "请使用道元飞书私聊")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", env["USER_ID"]):
