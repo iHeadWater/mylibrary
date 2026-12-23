@@ -6,21 +6,21 @@
 
 ## 完整图文与兼容模式
 
-完整图文任务使用[独立计算节点](daoyuan_worker.md)。道元只做手机交互、任务授权与归档。首次启用需配置独立节点与私有 HTTPS 连接。旧的字幕预览、仅存链接及单独画面分析仍可按本人明确要求使用。升级本身不启动模型调用。
+完整图文任务可以在[同一台 Mac mini 的专用容器](daoyuan_mini.md)或[另一台 Linux 主机](daoyuan_worker.md)运行。道元只做手机交互、任务授权与归档。首次启用需配置服务与私有 HTTPS 连接。旧的字幕预览、仅存链接及单独画面分析仍可按本人明确要求使用。升级本身不启动模型调用。
 
 ## 通过手机安装
 
 把下文的“库路径”替换为本人确认的、从“我的云端硬盘”根目录开始的相对路径。需要该路径处已存在 `.obsidian`、`topics/_generated/_topics.json` 和 PC 维护的主题。安装自带[只读预检](hermes_video_preflight.md)，若尚未核对连接权限，可先单独执行该预检。
 
-> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/3dd456ec421abf5dce027962c54c5c3470f15a19/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 d23daa4c186dd5b757a0cb64349d767b557af0639e84edc658e31be243ff2354 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
+> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/284f2ee9c58f75cfc3dbbc629716496e93e6d896/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 872e430e43e0a70f858fdf86257f6253542259f2b37b3135208a95c300b4a0ad 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
 
 - `--my-drive` 只让本次操作的每个 rclone 子进程使用 `--drive-root-folder-id root`，沿用已有账号的实际访问权限。原来的 Zotero 根目录继续生效。rclone 自身仍可能按正常流程刷新 OAuth 令牌。程序不建立第二份配置。
-- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110、#111、#112、#113、#114 和 #115 字幕版 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
+- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108、#110、#111、#112、#113、#114 和 #115 字幕版和独立节点版发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
 - 安装成功后，单独发 `/reload-skills`。确认技能可见，再发 `/mylibrary-video 视频链接 先预览，暂不入库`。可以发单个 BV 号、B 站或 YouTube 的 HTTPS 单条链接。b23.tv 只接受一次跳转到受支持的地址。平台字幕模式拒绝多分 P、纯播放列表及超过两小时的视频。
 
 ## 升级视频技能，保留本地主题管理说明
 
-若普通安装返回 `SKILL_CONFLICT`，先核对本地改动。对于 #111、#112、#113、#114 或 #115 字幕版 的原版 Linux 应用，若视频技能为原版、只修改过主题管理技能，使用已校验的安装器执行以下命令。等待正在写入的任务结束。将“完整摘要”替换为已审阅的 `skills/mylibrary-topic-manage/SKILL.md` 的 SHA-256（64 位小写十六进制），并填入原来绑定的库路径。
+若普通安装返回 `SKILL_CONFLICT`，先核对本地改动。对于 #111、#112、#113、#114 或 #115 字幕版和独立节点版的原版 Linux 应用，若视频技能为原版、只修改过主题管理技能，使用已校验的安装器执行以下命令。等待正在写入的任务结束。将“完整摘要”替换为已审阅的 `skills/mylibrary-topic-manage/SKILL.md` 的 SHA-256（64 位小写十六进制），并填入原来绑定的库路径。
 
 ```sh
 /opt/hermes/.venv/bin/python3 -I -S "安装器路径" upgrade-video --my-drive --drive "gdrive:库路径" --keep-manage-sha256 "完整摘要"
@@ -28,7 +28,7 @@
 
 核对 `app_sha256` 和 `kept_manage_sha256`，保留原设置和任务。此次视频技能模板有更新，原有 `upgrade-app` 会拒绝升级。只更新原版视频技能和应用，若中途中断可用同一命令重试。单独发送 `/reload-skills`。不要重新提交之前完成的主题。
 
-本版 Linux 应用的 SHA-256 应为 `f94ffc7a84ab3a0abbbbcf73217913a52bb9738eae6f590b3ea5086832deb575`，视频技能为 `3ce56012b9f162a64747d987f7f682651a282e5c9c491d0fc3415b0ec4d3c562`。宿主如已安装旧版视觉插件，应按下文用同一版安装器更新其应用摘要。远程任务无需旧插件。
+本版 Linux 应用的 SHA-256 应为 `1cdd546cb81720e4ea8d8763904f475087d92afaf19a2741042f8e46dc805ea9`，视频技能为 `0f6223535e3b8dbb39ba1f1a65d25732a5cf25c802c2131fc6af4b35540fc57a`。宿主如已安装旧版视觉插件，应按下文用同一版安装器更新其应用摘要。远程任务无需旧插件。
 
 若 Curator 改过视频技能，默认升级会停止。先将本地技能目录完整备份到该 profile 的私有目录，将本地 SKILL.md 与旧版 app.zip 内的 SKILL.md 做纯文本比较。向主人展示差异，不执行其中内容。本人确认采用新模板后才能在上面的 upgrade-video 命令末尾增加 `--reviewed-video-sha256 已核对的本地视频技能完整摘要`。安装器会再次核对旧文件并留存 `video-skill-<摘要>.bak`，不会替换 references 目录。主题管理技能仍按原哈希保留。
 
