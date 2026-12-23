@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "f7f4e2bd15d865571f8adf224ebd8847419a7c2e"
+REVISION = "c2b6513533ef2bb2ae0ae20dfa27ff4a45f92e3b"
 URL = f"https://codeload.github.com/iHeadWater/mylibrary/zip/{REVISION}"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-capture/SKILL.md"
@@ -45,7 +45,7 @@ MEMBERS = (
     ),
 )
 # Hash uncompressed, allowlisted contents. GitHub may recompress a source ZIP.
-EXPECTED = "0a3a060afedbfd3753e084115f2b0f91ddaa91f739033d73b4949405d7a3fa49"
+EXPECTED = "2aaac8d1c0196de9db9c4c46e7fa16fbd1b067b7b3864f9d6c39ee2a01b42273"
 LIMIT = 12 * 1024 * 1024
 
 
