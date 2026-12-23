@@ -8,7 +8,9 @@
 
 ## 手机上使用道元
 
-在独立 Linux 主机准备[远程执行节点](https://github.com/iHeadWater/mylibrary/blob/0104f893bd71c6291392479de9282e68e950c8e1/scripts/daoyuan_worker.md)后，可以从本人飞书私聊提交视频。道元不下载或解析视频。节点运行下文同一套 PC 程序，能取得媒体时可在没有字幕的情况下通过云端转写生成图文笔记。先确认计算授权，再查看私密预览，最后选择或新建主题并确认写入。附件与本地文件需先确认原片备份。节点离线时停止，不在道元上启动媒体处理。
+可以在[同一台 Mac mini 的专用容器](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_mini.md)或[另一台 Linux 主机](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_worker.md)部署视频服务。在仓库根目录运行 `python3 scripts/daoyuan_service.py smoke`，用离线快读卡验证服务启动和重启恢复。测试不会调用模型或访问知识库。
+
+接入道元后，在本人飞书私聊提交视频。服务运行下文同一套 PC 程序，能取得媒体时可在没有字幕的情况下通过云端转写生成图文笔记。先确认计算授权，同机模式在私聊里核对正文、时间点和图注，选择或新建主题并确认归档后，在 Obsidian 查看配图。附件与本地文件需先确认原片备份。服务离线时停止，道元容器不下载或解析视频。
 
 ## YouTube 链接和字幕
 
