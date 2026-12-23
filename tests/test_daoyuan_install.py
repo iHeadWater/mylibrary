@@ -5,8 +5,10 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -180,7 +182,7 @@ else:
     assert call("read", payload={"url": url}, ok=False)["error"] == "OWNER_DM_REQUIRED"
 
 
-def test_bootstrap_topics_only(tmp_path, monkeypatch):
+def set_daoyuan_session(monkeypatch):
     for key, value in dict(
         HERMES_HOME="/opt/data/profiles/daoyuan",
         HERMES_SESSION_PROFILE="daoyuan",
@@ -189,6 +191,10 @@ def test_bootstrap_topics_only(tmp_path, monkeypatch):
         HERMES_SESSION_CHAT_TYPE="dm",
     ).items():
         monkeypatch.setenv(key, value)
+
+
+def test_bootstrap_topics_only(tmp_path, monkeypatch):
+    set_daoyuan_session(monkeypatch)
     args = ["--my-drive", "--drive", "gdrive:Vault"]
     monkeypatch.setattr(sys, "argv", ["bootstrap", "install-topics", *args])
     data = source(tmp_path, topics=True)
@@ -297,3 +303,130 @@ def test_concurrent_install_does_not_overwrite_other_skill(tmp_path, monkeypatch
     with pytest.raises(Problem, match="SKILL_CONFLICT"):
         entry.install(home, home / "mylibrary-video", {}, topics=False)
     assert other.read_bytes() == b"created during download"
+
+
+def test_upgrade_app_preserves_pinned_local_skill_and_existing_binding(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    root = home / "mylibrary-video"
+    app = home / "new.zip"
+    data = source(home)
+    install.build(data, app, install.digest(install.sources(data)))
+    monkeypatch.setattr(sys, "argv", [str(app)])
+    monkeypatch.setattr(entry.auth, "PROFILE_HOME", str(home))
+    monkeypatch.setattr(entry.auth, "require_owner", lambda: None)
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", "tester")
+    monkeypatch.setattr(entry.Drive, "marker", lambda self: "bound")
+    monkeypatch.setattr(
+        entry.auth, "inspect_drive", lambda *a, **kw: {"topic_count": 6, "samples": []}
+    )
+    monkeypatch.setattr(media, "WHEEL_SHA", hashlib.sha256(b"wheel").hexdigest())
+    monkeypatch.setattr(entry, "urlopen", lambda *a, **kw: io.BytesIO(b"wheel"))
+    args = ["--my-drive", "--drive", "gdrive:Vault"]
+    upgrade = ["upgrade-app", *args, "--keep-manage-sha256"]
+    with pytest.raises(Problem, match="INSTALL_CONFLICT"):
+        entry.dispatch([*upgrade, "0" * 64])
+    assert not root.exists()
+    entry.dispatch(["install", *args])
+    manage = home / "skills/mylibrary-topic-manage/SKILL.md"
+    video = home / "skills/mylibrary-video/SKILL.md"
+    manage.write_bytes(manage.read_bytes() + "\n后台执行\n提交后回查\n".encode())
+    digest = hashlib.sha256(manage.read_bytes()).hexdigest()
+    installed = root / "app.zip"
+    with ZipFile(installed, "a") as z:
+        z.writestr("version", b"prior")
+    old = installed.read_bytes()
+    (root / "state/job.json").write_bytes(b"saved")
+
+    def snapshot():
+        return {
+            p: (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in (
+                manage,
+                video,
+                root / "settings.json",
+                root / "yt_dlp.whl",
+                root / "state/job.json",
+            )
+        }
+
+    with pytest.raises(Problem, match="INSTALL_CONFLICT"):
+        entry.dispatch([*upgrade, digest])
+    monkeypatch.setattr(entry, "PREVIOUS_PREVIEW_APP", hashlib.sha256(old).hexdigest())
+    with pytest.raises(Problem, match="SKILL_CONFLICT"):
+        entry.dispatch(["install", *args])
+    with pytest.raises(Problem, match="SKILL_CONFLICT"):
+        entry.dispatch([*upgrade, digest[:8]])
+    for path in (video, manage, root / "yt_dlp.whl"):
+        original = path.read_bytes()
+        path.write_bytes(original + b"changed")
+        with pytest.raises(Problem, match="CONFLICT"):
+            entry.dispatch([*upgrade, digest])
+        path.write_bytes(original)
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", "other")
+    with pytest.raises(Problem, match="INSTALL_CONFLICT"):
+        entry.dispatch([*upgrade, digest])
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", "tester")
+    assert installed.read_bytes() == old
+    with closing(sqlite3.connect(root / "state/lock")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            entry.dispatch([*upgrade, digest])
+    if os.name != "nt":
+        saved = manage.rename(home / "saved")
+        manage.symlink_to(saved)
+        with pytest.raises(Problem, match="SKILL_CONFLICT"):
+            entry.dispatch([*upgrade, digest])
+        manage.unlink()
+        saved.rename(manage)
+    with ZipFile(app) as bundle, ZipFile(installed, "w") as prior:
+        for name in bundle.namelist():
+            prior.writestr(
+                name,
+                b"obsolete" if name == entry.MANAGE_TEMPLATE else bundle.read(name),
+            )
+    changed = installed.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            entry, "PREVIOUS_PREVIEW_APP", hashlib.sha256(changed).hexdigest()
+        )
+        with pytest.raises(Problem, match="SKILL_CONFLICT"):
+            entry.dispatch([*upgrade, digest])
+        assert installed.read_bytes() == changed
+    installed.write_bytes(old)
+    before = snapshot()
+    for _ in range(2):
+        result = entry.dispatch([*upgrade, digest])
+        assert result["app_sha256"] == hashlib.sha256(app.read_bytes()).hexdigest()
+        assert result["kept_manage_sha256"] == digest
+        assert "next" not in result
+        assert snapshot() == before
+        assert installed.read_bytes() == app.read_bytes()
+
+
+def test_bootstrap_upgrade_app(monkeypatch, tmp_path):
+    set_daoyuan_session(monkeypatch)
+    args = [
+        "upgrade-app",
+        "--my-drive",
+        "--drive",
+        "gdrive:Vault",
+        "--keep-manage-sha256",
+        "a" * 64,
+    ]
+    monkeypatch.setattr(sys, "argv", ["bootstrap", *args])
+    data = source(tmp_path)
+    monkeypatch.setattr(install, "EXPECTED", install.digest(install.sources(data)))
+    monkeypatch.setattr(install, "download", lambda *a: data)
+
+    def execute(command):
+        assert command[:3] == [sys.executable, "-I", "-S"]
+        assert command[4:] == args
+        return 0
+
+    monkeypatch.setattr(subprocess, "call", execute)
+    assert install.main() == 0
