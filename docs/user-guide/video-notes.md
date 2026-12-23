@@ -1,10 +1,23 @@
-# 视频笔记（B 站 / 本地音视频）
+# 视频笔记（YouTube / B 站 / 本地音视频）
 
 ![视频笔记流水线产出的中文笔记与配图](../assets/screenshots/video-notes-pipeline-dsh.webp){width=820}
 
-把一条 B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
+把一条 YouTube、B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。
+
+## YouTube 链接和字幕
+
+PC 和道元将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
+
+```bash
+uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk"
+uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
+```
+
+`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题。道元用字幕整理章节和解读，缺少字幕时经本人选择可只存链接。确认归档前可以同时预览新主题。
+
+下文的完整 `run` 流程在 PC 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免与道元重复建档。
 
 ## 前提
 

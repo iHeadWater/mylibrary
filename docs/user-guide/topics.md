@@ -70,6 +70,7 @@ uv run hydrolitagent topics show flood-learn
 | 本地自有文件（pdf/ppt/图片/自己写的笔记） | `add <文件>` | 复制到 `materials/`（`--sub` 建子目录；`--dest` 指定其他目录） |
 | 已在 vault 里的文件 | `add <路径> --link` | 不搬，写 `refs.toml` |
 | 网页 / DOI / 数据集页 | `add <url>` | 写 `refs.toml` |
+| YouTube 单条视频 | `add <YouTube 链接>` | 已入库时按视频 ID 引用，未入库时只记录可点击的短链。导入完整笔记后再次添加可升级原样保留的占位链接。 |
 | B 站视频 / 本地视频笔记 | `add <BV号或笔记名>` | 写 `refs.toml`；笔记本身仍在 `sources/videos/` |
 | 论文 | `mapping.toml` 的 `themes`；单篇用卡片页路径 `--link` | 不复制 |
 | 本地视频原始文件 | 先 `video-notes run/import`，再 `add <笔记名>` | 原始 mp4 不留在主题里 |
