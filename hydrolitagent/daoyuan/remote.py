@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 import time
 from contextlib import closing
 from urllib.parse import urlsplit
@@ -13,6 +14,8 @@ from scripts.hermes_video_preflight import Problem
 
 from . import contract as api
 from . import local_video, media, notes
+
+MINI_ORIGIN = "https://mylibrary-api:8765"
 
 OPS = (
     "pc-submit",
@@ -39,6 +42,8 @@ NO_DRIVE = {
 
 
 class Client:
+    video = True
+
     def __init__(self, state, job, scope):
         config = state.parent / "worker.json"
         if not config.exists():
@@ -60,6 +65,13 @@ class Client:
                 and re.fullmatch("[A-Za-z0-9_-]{40,128}", self.token)
             ):
                 raise ValueError
+            self.context = None
+            if self.origin == MINI_ORIGIN:
+                # Never change the trust store of Hermes or any external service.
+                self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                self.context.load_verify_locations(cadata=data["ca_pem"])
+            elif "ca_pem" in data:
+                raise ValueError
         except (OSError, ValueError, KeyError, TypeError):
             raise Problem("INVALID_NODE_CONFIG") from None
         self.path = "/v1/" + job + "/"
@@ -75,7 +87,9 @@ class Client:
         try:
             with closing(
                 http.client.HTTPSConnection(
-                    urlsplit(self.origin).netloc, timeout=120 if size else 30
+                    urlsplit(self.origin).netloc,
+                    timeout=120 if size else 30,
+                    context=self.context,
                 )
             ) as conn:
                 conn.request("POST", self.path + op, body, headers)
@@ -110,7 +124,7 @@ class Client:
         if action == "submit":
             self.check(data["kind"] != "brief")
         if action == "retry":
-            self.check(False)
+            self.check(self.video)
         return self.request(action, json.dumps(data or {}, ensure_ascii=False).encode())
 
     def upload(self, stream, size):
@@ -123,6 +137,7 @@ class Client:
 
 def connection(state, key, task):
     client = Client(state, key, task["scope"])
+    client.video = task.get("remote", {}).get("kind") != "brief"
     if client.origin != task["origin"]:
         raise Problem("NODE_CHANGED")
     return client
@@ -453,7 +468,9 @@ def dispatch(state, drive, op, payload, scope, message, pending, root):
             markdown=text[offset : offset + 5500],
             next=offset + 5500 if offset + 5500 < len(text) else None,
         )
-        if not offset:
+        if client.origin == MINI_ORIGIN:
+            result["delivery"] = "chat"
+        elif not offset:
             result.update(
                 url=client.origin + "/read/" + key + "/", **client.call("reader")
             )

@@ -11,7 +11,7 @@ x-node: &node
   pids_limit: 128
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  tmpfs: [/tmp:size=64m,noexec,nosuid,nodev]
+  tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
   volumes:
     - jobs:/jobs
 services:

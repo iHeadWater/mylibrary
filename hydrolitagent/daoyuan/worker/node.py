@@ -69,9 +69,21 @@ class Service:
 
     def health(self):
         path = self.root / "heartbeat.json"
-        if not path.is_file() or time.time() - path.stat().st_mtime > 60:
+        if not path.is_file() or abs(time.time() - path.stat().st_mtime) > 60:
             return dict(status="offline", endpoints_called=False)
         return pipeline.read(path)
+
+    def require_media(self, spec):
+        """Check the actual stored kind on every transition that can start work."""
+        if spec["kind"] == "brief" or "MYLIBRARY_SMOKE" not in os.environ:
+            return
+        if os.environ["MYLIBRARY_SMOKE"] == "true":
+            raise Problem("SMOKE_ONLY")
+        health = self.health()
+        if health.get("status") != "online":
+            raise Problem("NODE_OFFLINE")
+        if health.get("video_configured") is not True:
+            raise Problem("NODE_VIDEO_UNAVAILABLE")
 
     def call(self, job, scope, action, data=None):
         if not api.JOB.fullmatch(job) or not api.HASH.fullmatch(scope):
@@ -88,6 +100,7 @@ class Service:
                     if old["scope"] != scope or old["spec"] != spec:
                         raise Problem("JOB_CONFLICT")
                     return self.report(old)
+                self.require_media(data)
                 self.check_busy(db, scope, data["id"])
                 status = "awaiting_upload" if data["kind"] == "file" else "queued"
                 (self.root / job).mkdir(mode=0o700, exist_ok=True)
@@ -121,6 +134,7 @@ class Service:
                     or data != {"attempt": row["attempt"]}
                 ):
                     raise Problem("RETRY_DENIED")
+                self.require_media(json.loads(row["spec"]))
                 self.check_busy(db, scope, row["source"])
                 db.execute(
                     "UPDATE jobs SET status='queued',attempt=attempt+1,error=NULL,updated=? WHERE job=?",
@@ -160,6 +174,7 @@ class Service:
             spec = json.loads(row["spec"])
             if row["status"] != "awaiting_upload" or length != spec["size"]:
                 raise Problem("UPLOAD_MISMATCH")
+            self.require_media(spec)
         if shutil.disk_usage(self.root).free < length + 512 * api.MIB:
             raise Problem("NODE_LOW_SPACE")
         with tempfile.TemporaryDirectory(dir=self.root / job) as tmp:
@@ -178,6 +193,7 @@ class Service:
             with self.db() as db:
                 if self.get(db, job, scope)["status"] != "awaiting_upload":
                     raise Problem("UPLOAD_MISMATCH")
+                self.require_media(spec)
                 os.replace(path, self.root / job / ("input" + spec["ext"]))
                 db.execute(
                     "UPDATE jobs SET status='queued',updated=? WHERE job=?",
@@ -210,17 +226,22 @@ class Service:
                 "SELECT * FROM jobs WHERE status='queued' ORDER BY updated LIMIT 1"
             ).fetchone()
             if row:
-                if row["version"] != api.VERSION:
+                spec = json.loads(row["spec"])
+                try:
+                    if row["version"] != api.VERSION:
+                        raise Problem("PC_VERSION_MISMATCH")
+                    self.require_media(spec)
+                except Problem as exc:
                     db.execute(
-                        "UPDATE jobs SET status='failed',error='PC_VERSION_MISMATCH' WHERE job=?",
-                        (row["job"],),
+                        "UPDATE jobs SET status='failed',error=? WHERE job=?",
+                        (str(exc), row["job"]),
                     )
                     return
                 db.execute(
                     "UPDATE jobs SET status='running',updated=? WHERE job=?",
                     (time.time(), row["job"]),
                 )
-                return row["job"], json.loads(row["spec"])
+                return row["job"], spec
 
     def stopping(self, job):
         with self.db() as db:

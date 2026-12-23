@@ -31,6 +31,8 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_REMOTE_APP = "f94ffc7a84ab3a0abbbbcf73217913a52bb9738eae6f590b3ea5086832deb575"
+REMOTE_SKILL = "3ce56012b9f162a64747d987f7f682651a282e5c9c491d0fc3415b0ec4d3c562"
 PREVIOUS_YOUTUBE_APP = (
     "07cb3386fbb9bddd24cf2b115fda9ae7eac196d62cee150e7f12a1073e61ab95"
 )
@@ -128,6 +130,7 @@ def upgrade_app(
             PREVIOUS_KEEP_APP,
             PREVIOUS_LOCAL_APP,
             PREVIOUS_YOUTUBE_APP,
+            PREVIOUS_REMOTE_APP,
         ):
             raise Problem("INSTALL_CONFLICT")
         # Both commands require identical shipped management templates.
@@ -156,7 +159,12 @@ def upgrade_app(
             digest = hashlib.sha256(previous).hexdigest()
             if not update_video:
                 raise Problem("SKILL_CONFLICT")
-            if digest not in (PREVIOUS_VIDEO_SKILL, LOCAL_VIDEO_SKILL, YOUTUBE_SKILL):
+            if digest not in (
+                PREVIOUS_VIDEO_SKILL,
+                LOCAL_VIDEO_SKILL,
+                YOUTUBE_SKILL,
+                REMOTE_SKILL,
+            ):
                 if reviewed != digest:
                     raise Problem("SKILL_CONFLICT")
                 backup = root / f"video-skill-{digest}.bak"
@@ -206,7 +214,12 @@ def install(home, root, settings, *, topics):
             }
             if name == root.name == "mylibrary-video" and hashlib.sha256(
                 previous
-            ).hexdigest() in (PREVIOUS_VIDEO_SKILL, LOCAL_VIDEO_SKILL, YOUTUBE_SKILL):
+            ).hexdigest() in (
+                PREVIOUS_VIDEO_SKILL,
+                LOCAL_VIDEO_SKILL,
+                YOUTUBE_SKILL,
+                REMOTE_SKILL,
+            ):
                 updates[target] = (data, previous)
                 continue
             if hashlib.sha256(previous).hexdigest() != allowed.get(name):
@@ -223,6 +236,7 @@ def install(home, root, settings, *, topics):
                 PREVIOUS_KEEP_APP,
                 PREVIOUS_LOCAL_APP,
                 PREVIOUS_YOUTUBE_APP,
+                PREVIOUS_REMOTE_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
@@ -279,7 +293,11 @@ def install_vision(home, app):
                     **files,
                     "__init__.py": files["__init__.py"].replace(digest, pin.encode()),
                 }
-                for pin in (PREVIOUS_LOCAL_APP, PREVIOUS_YOUTUBE_APP)
+                for pin in (
+                    PREVIOUS_LOCAL_APP,
+                    PREVIOUS_YOUTUBE_APP,
+                    PREVIOUS_REMOTE_APP,
+                )
             ):
                 raise Problem("PLUGIN_CONFLICT")
             replace_file(

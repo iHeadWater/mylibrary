@@ -51,14 +51,16 @@ def limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def heartbeat(service):
+def heartbeat(service, *, force=False):
     file = service.root / "heartbeat.json"
-    if file.exists() and time.time() - file.stat().st_mtime < 10:
+    if not force and file.exists() and abs(time.time() - file.stat().st_mtime) < 10:
         return
     status = dict(
         status="online", version=VERSION, endpoints_called=False, video_configured=True
     )
     try:
+        if os.getenv("MYLIBRARY_SMOKE") == "true":
+            raise Problem("SMOKE_ONLY")
         pipeline.preflight()
     except Problem as exc:
         status.update(video_configured=False, reason=str(exc))
@@ -138,6 +140,8 @@ def main():
     pipeline.assert_node()
     os.umask(0o077)
     if sys.argv[1:] == ["doctor"]:
+        if os.getenv("MYLIBRARY_SMOKE") == "true":
+            raise Problem("SMOKE_ONLY")
         pipeline.preflight()
         print('{"ok":true,"endpoints_called":false}')
         return
@@ -145,6 +149,7 @@ def main():
     with (service.root / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         service.recover()
+        heartbeat(service, force=True)
         while True:
             heartbeat(service)
             service.expire()

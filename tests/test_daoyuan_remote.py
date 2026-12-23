@@ -446,3 +446,19 @@ def test_media_stays_private_when_service_not_ready(tmp_path, monkeypatch, healt
         client.call("submit", {"kind": "video", "id": KEY})
     with pytest.raises(Problem):
         client.upload(None, 500)
+
+
+def test_private_docker_hostname_not_sent_as_a_phone_link(bridge, service, monkeypatch):
+    original = remote.Client.__init__
+
+    def local(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.origin = "https://mylibrary-api:8765"
+
+    monkeypatch.setattr(remote.Client, "__init__", local)
+    run, _, _ = bridge
+    job = ready(run, service, monkeypatch)
+    result = run("pc-open", job=job)
+    assert result["delivery"] == "chat"
+    assert "图｜" in result["markdown"] and result["images"] == 1
+    assert "url" not in result and "code" not in result
