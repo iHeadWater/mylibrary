@@ -28,6 +28,19 @@ def checked(path):
     return path
 
 
+def topic_folder(path):
+    folder = checked(path)
+    # All extra filter components must be literal, never rclone globs.
+    if (
+        re.search(r"[*?{}\[\]<>|]", folder)
+        or folder.split("/")[0].casefold()
+        in {"media", "sources", "zotero", "cards", "reading", "video-notes"}
+        or folder.startswith("topics/_generated")
+    ):
+        raise Problem("UNSAFE_TOPIC")
+    return folder
+
+
 class Drive:
     def __init__(self, remote):
         self.flags = drive_flags(remote, True)
@@ -112,29 +125,27 @@ class Drive:
             "/log.md",
         ]
         for row in topics:
-            folder = checked(row["path"])
-            # All extra filter components must be literal, never rclone globs.
-            if (
-                re.search(r"[*?{}\[\]<>|]", folder)
-                or folder.split("/")[0].casefold()
-                in {"media", "sources", "zotero", "cards", "reading", "video-notes"}
-                or folder.startswith("topics/_generated")
-            ):
-                raise Problem("UNSAFE_TOPIC")
+            folder = topic_folder(row["path"])
             patterns.extend(
                 f"/{folder}/{item}"
                 for item in ("mapping.toml", "index.md", "refs.toml", "materials/**")
             )
         if len(topics) > 100:
             raise Problem("TOO_MANY_TOPICS")
+        files = self.list_files(patterns)
+        if files.get(CATALOG) != digest(catalog):
+            raise Problem("REMOTE_CHANGED")
+        return files, topics
+
+    def list_files(self, patterns, *, names_only=False):
+        """Enumerate only selected paths, rejecting ambiguous Drive names."""
         flags = [v for p in patterns for v in ("--include", p)]
         listing = json.loads(
             self.call(
                 "lsjson",
                 "-R",
                 "--files-only",
-                "--hash-type",
-                "md5",
+                *(() if names_only else ("--hash-type", "md5")),
                 *flags,
                 self.remote,
             )
@@ -150,14 +161,14 @@ class Drive:
             ):
                 continue
             path = checked(path)
-            md5 = item.get("Hashes", {}).get("md5", "")
-            if path.casefold() in seen or not re.fullmatch("[a-f0-9]{32}", md5):
+            md5 = (item.get("Hashes") or {}).get("md5") or ""
+            if path.casefold() in seen or (
+                not names_only and not re.fullmatch("[a-f0-9]{32}", md5)
+            ):
                 raise Problem("AMBIGUOUS_DRIVE_FILE")
             seen.add(path.casefold())
             files[path] = md5
-        if files.get(CATALOG) != digest(catalog):
-            raise Problem("REMOTE_CHANGED")
-        return files, topics
+        return files
 
     def checkout(self, root):
         files, topics = self.inventory()
@@ -180,7 +191,27 @@ class Drive:
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.touch(exist_ok=False)
+        self.retrieve(root, files, wanted)
+        # PC indices may link PDFs outside materials/. Check existence only.
+        for row in topics:
+            refs, _ = load_refs(root / row["path"] / "refs.toml")
+            for ref in refs:
+                if ref.kind == "file" and ref.value not in files:
+                    rel = checked(ref.value)
+                    if self.stat(rel).get("IsDir") is not False:
+                        raise Problem("MISSING_FILE_REF")
+                    candidate = root / rel
+                    candidate.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.touch(exist_ok=True)
+        return files, topics
+
+    def retrieve(self, root, files, wanted):
+        """Materialize selected metadata in a fresh private staging directory."""
         wanted = sorted(wanted.intersection(files))
+        if not wanted:
+            return
+        for name in wanted:
+            checked(name)
         paths = root.parent / "inputs.txt"
         paths.write_text("\n".join(wanted) + "\n", encoding="utf8")
         self.call(
@@ -201,18 +232,6 @@ class Drive:
                 or digest(f.read_bytes()) != files[path]
             ):
                 raise Problem("INCOMPLETE_SNAPSHOT")
-        # PC indices may link PDFs outside materials/. Check existence only.
-        for row in topics:
-            refs, _ = load_refs(root / row["path"] / "refs.toml")
-            for ref in refs:
-                if ref.kind == "file" and ref.value not in files:
-                    rel = checked(ref.value)
-                    if self.stat(rel).get("IsDir") is not False:
-                        raise Problem("MISSING_FILE_REF")
-                    candidate = root / rel
-                    candidate.parent.mkdir(parents=True, exist_ok=True)
-                    candidate.touch(exist_ok=True)
-        return files, topics
 
     def upload(self, path, local, previous):
         # rclone has no compare-and-swap. Use one writer, check old contents

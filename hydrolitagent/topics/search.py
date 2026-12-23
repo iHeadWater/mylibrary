@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,7 +69,10 @@ def _fields(entry: Entry):
         yield 2, "素材", ref.title
 
 
-def rank(entries: list[Entry], query: str, limit: int = 3) -> list[dict]:
+def rank(
+    entries: list[Entry], query: str, limit: int = 3,
+    *, format_match: Callable[[str], str] = str,
+) -> list[dict]:
     query = _normalize(query)
     if not query or not 1 <= limit <= 50:
         raise TopicsError("SEARCH_INVALID", "请输入关键词，返回数量须在 1–50 之间")
@@ -81,7 +85,7 @@ def rank(entries: list[Entry], query: str, limit: int = 3) -> list[dict]:
             exact = weight == 5 and normalized == query
             hits = _terms(normalized) & terms
             if exact or hits:
-                matches.append(((exact, weight, len(hits)), f"{label} · {value[:100]}"))
+                matches.append(((exact, weight, len(hits)), f"{label} · {format_match(value)[:100]}"))
         if matches:
             matches.sort(key=lambda pair: pair[0], reverse=True)
             best = matches[0][0]
