@@ -6,6 +6,10 @@
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。
 
+## 手机上使用道元
+
+在独立 Linux 主机准备[远程执行节点](https://github.com/iHeadWater/mylibrary/blob/0104f893bd71c6291392479de9282e68e950c8e1/scripts/daoyuan_worker.md)后，可以从本人飞书私聊提交视频。道元不下载或解析视频。节点运行下文同一套 PC 程序，能取得媒体时可在没有字幕的情况下通过云端转写生成图文笔记。先确认计算授权，再查看私密预览，最后选择或新建主题并确认写入。附件与本地文件需先确认原片备份。节点离线时停止，不在道元上启动媒体处理。
+
 ## YouTube 链接和字幕
 
 PC 和道元将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
@@ -15,7 +19,7 @@ uv run --locked --extra video-notes python -m hydrolitagent.literature.video_not
 uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
 ```
 
-`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题。道元用字幕整理章节和解读，缺少字幕时经本人选择可只存链接。确认归档前可以同时预览新主题。
+`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题。道元的兼容模式用字幕整理章节和解读，缺少字幕时经本人选择可只存链接。确认归档前可以同时预览新主题。
 
 下文的完整 `run` 流程在 PC 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免与道元重复建档。
 
