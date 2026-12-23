@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "4136a5ade3fa82b03ff0b9a867eb04a701d430e5"
-EXPECTED = "fc1b15ba3cb05621ab0f319d954c9542f64990dfcd3fe6b5b280694c368d9b4f"
+REVISION = "66bce51fb5b8393edcdc5ef37a5d2b5a21550c46"
+EXPECTED = "9c54b6664ff090b1f89194c5cf1b353196e2f737a0ad5d38121ca3a7cc755cf7"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (

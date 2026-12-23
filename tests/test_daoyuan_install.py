@@ -644,3 +644,16 @@ def test_video_curator_changes_require_exact_review_and_backup(tmp_path, monkeyp
     assert manage.read_bytes() == b"manage edits"
     with ZipFile(app) as bundle:
         assert video.read_bytes() == bundle.read("SKILL.md")
+
+
+def test_daoyuan_zip_contains_private_tls_client_but_no_service(tmp_path):
+    data = source(tmp_path.resolve())
+    app = tmp_path / "app.zip"
+    install.build(data, app, install.digest(install.sources(data)))
+    with ZipFile(app) as bundle:
+        assert b"MINI_ORIGIN" in bundle.read("hydrolitagent/daoyuan/remote.py")
+        assert b"delivery=chat" in bundle.read("SKILL.md")
+        assert not any(
+            "/worker/" in name or name.endswith("daoyuan_service.py")
+            for name in bundle.namelist()
+        )
