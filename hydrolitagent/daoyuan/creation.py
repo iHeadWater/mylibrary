@@ -109,7 +109,7 @@ def catalog_preview(root, drive, spec):
         no_build=True,
     )
     route = (root / spec["path"] / "index.md").read_bytes()
-    return files, similar, route
+    return files, similar, route, [row["path"] for row in rows]
 
 
 def stage(root, drive, rows, before, spec, video=None, note=None):
@@ -156,3 +156,42 @@ def stage(root, drive, rows, before, spec, video=None, note=None):
     if len(changes[CATALOG]) > 2 * 1024 * 1024:
         raise Problem("CATALOG_TOO_LARGE")
     return result, changes, similar
+
+
+def publish_batches(drive, folder, result, expected, changes, inventory):
+    """Only standalone topic creation has a fixed seven-file write set.
+
+    Read back each batch into a fresh folder. In that same transfer, check
+    the old hashes of the next batch before allowing any replacement.
+    """
+    slug = result["topic"]
+    if not SLUG_PATTERN.fullmatch(slug) or result["created_topic"] != f"topics/{slug}":
+        raise Problem("INVALID_TOPIC")
+    new = {
+        f"topics/{slug}/{name}" for name in ("index.md", "mapping.toml", "refs.toml")
+    }
+    new.add(f"topics/_generated/{slug}.md")
+    pages = {CATALOG_MD, MANIFEST}
+    if (
+        changes.keys() != new | pages | {CATALOG}
+        or not (pages | {CATALOG}) <= expected.keys()
+    ):
+        raise Problem("INVALID_WRITE_SET")
+    for i, (batch, guard) in enumerate(
+        ((new, pages), (pages, {CATALOG}), ({CATALOG}, set()))
+    ):
+        todo = {
+            n: changes[n]
+            for n in sorted(batch)
+            if expected.get(n) != digest(changes[n])
+        }
+        if todo:
+            if i > 0 and inventory() != expected:
+                raise Problem("REMOTE_CHANGED")
+            drive.upload_batch(folder / f"send-{i}", todo, create_only=i == 0)
+            expected.update({name: digest(data) for name, data in todo.items()})
+        check = folder / f"verify-{i}"
+        check.mkdir()
+        drive.retrieve(check, expected, batch | guard)
+        if any((check / name).read_bytes() != changes[name] for name in batch):
+            raise Problem("VERIFY_FAILED")

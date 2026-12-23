@@ -539,17 +539,17 @@ def test_new_video_option(setup, monkeypatch, choice):
 def test_interrupted_new_topic_before_catalog(setup, monkeypatch):
     run, vault, drive = setup
     preview = run("create", new_topic=NEW)
-    original = drive.upload
+    original = drive.upload_batch
 
-    def fail(name, *args):
-        if name.endswith("_topics.json"):
+    def fail(folder, changes, **kwargs):
+        if "topics/_generated/_topics.json" in changes:
             raise auth.Problem("DRIVE_UNAVAILABLE")
-        original(name, *args)
+        original(folder, changes, **kwargs)
 
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
     kwargs = dict(confirmation=preview["confirmation"], choice=1)
     with monkeypatch.context() as patch:
-        patch.setattr(drive, "upload", fail)
+        patch.setattr(drive, "upload_batch", fail)
         with pytest.raises(auth.Problem, match="DRIVE_UNAVAILABLE"):
             run("commit", **kwargs)
     assert (vault / "topics/flood-model/refs.toml").exists()
@@ -586,10 +586,10 @@ def test_abandon_message_cannot_create_another_topic(setup, monkeypatch):
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
     with monkeypatch.context() as patch:
 
-        def fail(*args):
+        def fail(*args, **kwargs):
             raise auth.Problem("DRIVE_UNAVAILABLE")
 
-        patch.setattr(drive, "upload", fail)
+        patch.setattr(drive, "upload_batch", fail)
         with pytest.raises(auth.Problem, match="DRIVE_UNAVAILABLE"):
             run("commit", confirmation=first, choice=1)
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m3")
@@ -778,7 +778,7 @@ def test_preview_reads_only_catalog_on_every_platform(tmp_path, monkeypatch):
             assert slug == NEW["slug"]
 
     staging = tmp_path.resolve() / "preview"
-    _, matches, route = creation.catalog_preview(
+    _, matches, route, _ = creation.catalog_preview(
         staging, Preview(), creation.specification(NEW)
     )
     assert matches[0]["slug"] == "old"
@@ -789,3 +789,204 @@ def test_preview_reads_only_catalog_on_every_platform(tmp_path, monkeypatch):
         creation.catalog_preview(
             tmp_path.resolve() / "other", Preview(), creation.specification(NEW)
         )
+
+
+def test_creation_commit_batches_checked_files(setup, monkeypatch):
+    from hydrolitagent.daoyuan.drive import CATALOG, MANIFEST
+
+    run, vault, drive = setup
+    p = run("create", new_topic=NEW)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "second")
+    ops = []
+    uploads = []
+    readbacks = []
+    original = drive.call
+
+    def spy(*args):
+        ops.append(args[0])
+        if args[0] == "copy":
+            paths = set(
+                Path(args[args.index("--files-from-raw") + 1])
+                .read_text(encoding="utf8")
+                .splitlines()
+            )
+            if args[-1] == drive.remote:
+                uploads.append(paths)
+                assert ("--ignore-existing" in args) == (len(uploads) == 1)
+            else:
+                readbacks.append(paths)
+        return original(*args)
+
+    monkeypatch.setattr(drive, "call", spy)
+    result = run("commit", confirmation=p["confirmation"], choice=1)
+    assert result["status"] == "saved"
+    assert len(ops) <= 16 and "cat" not in ops and "copyto" not in ops
+    assert uploads == [
+        {
+            "topics/flood-model/index.md",
+            "topics/flood-model/mapping.toml",
+            "topics/flood-model/refs.toml",
+            "topics/_generated/flood-model.md",
+        },
+        {"topics/_generated/_topics.md", MANIFEST},
+        {CATALOG},
+    ]
+    assert set.union(*uploads) <= set.union(*readbacks[1:])
+    assert sum(map(len, readbacks[1:])) == 10  # Seven writes + three old index files
+    after = snapshot(vault)
+    assert cli.build(vault, topic="flood-model")["ok"] and snapshot(vault) == after
+
+
+@pytest.mark.parametrize("stop", [1, 2, 3])
+def test_creation_resume_partial_batch(setup, monkeypatch, stop):
+    from hydrolitagent.daoyuan.drive import CATALOG
+
+    run, vault, drive = setup
+    p = run("create", new_topic=NEW)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "second")
+    args = dict(confirmation=p["confirmation"], choice=1)
+    old = snapshot(vault)
+    original = drive.call
+    uploads = []
+
+    def interrupt(*cmd):
+        if cmd[0] == "copy" and cmd[-1] == drive.remote:
+            paths = Path(cmd[cmd.index("--files-from-raw") + 1])
+            names = paths.read_text(encoding="utf8").splitlines()
+            uploads.append(names)
+            if len(uploads) == stop:
+                paths.write_text(names[0] + "\n", encoding="utf8")
+                original(*cmd)
+                raise auth.Problem("DRIVE_UNAVAILABLE")
+        return original(*cmd)
+
+    monkeypatch.setattr(drive, "call", interrupt)
+    with pytest.raises(auth.Problem, match="DRIVE_UNAVAILABLE"):
+        run("commit", **args)
+    assert run("pending")["status"] == "incomplete"
+    partial = snapshot(vault)
+    if stop < 3:
+        assert old[CATALOG] == partial[CATALOG]
+    done = {n for n in partial if old.get(n) != partial[n]}
+    assert done
+    assert run("commit", **args)["status"] == "saved"
+    assert all(not done.intersection(chunk) for chunk in uploads[stop:])
+    assert run("commit", **args)["status"] == "already_saved"
+    assert cli.show_topic(vault, "flood-model")["ok"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "topics/flood-model/index.md",
+        "topics/_generated/_topics.md",
+        "topics/_generated/_topics.json",
+        "topics/rain/mapping.toml",
+    ],
+)
+def test_batch_conflict_before_publication(setup, monkeypatch, change):
+    from hydrolitagent.daoyuan.drive import CATALOG
+
+    run, vault, drive = setup
+    p = run("create", new_topic=NEW)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "second")
+    old = snapshot(vault)
+    original = drive.call
+
+    def edit(*cmd):
+        result = original(*cmd)
+        if cmd[0] == "copy" and cmd[-1] == drive.remote and "--ignore-existing" in cmd:
+            (vault / change).write_bytes(b"PC edit")
+        return result
+
+    monkeypatch.setattr(drive, "call", edit)
+    with pytest.raises(
+        auth.Problem, match="REMOTE_CHANGED|VERIFY_FAILED|INCOMPLETE_SNAPSHOT"
+    ):
+        run("commit", confirmation=p["confirmation"], choice=1)
+    assert (vault / change).read_bytes() == b"PC edit"
+    assert change == CATALOG or (vault / CATALOG).read_bytes() == old[CATALOG]
+    assert run("pending")["status"] == "incomplete"
+    for name in (
+        "topics/_generated/_topics.md",
+        "topics/_generated/.topics-layer.json",
+    ):
+        if name != change:
+            assert (vault / name).read_bytes() == old[name]
+
+
+def test_batch_timing_distinguishes_readback_and_upload(monkeypatch):
+    from types import SimpleNamespace
+
+    from hydrolitagent.daoyuan import drive
+
+    d = Drive("gdrive:Vault")
+    monkeypatch.setattr(
+        drive.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=b"")
+    )
+    d.call("copy", d.remote, "private")
+    d.call("copy", "private", d.remote)
+    assert set(d.timings) == {"copy", "copy_upload"} and d.calls == 2
+
+
+@pytest.mark.parametrize("failure", ["extra", "readback", "none"])
+def test_batch_checks_on_all_platforms(tmp_path, failure):
+    from hydrolitagent.daoyuan import creation
+    from hydrolitagent.daoyuan.drive import CATALOG, MANIFEST, digest
+
+    shared = {CATALOG, MANIFEST, creation.CATALOG_MD}
+    paths = shared | {
+        "topics/new/index.md",
+        "topics/new/mapping.toml",
+        "topics/new/refs.toml",
+        "topics/_generated/new.md",
+    }
+    if failure == "extra":
+        paths.add("log.md")
+    changes = {k: b"new" for k in paths}
+    remote = {k: b"old" for k in shared}
+    calls = []
+
+    def inventory():
+        return {k: digest(v) for k, v in remote.items()}
+
+    class Local:
+        def upload_batch(self, folder, todo, *, create_only):
+            assert create_only == remote.keys().isdisjoint(todo)
+            calls.append(set(todo))
+            remote.update(todo)
+
+        def retrieve(self, root, expected, wanted):
+            for name in wanted:
+                assert expected[name] == digest(remote[name])
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(
+                    b"bad"
+                    if failure == "readback" and name.endswith("refs.toml")
+                    else remote[name]
+                )
+
+    def publish():
+        creation.publish_batches(
+            Local(),
+            tmp_path,
+            dict(topic="new", created_topic="topics/new"),
+            inventory(),
+            changes,
+            inventory,
+        )
+
+    if failure != "none":
+        with pytest.raises(
+            auth.Problem,
+            match="INVALID_WRITE_SET" if failure == "extra" else "VERIFY_FAILED",
+        ):
+            publish()
+        assert all(remote[k] == b"old" for k in shared)
+        if failure == "extra":
+            assert calls == []
+    else:
+        publish()
+        assert calls == [paths - shared, shared - {CATALOG}, {CATALOG}]
+        assert remote == changes

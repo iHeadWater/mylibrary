@@ -76,7 +76,11 @@ class Drive:
             raise Problem("DRIVE_UNAVAILABLE") from None
         finally:
             # Record only operation names, never Drive paths or subprocess output.
-            key = args[0]
+            key = (
+                "copy_upload"
+                if args[0] == "copy" and args[-1] == self.remote
+                else args[0]
+            )
             self.timings[key] = self.timings.get(key, 0) + round(
                 (time.perf_counter() - start) * 1000
             )
@@ -217,14 +221,16 @@ class Drive:
             patterns.append(f"/{topic_folder(proposed)}/**")
         return self.list_files(patterns)
 
-    def checkout_creation(self, root, expected):
-        catalog = self.read(CATALOG, 2 * MIB)
-        if digest(catalog) != expected[CATALOG]:
-            raise Problem("REMOTE_CHANGED")
-        rows = entries(json.loads(catalog))
-        if len(rows) >= 100:
+    def checkout_creation(self, root, expected, paths=None):
+        # Older pending previews did not store the catalog's relative paths.
+        if paths is None:
+            catalog = self.read(CATALOG, 2 * MIB)
+            if digest(catalog) != expected[CATALOG]:
+                raise Problem("REMOTE_CHANGED")
+            paths = [t["path"] for t in entries(json.loads(catalog))]
+        if len(paths) >= 100:
             raise Problem("TOO_MANY_TOPICS")
-        files = self.creation_inputs(rows)
+        files = self.creation_inputs([{"path": p} for p in paths])
         if self.catalog_files(files) != expected:
             raise Problem("REMOTE_CHANGED")
         # Existing generated topic pages only affect whether links are rendered.
@@ -239,6 +245,13 @@ class Drive:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).touch(exist_ok=False)
         self.retrieve(root, files, wanted)
+        # Never take the preview's paths as authority for the actual build.
+        catalog = (root / CATALOG).read_bytes()
+        if len(catalog) > 2 * MIB:
+            raise Problem("INVALID_CATALOG")
+        rows = entries(json.loads(catalog))
+        if [row["path"] for row in rows] != paths:
+            raise Problem("REMOTE_CHANGED")
         return files, rows
 
     @staticmethod
@@ -311,6 +324,26 @@ class Drive:
                 or digest(f.read_bytes()) != files[path]
             ):
                 raise Problem("INCOMPLETE_SNAPSHOT")
+
+    def upload_batch(self, root, changes, *, create_only):
+        """Copy a nonempty, explicit set of staged files. Never mirror or delete."""
+        if not changes:
+            raise Problem("INVALID_WRITE_SET")
+        root.mkdir()
+        for name, data in changes.items():
+            path = root / checked(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        paths = root.parent / "upload-list.txt"
+        paths.write_text("\n".join(changes) + "\n", encoding="utf8")
+        self.call(
+            "copy",
+            "--ignore-existing" if create_only else "--ignore-times",
+            "--files-from-raw",
+            str(paths),
+            str(root),
+            self.remote,
+        )
 
     def upload(self, path, local, previous):
         # rclone has no compare-and-swap. Use one writer, check old contents

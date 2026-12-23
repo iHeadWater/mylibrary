@@ -30,6 +30,9 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_PREVIEW_APP = (
+    "45e1027881f8a48b65cc6063fa360ffeb801f3f6ba404346f34ee5122076577e"
+)
 PREVIOUS_CREATE_APP = "ba1b8bc82508fec876f8c9a4014e6152fcb8100807cd68ae48808784cdba964e"
 PREVIOUS_MANAGE_SKILL = (
     "51003c8758d753e83eaf25ed25b5a6e379aa237721dfc4da4733e0ee1f236d1b"
@@ -117,6 +120,7 @@ def install(home, root, settings, *, topics):
             if topics or hashlib.sha256(current).hexdigest() not in (
                 OLD_VIDEO_APP,
                 PREVIOUS_CREATE_APP,
+                PREVIOUS_PREVIEW_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():

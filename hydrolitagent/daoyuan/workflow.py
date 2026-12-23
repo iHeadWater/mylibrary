@@ -66,15 +66,21 @@ def publish(job, drive, path, folder):
             expected[name] = current[name]
     if current != expected:
         raise Problem("REMOTE_CHANGED")
-    for n, (name, encoded) in enumerate(writes.items()):
-        data = base64.b64decode(encoded)
-        if current.get(name) != digest(data):
-            local = folder / f"upload-{n}"
-            local.write_bytes(data)
-            drive.upload(name, local, current.get(name))
-        elif drive.read(name) != data:
-            raise Problem("VERIFY_FAILED")
-        expected[name] = digest(data)
+    if "creation_rows" in job:
+        changes = {name: base64.b64decode(data) for name, data in writes.items()}
+        creation.publish_batches(
+            drive, folder, job["result"], expected, changes, inventory
+        )
+    else:
+        for n, (name, encoded) in enumerate(writes.items()):
+            data = base64.b64decode(encoded)
+            if current.get(name) != digest(data):
+                local = folder / f"upload-{n}"
+                local.write_bytes(data)
+                drive.upload(name, local, current.get(name))
+            elif drive.read(name) != data:
+                raise Problem("VERIFY_FAILED")
+            expected[name] = digest(data)
     if drive.marker() != job["marker"] or inventory() != expected:
         raise Problem("VERIFY_FAILED")
     result = job["result"]
@@ -218,12 +224,15 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             raise Problem("UNFINISHED_UPLOAD")
         spec = creation.specification(payload.get("new_topic"))
         marker = verified_marker or drive.marker()
-        catalog_files, similar, route = creation.catalog_preview(root, drive, spec)
+        catalog_files, similar, route, paths = creation.catalog_preview(
+            root, drive, spec
+        )
         job = dict(
             scope=scope_id,
             created=time.time(),
             marker=marker,
             catalog_files=catalog_files,
+            catalog_paths=paths,
             route_digest=hashlib.sha256(route).hexdigest(),
         )
         markdown = route.decode("utf8")
@@ -421,14 +430,16 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         raise Problem("CONFIRMATION_REQUIRED")
     if pending:
         raise Problem("UNFINISHED_UPLOAD")
-    if drive.marker() != job["marker"]:
+    if (verified_marker or drive.marker()) != job["marker"]:
         raise Problem("VAULT_CHANGED")
     selected = job["choices"][choice - 1]
     proposal = job.pop("proposal", None)
     if "catalog_files" in job:
         # New standalone previews defer all derived pages to confirmation.
         # Old previews and video proposals keep their exact staged bytes.
-        before, rows = drive.checkout_creation(root, job["catalog_files"])
+        before, rows = drive.checkout_creation(
+            root, job["catalog_files"], job.get("catalog_paths")
+        )
         result, changes, _ = creation.stage(root, drive, rows, before, selected)
         if (
             hashlib.sha256(changes[selected["path"] + "/index.md"]).hexdigest()
