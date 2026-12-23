@@ -1,4 +1,4 @@
-"""Single-file installer and zipapp entry point for the default MyOpenClaw Hermes.
+"""Single-file installer and zipapp entry point for MyOpenClaw's Daoyuan profile.
 
 Run the verified script with Python 3.12+ -I -S in a Feishu DM. Only the
 installer fetches data. The installed zipapp runs entirely from its own files.
@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "75cd37d5742af4e3516b7a2fa0b76d2678280530"
+REVISION = "f7f4e2bd15d865571f8adf224ebd8847419a7c2e"
 URL = f"https://codeload.github.com/iHeadWater/mylibrary/zip/{REVISION}"
 PREFIX = f"mylibrary-{REVISION}/"
-SKILL = "skills/mylibrary-capture/SKILL.md"
+SKILL = "integrations/daoyuan/mylibrary-capture/SKILL.md"
 MEMBERS = (
     "LICENSE",
     SKILL,
@@ -44,7 +45,7 @@ MEMBERS = (
     ),
 )
 # Hash uncompressed, allowlisted contents. GitHub may recompress a source ZIP.
-EXPECTED = "f9f4da6c63f41b96e9d12f6579c6384e2a926371d7be421d93a79ac5be36371b"
+EXPECTED = "0a3a060afedbfd3753e084115f2b0f91ddaa91f739033d73b4949405d7a3fa49"
 LIMIT = 12 * 1024 * 1024
 
 
@@ -123,10 +124,11 @@ def context():
         not home.is_absolute()
         or not home.is_dir()
         or home != home.resolve()
-        or home.name != "data"
-        or e.get("HERMES_SESSION_PROFILE", "") not in ("", "default")
+        or home.parts[-3:] != ("data", "profiles", "daoyuan")
+        or e.get("HERMES_PROFILE") != "daoyuan"
+        or e.get("HERMES_SESSION_PROFILE", "") not in ("", "daoyuan")
     ):
-        stop("DEFAULT_HERMES_REQUIRED")
+        stop("DAOYUAN_REQUIRED")
     if (
         e.get("HERMES_SESSION_PLATFORM") != "feishu"
         or e.get("HERMES_SESSION_CHAT_TYPE") != "dm"
@@ -136,11 +138,10 @@ def context():
     ):
         stop("FEISHU_DM_REQUIRED")
     owner = e.get("HYDROLITAGENT_CAPTURE_OWNER")
-    if not owner:
-        uid = e.get("LARK_USER_OPEN_ID", "")
-        if not uid.startswith("ou_") or len(uid) <= 3:
-            stop("OWNER_NOT_CONFIGURED")
-        owner = "feishu:" + uid
+    if not owner or owner == "feishu:":
+        stop("OWNER_NOT_CONFIGURED")
+    if not re.fullmatch(r"feishu:[A-Za-z0-9_-]+", owner):
+        stop("OWNER_MISMATCH")
     if owner != "feishu:" + e["HERMES_SESSION_USER_ID"]:
         stop("OWNER_MISMATCH")
     for k in list(e):

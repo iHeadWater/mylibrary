@@ -59,8 +59,6 @@ def online(run, monkeypatch):
             monkeypatch.delenv(key)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    # context() derives this value when absent. Restore it on fixture teardown.
-    monkeypatch.setenv("HYDROLITAGENT_CAPTURE_OWNER", "")
     monkeypatch.setattr(sys, "argv", ["install_hermes_phone.py", "install"])
     return home
 
@@ -84,19 +82,21 @@ def test_no_download_outside_dm(online, monkeypatch):
 @pytest.fixture
 def run(tmp_path, bundle):
     tmp_path = tmp_path.resolve()
-    home = tmp_path / "data"
-    home.mkdir()
+    home = tmp_path / "data/profiles/daoyuan"
+    home.mkdir(parents=True)
     env = dict(
         HERMES_HOME=str(home),
         HOME=str(home),
         LC_ALL="C",
-        HERMES_SESSION_PROFILE="default",
+        HERMES_PROFILE="daoyuan",
+        HERMES_SESSION_PROFILE="daoyuan",
         HERMES_SESSION_PLATFORM="feishu",
         HERMES_SESSION_CHAT_TYPE="dm",
         HERMES_SESSION_CHAT_ID="chat",
         HERMES_SESSION_MESSAGE_ID="first",
         HERMES_SESSION_USER_ID="ou_tester",
-        LARK_USER_OPEN_ID="ou_tester",
+        LARK_USER_OPEN_ID="ou_default",
+        HYDROLITAGENT_CAPTURE_OWNER="feishu:ou_tester",
         HYDROLITAGENT_TOPICS_VAULT=str(tmp_path / "private"),
         HYDROLITAGENT_CAPTURE_REMOTE="remote:private",
         HYDROLITAGENT_CAPTURE_AUTO_EXACT="1",
@@ -131,7 +131,10 @@ def run(tmp_path, bundle):
         ("HERMES_SESSION_MESSAGE_ID", ""),
         ("HERMES_SESSION_PLATFORM", "discord"),
         ("HERMES_SESSION_PROFILE", "coder"),
-        ("LARK_USER_OPEN_ID", ""),
+        ("HERMES_PROFILE", "default"),
+        ("HERMES_SESSION_PROFILE", "default"),
+        ("HYDROLITAGENT_CAPTURE_OWNER", ""),
+        ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:ou_tester,ou_second"),
         ("HYDROLITAGENT_CAPTURE_OWNER", "feishu:someone_else"),
     ],
 )
@@ -192,7 +195,9 @@ def test_mobile(run):
     call("capture", "read", "--vault", "/tmp", "--hermes", "--json", ok=False)
     call("topics", "config", "set-vault", "/tmp", ok=False)
     assert not (home.parent / "private").exists()
-    env.update(HERMES_SESSION_USER_ID="ou_other", LARK_USER_OPEN_ID="ou_other")
+    env.update(
+        HERMES_SESSION_USER_ID="ou_other", HYDROLITAGENT_CAPTURE_OWNER="feishu:ou_other"
+    )
     call("topics", "list", "--json", ok=False)
     call("install", ok=False)
 
@@ -246,3 +251,26 @@ def test_linked_skill_dir(run, tmp_path):
     (home / "skills").symlink_to(tmp_path)
     call("install", ok=False)
     assert not (tmp_path / "mylibrary-phone").exists()
+
+
+def test_default_profile_cannot_install_or_run(run):
+    home, env, call = run
+    assert call("install")["ok"]
+    shared = home.parent.parent
+    assert not (shared / "skills").exists()
+    assert not (shared / "mylibrary-phone-test").exists()
+    env.update(
+        HERMES_SESSION_PROFILE="default",
+        HERMES_PROFILE="default",
+        HERMES_HOME=str(shared),
+        LARK_USER_OPEN_ID="ou_tester",
+    )
+    assert call("install", ok=False)["error"] == "DAOYUAN_REQUIRED"
+    assert call("topics", "list", "--json", ok=False)["error"] == "DAOYUAN_REQUIRED"
+
+
+def test_no_cross_app_fallback(run):
+    home, env, call = run
+    env.update(HYDROLITAGENT_CAPTURE_OWNER="", LARK_USER_OPEN_ID="ou_tester")
+    assert call("install", ok=False)["error"] == "OWNER_NOT_CONFIGURED"
+    assert not list(home.iterdir())
