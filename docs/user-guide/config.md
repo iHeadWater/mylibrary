@@ -174,9 +174,9 @@ rclone copy paper.pdf gdrive:
 uv run python -m hydrolitagent.zotero.zot_link_gdrive <ZOTERO_KEY> paper.pdf
 ```
 
-## 流水线可配置路径
+## 旧版流水线可配置路径（兼容）
 
-`run_paper_pipeline.sh` 支持以下环境变量覆盖：
+当前推荐使用 `scripts/download_paper.py`；旧版 `scripts/run_paper_pipeline.sh` 依赖外部 `paper-fetch` 项目，仅为旧容器/兼容流程保留，支持以下环境变量覆盖：
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|

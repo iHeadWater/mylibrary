@@ -2,6 +2,8 @@
 
 用手机给 Hermes 发一篇公开网页，在同一私聊里读摘要、选主题、找回笔记。首轮使用**独立测试库**，无需 Zotero、Drive 或额外的模型 API 密钥。阅读网页和生成摘要使用当前 Agent 已获授权的工具及模型。CLI 只处理提交给它的摘录，不联网抓取网页。
 
+![本地协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
+
 ## 先用离线示例验收
 
 在 MyLibrary 仓库根执行以下命令。需要 Python 3.12 以上和 uv。测试使用临时目录和模拟的飞书私聊环境。
