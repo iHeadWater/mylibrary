@@ -219,3 +219,116 @@ def test_mounts_must_not_contain_unexpected_credentials(drive_setup, role):
     )
     with pytest.raises(Problem):
         host.preflight(drive_setup)
+
+
+@posix
+def test_only_dedicated_publisher_config_can_write(drive_setup):
+    home = drive_setup
+    cfg = host.preflight(home)
+    for scope in ("drive.readonly", "drive"):
+        file = home / "publish.conf"
+        file.write_text("[gdrive]\ntype=drive\nscope=" + scope + "\ntoken=example\n")
+        file.chmod(0o600)
+        if scope == "drive.readonly":
+            with pytest.raises(Problem):
+                host.prepare_publisher(home, cfg)
+        else:
+            host.prepare_publisher(home, cfg)
+    binding = json.loads((home / "journal/binding.json").read_bytes())
+    assert binding == {k: v for k, v in cfg.items() if not k.endswith("_token")}
+    assert (home / "journal/state").is_dir()
+    assert host.preflight(home) == cfg
+    with pytest.raises(Problem):
+        host.prepare_publisher(home, {**cfg, "marker": "different"})
+
+
+@posix
+def test_mobile_stream_only_explicit_inbox(gateway, tmp_path, monkeypatch):
+    base = tmp_path.resolve()
+    inbox = base / "inbox"
+    inbox.mkdir()
+    monkeypatch.setenv("MYLIBRARY_VIDEO_ROOT", str(inbox))
+    source = inbox / "example.mp4"
+    source.write_bytes(b"original")
+    forbidden = base / "sensitive"
+    forbidden.write_bytes(b"x")
+    link = inbox / "video.mp4"
+    link.symlink_to(forbidden)
+    for path in (forbidden, link):
+        with pytest.raises(Problem), phone.open_input(path, phone=True):
+            pytest.fail()
+    with phone.open_input(source, phone=True) as f:
+        assert f.read() == b"original"
+    assert source.read_bytes() == b"original"
+
+
+@posix
+def test_known_p1_only_client_upgrade(drive_setup, monkeypatch):
+    import hashlib
+
+    home = drive_setup
+    target = home / "daoyuan/daoyuan_library.py"
+    old = b"known p1"
+    monkeypatch.setattr(host, "P1_CLIENT", hashlib.sha256(old).hexdigest())
+    original = target.read_bytes()
+    target.write_bytes(old + b"user")
+    with pytest.raises(Problem, match="CLIENT_MISMATCH"):
+        host.upgrade_client(home)
+    assert target.read_bytes() == old + b"user"
+    target.write_bytes(old)
+    before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file() and p != target}
+    host.upgrade_client(home)
+    assert target.read_bytes() == original
+    assert all(p.read_bytes() == data for p, data in before.items())
+    assert host.preflight(home)["vault"] == "research"
+
+
+@posix
+def test_upload_refuses_modified_bytes(gateway, tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    monkeypatch.setenv("MYLIBRARY_VIDEO_ROOT", str(root))
+    source = root / "test.mp4"
+    source.write_bytes(b"start")
+
+    def send(*args):
+        with source.open("ab") as output:
+            output.write(b"more")
+        args[-1].read(100)
+
+    monkeypatch.setattr(phone, "send", send)
+    with pytest.raises(Problem, match="ATTACHMENT_CHANGED"):
+        phone.transfer({"vault": "sample"}, None, source, {})
+
+
+@posix
+def test_drive_roles_must_have_distinct_grants(drive_setup):
+    for name, scope, access in (
+        ("rclone.conf", "drive.readonly", "a"),
+        ("publish.conf", "drive", "b"),
+    ):
+        token = json.dumps({"access_token": access, "refresh_token": "same"})
+        path = drive_setup / name
+        path.write_text(f"[gdrive]\ntype=drive\nscope={scope}\ntoken={token}\n")
+        path.chmod(0o600)
+    with pytest.raises(Problem, match="DISTINCT_DRIVE_GRANTS_REQUIRED"):
+        host.prepare_publisher(drive_setup, host.preflight(drive_setup))
+
+
+@posix
+def test_image_preview_is_one_verified_asset(tmp_path, monkeypatch, gateway):
+    import base64
+    import hashlib
+
+    root = tmp_path.resolve()
+    monkeypatch.setenv("HERMES_HOME", str(root))
+    raw = b"test-frame"
+    data = {
+        "jpeg": base64.b64encode(raw).decode(),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    path = phone.cache_preview(data)
+    assert path.is_relative_to(root / "cache") and path.read_bytes() == raw
+    assert not (path.stat().st_mode & 0o077)
+    with pytest.raises(Problem):
+        phone.cache_preview({**data, "sha256": "a" * 64})
+    assert path.read_bytes() == raw

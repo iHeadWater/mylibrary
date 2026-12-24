@@ -444,3 +444,137 @@ def test_material_listing_pins_directory_during_root_swap(vault, monkeypatch):
         "materials"
     ] == ["资料/案例.pdf"]
     assert swapped_once
+
+
+@pytest.fixture
+def publishing(vault):
+    class FakeBroker:
+        async def call(self, caller, tool, data, stream=None):
+            if stream:
+                assert b"".join([chunk async for chunk in stream]) == b"abc"
+            return {
+                "ok": True,
+                "role": caller.role,
+                "session": caller.session,
+                "message": caller.message,
+                "tool": tool,
+                "data": data,
+            }
+
+    app = create_app(
+        Library.local(vault, "demo", "sample-id"),
+        "a" * 64,
+        "b" * 64,
+        "owner-1",
+        publisher=FakeBroker(),
+    )
+    with TestClient(app, base_url="https://127.0.0.1:8766") as c:
+        yield c
+
+
+def test_only_authenticated_gateway_supplies_phone_scope(publishing):
+    data = {
+        "tool": "preview_change",
+        "args": {
+            "vault": "demo",
+            "topic": "rain",
+            "link": {"url": "https://example.org"},
+        },
+    }
+    url = "/v1/topics"
+    for extra in ({}, {"X-MyLibrary-Message": "c" * 64}):
+        assert not publishing.post(url, headers={**PHONE, **extra}, json=data).json()[
+            "ok"
+        ]
+    headers = {
+        **PHONE,
+        "X-MyLibrary-Message": "c" * 64,
+        "X-MyLibrary-Session": "d" * 64,
+    }
+    response = publishing.post(url, headers=headers, json=data).json()
+    assert response["role"] == "phone" and response["message"] == "c" * 64
+    assert "owner-1" not in response["session"]
+    for field in ("role", "message", "confirmed", "path", "request_id"):
+        forged = {"tool": data["tool"], "args": {**data["args"], field: "pc"}}
+        assert not publishing.post(url, headers=headers, json=forged).json()["ok"]
+
+
+def test_pc_operations_do_not_expose_host_approval_or_local_paths(publishing):
+    tools = {t["name"]: t for t in mcp(publishing, "tools/list")["tools"]}
+    assert {
+        "preview_change",
+        "commit_change",
+        "submit_job",
+        "authorize_job",
+        "pending_change",
+    } <= tools.keys()
+    assert not {"approve", "upload_file"} & tools.keys()
+    assert not tools["commit_change"]["annotations"]["readOnlyHint"]
+    args = {"vault": "demo", "url": "https://youtu.be/X4SyCMN4P8Y"}
+    for other in ({}, {"request_id": "1", "path": "/secret"}):
+        assert mcp(
+            publishing, "tools/call", name="submit_job", arguments={**args, **other}
+        )["isError"]
+    result = mcp(
+        publishing,
+        "tools/call",
+        name="submit_job",
+        arguments={**args, "request_id": "one"},
+    )["structuredContent"]
+    assert (
+        result["role"] == "pc" and result["data"] == args and result["message"] == "one"
+    )
+
+
+def test_binary_endpoint_keeps_roles_separate(publishing, client):
+    headers = {
+        "X-MyLibrary-Vault": "demo",
+        "X-MyLibrary-Message": "c" * 64,
+        "X-MyLibrary-Session": "d" * 64,
+        "X-Filename": "%E6%B2%B3.txt",
+        "X-Content-SHA256": "0" * 64,
+    }
+    assert (
+        client.post(
+            "/v1/file", headers={**PHONE, **headers}, content=b"abc"
+        ).status_code
+        == 401
+    )
+    for path, allowed, other, role in (
+        ("/v1/file", PHONE, PC, "phone"),
+        ("/v1/pc-file", PC, PHONE, "pc"),
+    ):
+        assert (
+            publishing.post(
+                path, headers={**headers, **other}, content=b"abc"
+            ).status_code
+            == 401
+        )
+        result = publishing.post(
+            path, headers={**headers, **allowed}, content=b"abc"
+        ).json()
+        assert result["role"] == role and result["tool"] == "upload_file"
+        assert result["data"] == {
+            "filename": "河.txt",
+            "sha256": "0" * 64,
+            "size": 3,
+            "vault": "demo",
+        }
+
+
+def test_pc_can_use_fresh_upload_after_cancellation(publishing):
+    headers = {
+        **PC,
+        "X-MyLibrary-Vault": "demo",
+        "X-Filename": "file.txt",
+        "X-Content-SHA256": "0" * 64,
+    }
+
+    def upload(message):
+        return publishing.post(
+            "/v1/pc-file",
+            headers={**headers, "X-MyLibrary-Request": message},
+            content=b"abc",
+        ).json()["message"]
+
+    assert upload("first") == upload("first") != upload("second")

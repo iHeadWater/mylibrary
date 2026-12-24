@@ -1,9 +1,12 @@
-"""One authenticated, read-only topic API for PC MCP and the trusted Feishu gateway."""
+"""One authenticated topic API for PC MCP and the trusted Feishu gateway."""
 
+import hashlib
 import json
+import os
 import re
 import secrets
 from pathlib import Path
+from urllib.parse import unquote
 
 import anyio
 from mcp import types
@@ -15,7 +18,9 @@ from starlette.routing import Route
 
 from scripts.hermes_video_preflight import Problem
 
-from . import settings
+from . import interface, settings
+from .actions import Caller
+from .broker import Broker
 from .catalog import Library
 
 HOSTS = ["127.0.0.1:8766", "localhost:8766", "mylibrary:8766"]
@@ -66,17 +71,83 @@ def error(code):
     return {"ok": False, "error": code}
 
 
-def create_app(library, pc_token, phone_token, owner):
+def create_app(library, pc_token, phone_token, owner, *, publisher=None):
     settings.check_tokens(pc_token, phone_token)
     if not isinstance(owner, str) or not re.fullmatch("[a-zA-Z0-9_-]{1,128}", owner):
         raise Problem("INVALID_AUTH_CONFIG")
 
-    async def execute(tool, args):
-        if not isinstance(tool, str) or tool not in TOOLS or not isinstance(args, dict):
+    body_limit = 128 * 1024 if publisher else MAX_REQUEST
+
+    def caller(headers=None, message=None):
+        if headers is None:
+            return Caller(
+                "pc",
+                hashlib.sha256(pc_token.encode()).hexdigest(),
+                message or secrets.token_hex(16),
+            )
+        session = headers.getlist("x-mylibrary-session")
+        message = headers.getlist("x-mylibrary-message")
+        if (
+            len(session) != 1
+            or len(message) != 1
+            or not all(re.fullmatch("[a-f0-9]{64}", v) for v in session + message)
+        ):
+            raise Problem("INVALID_CALLER")
+        return Caller(
+            "phone",
+            hashlib.sha256((owner + "." + session[0]).encode()).hexdigest(),
+            message[0],
+        )
+
+    async def upload(request):
+        h = request.headers
+        try:
+            if h.getlist("x-mylibrary-vault") != [library.vault]:
+                raise Problem("VAULT_MISMATCH")
+            if "transfer-encoding" in h or len(h.getlist("content-length")) != 1:
+                raise Problem("INVALID_ATTACHMENT")
+            name = unquote(h["x-filename"], errors="strict")
+            sha = h["x-content-sha256"]
+            if not re.fullmatch("[a-f0-9]{64}", sha):
+                raise Problem("INVALID_ATTACHMENT")
+            request_id = h.get("x-mylibrary-request")
+            if request_id is not None and not re.fullmatch(
+                "[a-zA-Z0-9_-]{1,96}", request_id
+            ):
+                raise Problem("INVALID_REQUEST")
+            identity = (
+                caller(h)
+                if request.url.path == "/v1/file"
+                else caller(message=request_id)
+            )
+            data = {
+                "vault": library.vault,
+                "filename": name,
+                "size": int(h["content-length"]),
+                "sha256": sha,
+            }
+            result = await publisher.call(
+                identity, "upload_file", data, request.stream()
+            )
+            return JSONResponse(result, 200 if result["ok"] else 400)
+        except Problem as exc:
+            return JSONResponse(error(str(exc)), 400)
+        except (KeyError, ValueError, TypeError):
+            return JSONResponse(error("INVALID_ATTACHMENT"), 400)
+
+    async def execute(tool, args, headers=None):
+        if not isinstance(tool, str) or not isinstance(args, dict):
             return error("INVALID_REQUEST")
         args = args.copy()
-        vault = args.pop("vault", None)
         try:
+            if tool not in TOOLS:
+                if not publisher or tool not in interface.OPERATIONS:
+                    return error("INVALID_REQUEST")
+                if args.get("vault") != library.vault:
+                    return error("VAULT_MISMATCH")
+                message = interface.validate(tool, args, pc=headers is None)
+                return await publisher.call(caller(headers, message), tool, args)
+            vault = args.pop("vault", None)
             return await anyio.to_thread.run_sync(
                 library.read, vault, TOOLS[tool][0], args, limiter=limiter
             )
@@ -92,7 +163,7 @@ def create_app(library, pc_token, phone_token, owner):
     async def phone(request):
         body = bytearray()
         async for chunk in request.stream():
-            if len(body) + len(chunk) > MAX_REQUEST:
+            if len(body) + len(chunk) > body_limit:
                 return JSONResponse(error("REQUEST_TOO_LARGE"), 413)
             body.extend(chunk)
         try:
@@ -101,20 +172,27 @@ def create_app(library, pc_token, phone_token, owner):
                 raise ValueError
         except (ValueError, RecursionError):
             return JSONResponse(error("INVALID_REQUEST"), 400)
-        data = await execute(data["tool"], data["args"])
+        data = await execute(data["tool"], data["args"], request.headers)
         return JSONResponse(data, 200 if data["ok"] else 400)
 
     async def list_tools(ctx, params):
-        return types.ListToolsResult(tools=list(definitions(library.vault)))
+        tools = list(definitions(library.vault))
+        if publisher:
+            tools.extend(interface.definitions(library.vault))
+        return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx, params):
         data = await execute(params.name, params.arguments)
+        image = data.pop("jpeg", None)
+        content = [
+            types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))
+        ]
+        if image:
+            content.append(
+                types.ImageContent(type="image", mimeType="image/jpeg", data=image)
+            )
         return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text", text=json.dumps(data, ensure_ascii=False)
-                )
-            ],
+            content=content,
             structuredContent=data,
             isError=not data["ok"],
         )
@@ -126,9 +204,17 @@ def create_app(library, pc_token, phone_token, owner):
     app = server.streamable_http_app(
         stateless_http=True,
         json_response=True,
-        max_request_body_size=MAX_REQUEST,
+        max_request_body_size=body_limit,
         transport_security=TransportSecuritySettings(allowed_hosts=HOSTS),
         custom_starlette_routes=[
+            *(
+                [
+                    Route(name, upload, methods=["POST"])
+                    for name in ("/v1/file", "/v1/pc-file")
+                ]
+                if publisher
+                else []
+            ),
             Route("/healthz", health),
             Route("/v1/topics", phone, methods=["POST"]),
         ],
@@ -138,7 +224,10 @@ def create_app(library, pc_token, phone_token, owner):
         if scope["type"] == "http":
             headers = Headers(scope=scope)
             path = scope["path"]
-            token = {"/mcp": pc_token, "/v1/topics": phone_token}.get(path)
+            tokens = {"/mcp": pc_token, "/v1/topics": phone_token}
+            if publisher:
+                tokens.update({"/v1/file": phone_token, "/v1/pc-file": pc_token})
+            token = tokens.get(path)
             auth = headers.getlist("authorization")
             if (
                 "origin" in headers
@@ -153,7 +242,8 @@ def create_app(library, pc_token, phone_token, owner):
                     auth[0].encode("latin-1"), ("Bearer " + token).encode()
                 )
                 or (
-                    path == "/v1/topics" and headers.getlist("x-feishu-user") != [owner]
+                    path in ("/v1/topics", "/v1/file")
+                    and headers.getlist("x-feishu-user") != [owner]
                 )
             ):
                 return await JSONResponse(error("UNAUTHORIZED"), 401)(
@@ -177,7 +267,13 @@ def main():
     else:
         raise Problem("INVALID_BINDING")
 
-    app = create_app(library, cfg["pc_token"], cfg["phone_token"], cfg["owner"])
+    app = create_app(
+        library,
+        cfg["pc_token"],
+        cfg["phone_token"],
+        cfg["owner"],
+        publisher=Broker() if os.getenv("MYLIBRARY_PUBLISH") == "1" else None,
+    )
     uvicorn.run(
         app,
         host="0.0.0.0",

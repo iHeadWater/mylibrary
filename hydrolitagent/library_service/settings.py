@@ -2,6 +2,7 @@
 
 import json
 import re
+from hashlib import sha256
 from pathlib import Path
 
 from scripts.hermes_video_preflight import Problem, clean, drive_flags
@@ -35,15 +36,18 @@ def check_tokens(pc, phone):
         raise Problem("INVALID_AUTH_CONFIG")
 
 
-def check_remote(path):
-    """Refuse a shared/writable config. The OAuth grant must also be read-only."""
+def check_remote(path, *, write=False):
+    """Require separate, role-specific rclone configurations."""
+    error = (
+        "PRIVATE_PUBLISH_DRIVE_REQUIRED" if write else "PRIVATE_READONLY_DRIVE_REQUIRED"
+    )
     lines = [
         line.strip()
         for line in path.read_text("utf8").splitlines()
         if line.strip() and not line.strip().startswith(("#", ";"))
     ]
     if not lines or lines[0] != "[gdrive]":
-        raise Problem("PRIVATE_READONLY_DRIVE_REQUIRED")
+        raise Problem(error)
     fields = {}
     for line in lines[1:]:
         key, sep, value = line.partition("=")
@@ -62,15 +66,27 @@ def check_remote(path):
                 "team_drive",
             }
         ):
-            raise Problem("PRIVATE_READONLY_DRIVE_REQUIRED")
+            raise Problem(error)
         fields[key] = value.strip()
     if (
         fields.get("type") != "drive"
-        or fields.get("scope") != "drive.readonly"
+        or fields.get("scope") != ("drive" if write else "drive.readonly")
         or fields.get("team_drive")
         or not fields.get("token")
     ):
-        raise Problem("PRIVATE_READONLY_DRIVE_REQUIRED")
+        raise Problem(error)
+
+    token = fields["token"]
+    unique = {token}
+    try:
+        data = json.loads(token)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        for field in ("access_token", "refresh_token"):
+            if isinstance(data.get(field), str) and data[field]:
+                unique.add(data[field])
+    return {sha256(v.encode()).digest() for v in unique}
 
 
 def load_server(directory: Path, remote_config: Path):

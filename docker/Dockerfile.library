@@ -1,4 +1,4 @@
-# Read-only topic service. No model client, browser, media binaries or gateway.
+# Query API and optional publisher. No media binaries, model SDKs or gateway.
 FROM python:3.12-slim
 RUN --mount=type=secret,id=build_ca \
     if [ -f /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca; fi \
@@ -9,7 +9,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1
 COPY hydrolitagent/__init__.py hydrolitagent/_config.py hydrolitagent/
 COPY hydrolitagent/topics/*.py hydrolitagent/topics/
-COPY hydrolitagent/daoyuan/__init__.py hydrolitagent/daoyuan/query.py hydrolitagent/daoyuan/drive.py hydrolitagent/daoyuan/
+COPY hydrolitagent/daoyuan/__init__.py hydrolitagent/daoyuan/query.py hydrolitagent/daoyuan/drive.py hydrolitagent/daoyuan/media.py hydrolitagent/daoyuan/local_video.py hydrolitagent/daoyuan/cloud_video.py hydrolitagent/daoyuan/notes.py hydrolitagent/daoyuan/workflow.py hydrolitagent/daoyuan/contract.py hydrolitagent/daoyuan/remote.py hydrolitagent/daoyuan/delivery.py hydrolitagent/daoyuan/creation.py hydrolitagent/daoyuan/
+COPY hydrolitagent/literature/__init__.py hydrolitagent/literature/
+COPY hydrolitagent/literature/video_notes/__init__.py hydrolitagent/literature/video_notes/naming.py hydrolitagent/literature/video_notes/subs.py hydrolitagent/literature/video_notes/local.py hydrolitagent/literature/video_notes/online.py hydrolitagent/literature/video_notes/
 COPY hydrolitagent/library_service/*.py hydrolitagent/library_service/
 COPY scripts/hermes_video_preflight.py scripts/daoyuan_library.py scripts/
 RUN chmod -R a+rX /app

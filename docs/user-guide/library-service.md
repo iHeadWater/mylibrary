@@ -2,6 +2,8 @@
 
 P1 提供一个只读容器。PC Agent 通过 MCP 接入，道元通过飞书私聊客户端接入。两端看到同一份主题位置、素材清单和学习路线。本服务不需要模型密钥、视频工具或本机 Zotero，也不会启动视频 Worker。
 
+需要写入或处理视频时，按[共享归档与隔离任务](library-archive.md)显式启用发布服务。
+
 ## 先用两条样例验证
 
 在 Mac 或 Linux 的 Docker 宿主机上进入 MyLibrary 源码根目录。需要 Python 3.12、OpenSSL、Docker 和 Compose v2.24 或更新版本。使用本机 Docker 引擎和默认构建器。宿主启动器依赖仓库的 `scripts/`，仅安装 Python wheel 无法启动服务。

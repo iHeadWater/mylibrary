@@ -6,6 +6,8 @@ import json
 import ssl
 import subprocess
 import sys
+import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -51,7 +53,7 @@ async def pc(config, calls):
     ):
         await session.initialize()
         tools = (await session.list_tools()).tools
-        if {t.name for t in tools} != {name for name, _ in SAMPLE}:
+        if not {name for name, _ in SAMPLE} <= {t.name for t in tools}:
             raise ValueError
         for name, args in calls:
             result = await session.call_tool(name, dict(vault=config["vault"], **args))
@@ -61,35 +63,133 @@ async def pc(config, calls):
     return results
 
 
-def simulate_dm():
+def simulate_dm(calls=SAMPLE, message="fixture", *, reject=False):
     # Only the private test client on the example network is allowed this fixture.
     env = {
         "HERMES_PROFILE": "daoyuan",
+        "MYLIBRARY_VIDEO_ROOT": "/tmp/inbox",
         "HERMES_SESSION_PROFILE": "daoyuan",
         "HERMES_HOME": "/opt/data/profiles/daoyuan",
         "HERMES_SESSION_USER_ID": "sample-owner",
         "HERMES_SESSION_PLATFORM": "feishu",
         "HERMES_SESSION_CHAT_TYPE": "dm",
-        "HERMES_SESSION_MESSAGE_ID": "fixture",
+        "HERMES_SESSION_MESSAGE_ID": message,
         "HERMES_SESSION_CHAT_ID": "sample-chat",
         "HYDROLITAGENT_CAPTURE_OWNER": "feishu:sample-owner",
     }
-    return [
-        json.loads(
-            subprocess.check_output(
-                [sys.executable, "-I", "-S", "/client/daoyuan_library.py", name],
-                input=json.dumps(args, ensure_ascii=False).encode(),
-                env=env,
-                timeout=30,
-            )
+    results = []
+    for name, args in calls:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", "/client/daoyuan_library.py", name],
+            input=json.dumps(args, ensure_ascii=False).encode(),
+            env=env,
+            timeout=90,
+            capture_output=True,
+            check=False,
         )
-        for name, args in SAMPLE
-    ]
+        if proc.returncode != (2 if reject else 0):
+            raise ValueError("operation failed", name)
+        results.append(json.loads(proc.stdout))
+    return results
+
+
+def dm(name, message, **args):
+    return simulate_dm([(name, args)], message)[0]
+
+
+def confirm(name, message, draft):
+    return dm(name, message, job=draft["job"], confirmation=draft["confirmation"])
+
+
+def brief():
+    paper = {
+        "schema_version": 1,
+        "operation": "paper_input",
+        "ok": True,
+        "status": "READY",
+        "item": {
+            "item_key": "PT44BCH3",
+            "title": "Sample",
+            "item_type": "conferencePaper",
+            "venue": "test",
+            "date": "2026",
+        },
+        "pdf": {
+            "attachment_key": "RHWCWQT3",
+            "file_size_bytes": 100,
+            "sha256": "a" * 64,
+        },
+    }
+    body = "## 一句话\n\n这是离线验证用的样例正文，检查跨容器的任务队列、快读卡渲染、人工确认和归档回执。"
+    job = dm("submit_job", "brief", brief={"paper": paper, "body": body})
+    confirm("authorize_job", "compute", job)
+    for _ in range(45):
+        state = dm("get_job", "status", job=job["job"])
+        if state["status"] not in ("running", "queued"):
+            break
+        time.sleep(1)
+    if state["status"] != "ready":
+        raise ValueError
+    draft = dm("preview_change", "preview-card", job=job["job"])
+    if body not in draft["markdown"]:
+        raise ValueError
+    result = confirm("commit_change", "save-card", draft)
+    if result["source"] != "cards/PT44BCH3/card_brief.md":
+        raise ValueError
+
+
+def publish(worker):
+    # Called exclusively by smoke --publish in a fresh project with synthetic data.
+    spec = {
+        "slug": "delta",
+        "title": "三角洲",
+        "goal": "了解案例",
+        "steps": ["阅读资料"],
+    }
+    draft = simulate_dm(
+        [
+            (
+                "preview_change",
+                {"new_topic": spec, "link": {"url": "https://example.org/demo"}},
+            )
+        ],
+        "proposal",
+    )[0]
+    auth = {k: draft[k] for k in ("job", "confirmation")}
+    save = [("commit_change", auth)]
+    if (
+        simulate_dm(save, "proposal", reject=True)[0].get("error")
+        != "CONFIRMATION_REQUIRED"
+    ):
+        raise ValueError
+    result = simulate_dm(save, "approve")[0]
+    if result != simulate_dm([("get_receipt", {"job": draft["job"]})], "verify")[0]:
+        raise ValueError
+    inbox = Path("/tmp/inbox")
+    inbox.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(dir=inbox) as td:
+        source = Path(td) / "河流.txt"
+        source.write_bytes(b"sample")
+        uploaded = dm("upload_file", "upload", path=str(source))
+        draft = dm(
+            "preview_change", "draft-file", topic="river", attachment=uploaded["job"]
+        )
+        saved = confirm("commit_change", "save-file", draft)
+        if (
+            saved["material"] != "方向/河流/materials/河流.txt"
+            or source.read_bytes() != b"sample"
+        ):
+            raise ValueError
+    if worker:
+        brief()
+    return result
 
 
 def check(role):
     cfg = json.loads(Path("/client/client.json").read_bytes())
     sample = cfg["vault"] == "sample"
+    if role in ("publish", "worker") and sample:
+        return publish(role == "worker")
     if role == "pc":
         rows = asyncio.run(pc(cfg, SAMPLE if sample else SAMPLE[:1]))
     elif role == "daoyuan" and sample:
@@ -102,7 +202,7 @@ def check(role):
     ):
         raise ValueError
     if sample and not (
-        rows[0]["total"] == 2
+        rows[0]["total"] >= 2
         and rows[1]["path_rel"] == "方向/河流"
         and rows[1]["registered"]
         and "学习路线" in rows[2]["markdown"]
