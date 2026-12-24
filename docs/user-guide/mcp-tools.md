@@ -8,6 +8,17 @@ Zotero MCP Server 通过 streamable HTTP 传输在端口 8002 上暴露 12 个�
 
 ![Zotero 收藏里的条目列表](../assets/screenshots/zotero-query.webp){width=820}
 
+## 启动与连接
+
+```bash
+# 在仓库根启动 MCP 服务；保持该终端运行
+uv run python -m hydrolitagent.zotero.server
+```
+
+- 服务使用 streamable HTTP，端口 **8002**，端点路径 `/mcp`。容器里消费者连接 `http://zotero-mcp:8002/mcp`；本机运行时可连接 `http://127.0.0.1:8002/mcp`。在 Claude Code、DeepSeek Harness 等 MCP 客户端里添加这个 streamable HTTP 地址即可。
+- 10 个 Web API 工具需要 `.env` 中的 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID`；2 个 Local API 工具需要 Zotero Desktop 正在运行并开启“允许其他应用程序与 Zotero 通信”。本机运行时用 `ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119`（容器内默认指向宿主机的 `host.docker.internal:23119`）。
+- 这 12 个工具全部只读；论文下载和入库由 `scripts/download_paper.py` 等单独命令完成。
+
 ## 工具概览
 
 ### Web API 工具（10 个）

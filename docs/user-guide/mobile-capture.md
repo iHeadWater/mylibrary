@@ -35,6 +35,8 @@
 
 ## 开发者离线验收
 
+![本地协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
+
 在 MyLibrary 仓库根执行以下命令。需要 Python 3.12 以上和 uv。测试使用临时目录和模拟的飞书私聊环境。
 
 ```bash

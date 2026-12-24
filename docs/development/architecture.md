@@ -26,7 +26,7 @@ hydrolitagent/
 └── scholars/                # 按人/机构统计论文产出、位次与研究方向
 
 hydrolitagent/cards/         # 文献卡与主题卡（⑤ 沉淀成资产；默认 PDF→Markdown，跨平台）
-├── cli.py                   # 七条核心命令的注册与分发（含 run 的两阶段与 doctor）
+├── cli.py                   # 14 个子命令的注册与分发（含 run 的两阶段与 doctor）
 ├── paper_input.py           # 单篇 Zotero 论文输入（个人/群组库）
 ├── card_draft.py            # 单篇主体卡草稿生成
 ├── card_validation.py       # 主体卡确定性代码校验门禁

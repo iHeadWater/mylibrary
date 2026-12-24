@@ -187,7 +187,7 @@ uv run mkdocs build --strict
 
 ## 发布在线文档
 
-在线文档地址：[Hydro AI Papers](https://iheadwater.github.io/mylibrary/)。
+在线文档地址：[mylibrary 文档](https://iheadwater.github.io/mylibrary/)。
 它只展示 `docs/` 构建出的静态网页，不运行 Zotero 或 AI 制卡服务。
 
 ### 日常更新

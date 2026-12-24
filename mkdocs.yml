@@ -1,13 +1,15 @@
-site_name: Hydro AI Papers
+site_name: mylibrary
 site_url: https://iheadwater.github.io/mylibrary/
-site_description: 水利科研的入库与消费两侧 —— 论文下载与 Zotero 入库；读库、精读、主题、公众号/播客；以及长期知识资产（文献卡、主题池）
+site_description: 面向水文与水资源科研的本地知识工作台：论文入库、精读证据卡、主题综合、周报与视频。
 repo_url: https://github.com/iHeadWater/mylibrary
 theme:
   name: material
   language: zh
   features:
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
-    - navigation.expand
+    - navigation.top
     - search.highlight
     - content.code.copy
     - content.code.annotate
@@ -46,6 +48,10 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - admonition
   - footnotes
+  - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   # attr_list 必须早于 toc 生效（attr_list treeprocessor 优先级 8，toc 为 5），
   # 否则 toc 先按 slugify 生成 id，显式 {#id} 会被忽略。
   # 用途：让中文标题能带 ASCII 锚点（如 `## 精读产物根 {#reading-output-root}`），
@@ -61,7 +67,8 @@ nav:
       - 5 分钟上手: getting-started/quickstart.md
       - 环境排障: getting-started/troubleshooting.md
   - 用户指南:
-      - 总览: user-guide/index.md
+      - 使用指南: user-guide/index.md
+      - 功能手册: user-guide/features.md
       - MCP Server 工具: user-guide/mcp-tools.md
       - 论文入库流水线: user-guide/paper-pipeline.md
       - 论文 PDF 下载: user-guide/download-pdf.md
