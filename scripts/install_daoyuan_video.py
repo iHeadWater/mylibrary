@@ -11,20 +11,30 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "ce67a7af9896742c77a31b122401e1932fea7f83"
-EXPECTED = "08e5145187b2eefea9a903dbdfee7dbcf01ae8e97f8a35cac2092327f844bd73"
+REVISION = "4eee8d1e797125567baa54fd2fca16385e6bdaf3"
+EXPECTED = "01f4f5a6712a2978b35e4d875de9082c7d9d260b7c9b75089eeba4e15ede990d"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
     "LICENSE",
     SKILL,
+    "integrations/daoyuan/mylibrary-topic-manage/SKILL.md",
     "scripts/hermes_video_preflight.py",
     "hydrolitagent/__init__.py",
     "hydrolitagent/_config.py",
     "hydrolitagent/literature/__init__.py",
     *(
         f"hydrolitagent/daoyuan/{name}.py"
-        for name in ("__init__", "entry", "drive", "media", "notes", "workflow")
+        for name in (
+            "__init__",
+            "entry",
+            "drive",
+            "media",
+            "notes",
+            "workflow",
+            "creation",
+            "query",
+        )
     ),
     *(
         f"hydrolitagent/literature/video_notes/{name}.py"

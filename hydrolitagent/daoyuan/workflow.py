@@ -16,7 +16,8 @@ from hydrolitagent.topics.publish import atomic_write_text
 from hydrolitagent.topics.search import rank
 from scripts.hermes_video_preflight import Problem, require_owner
 
-from . import media, notes
+from . import creation, media, notes
+from . import query as topic_query
 from .drive import digest
 
 TTL = 3600
@@ -52,7 +53,8 @@ def publish(job, drive, path, folder):
         raise Problem("VAULT_CHANGED")
     writes = job["writes"]
     expected = job["before"].copy()
-    current, _ = drive.inventory()
+    proposed = job["result"].get("created_topic")
+    current, _ = drive.inventory(proposed)
     for name, encoded in writes.items():
         if current.get(name) == digest(base64.b64decode(encoded)):
             expected[name] = current[name]
@@ -67,7 +69,7 @@ def publish(job, drive, path, folder):
         elif drive.read(name) != data:
             raise Problem("VERIFY_FAILED")
         expected[name] = digest(data)
-    if drive.marker() != job["marker"] or drive.inventory()[0] != expected:
+    if drive.marker() != job["marker"] or drive.inventory(proposed)[0] != expected:
         raise Problem("VERIFY_FAILED")
     result = job["result"]
     save(
@@ -79,6 +81,53 @@ def publish(job, drive, path, folder):
     )
     cleanup(path)
     return dict(status="saved", **result)
+
+
+def encode_changes(changes, video):
+    writes = {
+        f"media/videos/{video['id']}/{f['name']}": f["data"]
+        for f in video.get("frames", [])
+    }
+    writes.update(
+        {name: base64.b64encode(data).decode() for name, data in changes.items()}
+    )
+    return writes
+
+
+def plan_topic(drive, root, job, spec, note=None):
+    if drive.marker() != job["marker"]:
+        raise Problem("VAULT_CHANGED")
+    before, rows = drive.checkout(root)
+    if "before" in job and before != job["before"]:
+        raise Problem("REMOTE_CHANGED")
+    job["before"] = before
+    result, changes, similar = creation.stage(
+        root, drive, rows, before, spec, job.get("video"), note
+    )
+    if result.get("source") in before:
+        job["reused_source"] = result["source"]
+        job["folders"] = {t["slug"]: t["path"] for t in rows}
+    job["proposal"] = dict(
+        result=result, files=encode_changes(changes, job.get("video", {}))
+    )
+    return similar
+
+
+def preview(state, key, job, message, choices, markdown, similar):
+    job.update(
+        choices=choices,
+        preview_message=message,
+        confirmation=key + "-" + secrets.token_hex(5),
+    )
+    save(state / (key + ".json"), job)
+    return dict(
+        status="needs_confirmation",
+        job=key,
+        confirmation=job["confirmation"],
+        choices=choices,
+        markdown=markdown,
+        similar=similar,
+    )
 
 
 def page(video, offset):
@@ -131,18 +180,46 @@ def dispatch(state, drive, op, payload, folder):
             old.unlink()
             continue
         if (
-            op == "commit"
+            op in ("commit", "abandon")
             and prior["scope"] == scope_id
-            and prior.get("reply") == message
+            and message in (prior.get("reply"), prior.get("release_reply"))
             and prior.get("confirmation") != payload.get("confirmation")
         ):
             raise Problem("CONFIRMATION_REQUIRED")
     root = folder / "vault"
     root.mkdir()
+    if op == "pending":
+        if not pending:
+            return dict(status="clear")
+        partial = pending[0]
+        if partial["scope"] != scope_id:
+            raise Problem("UNFINISHED_UPLOAD")
+        return dict(
+            status="incomplete",
+            confirmation=partial["confirmation"],
+            choice=partial["choice"],
+            topic=partial["result"]["topic"],
+        )
+    if op == "create":
+        if pending:
+            raise Problem("UNFINISHED_UPLOAD")
+        spec = creation.specification(payload.get("new_topic"))
+        job = dict(scope=scope_id, created=now, marker=drive.marker())
+        similar = plan_topic(drive, root, job, spec)
+        markdown = (root / spec["path"] / "index.md").read_text(encoding="utf8")
+        return preview(
+            state,
+            secrets.token_hex(10),
+            job,
+            message,
+            [dict(spec, new=True)],
+            markdown,
+            similar,
+        )
     if op in ("fetch", "read"):
         bv = media.identify(payload.get("url"))
         for partial in pending:
-            if partial["video"]["id"] == bv:
+            if partial.get("video", {}).get("id") == bv:
                 if partial["scope"] != scope_id:
                     raise Problem("UNFINISHED_UPLOAD")
                 return dict(
@@ -150,6 +227,8 @@ def dispatch(state, drive, op, payload, folder):
                     confirmation=partial["confirmation"],
                     choice=partial["choice"],
                 )
+        if pending:
+            raise Problem("UNFINISHED_UPLOAD")
         marker = drive.marker()
         before, rows = drive.checkout(root)
         items = notes.catalog(root, rows)
@@ -172,13 +251,14 @@ def dispatch(state, drive, op, payload, folder):
         if old:
             video["frames"] = []
         query = video["title"] + " " + " ".join(c["text"] for c in video["cues"])
-        matches = rank(items, query, limit=50)
+        matches = rank(items, query, limit=50, format_match=topic_query.redact)
         matched = {m["slug"] for m in matches}
         matches.extend(
             dict(slug=i.mapping.slug, title=i.mapping.title, matched=[])
             for i in items
             if i.mapping.slug not in matched
         )
+        matches = topic_query.redact(matches)
         key = secrets.token_hex(10)
         job = dict(
             scope=scope_id,
@@ -188,6 +268,9 @@ def dispatch(state, drive, op, payload, folder):
             marker=marker,
             topics=matches,
         )
+        if old:
+            job["reused_source"] = old.relative_to(root).as_posix()
+            job["folders"] = {t["slug"]: t["path"] for t in rows}
         save(state / (key + ".json"), job)
         public = {
             **video,
@@ -227,7 +310,16 @@ def dispatch(state, drive, op, payload, folder):
         ):
             raise Problem("CONFIRMATION_REQUIRED")
         # Release only the local queue. Preserve a receipt, never undo remote edits.
-        save(path, dict(scope=scope_id, created=now, reply=job["reply"], released=True))
+        save(
+            path,
+            dict(
+                scope=scope_id,
+                created=now,
+                reply=job["reply"],
+                release_reply=message,
+                released=True,
+            ),
+        )
         cleanup(path)
         return dict(status="released_unverified", possible_files=list(job["writes"]))
     if job.get("released"):
@@ -246,6 +338,8 @@ def dispatch(state, drive, op, payload, folder):
         cleanup(path)
         path.unlink()
         return dict(status="cancelled")
+    if op in ("cues", "frames", "preview") and "video" not in job:
+        raise Problem("INVALID_REQUEST")
     if op == "cues":
         return page(job["video"], payload.get("offset"))
     if op == "frames":
@@ -257,26 +351,45 @@ def dispatch(state, drive, op, payload, folder):
         return dict(paths=out)
     if op == "preview":
         note = payload.get("note")
-        text, _ = notes.render(job["video"], note)
+        text, timeline = notes.render(job["video"], note)
         choices = [t for t in job["topics"] if t["slug"] in note["topics"]]
+        job.pop("proposal", None)
+        similar = []
+        if "new_topic" in payload:
+            if pending:
+                raise Problem("UNFINISHED_UPLOAD")
+            spec = creation.specification(payload["new_topic"])
+            if spec["slug"] not in note["topics"]:
+                raise Problem("INVALID_NOTE")
+            similar = plan_topic(drive, root, job, spec, note)
+            choices.append(dict(spec, new=True))
         if len(choices) != len(note["topics"]):
             raise Problem("INVALID_NOTE")
         choices = [
             dict(**t, reason=notes.plain(note["topics"][t["slug"]])) for t in choices
         ]
-        job.update(
-            note=note,
-            choices=choices,
-            preview_message=message,
-            confirmation=token[:20] + "-" + secrets.token_hex(5),
-        )
-        save(path, job)
-        return dict(
-            status="needs_confirmation",
-            confirmation=job["confirmation"],
-            choices=choices,
-            markdown=text,
-        )
+        job["note"] = note
+        if job.get("reused_source"):
+            # Additional topics only save the interpretation, not another full note.
+            parts = []
+            for item in choices:
+                slug = item["slug"]
+                folder = item["path"] if item.get("new") else job["folders"][slug]
+                parts.append(
+                    notes.interpretation(
+                        job["video"],
+                        note,
+                        slug,
+                        timeline,
+                        root / job["reused_source"],
+                        root / folder,
+                    )
+                )
+            text = "\n---\n".join(parts)
+        response = preview(state, token[:20], job, message, choices, text, similar)
+        if job.get("reused_source"):
+            response["reused_source"] = job["reused_source"]
+        return response
     choice = payload.get("choice")
     if (
         op != "commit"
@@ -290,21 +403,34 @@ def dispatch(state, drive, op, payload, folder):
         raise Problem("UNFINISHED_UPLOAD")
     if drive.marker() != job["marker"]:
         raise Problem("VAULT_CHANGED")
-    before, rows = drive.checkout(root)
-    if before != job["before"]:
-        raise Problem("REMOTE_CHANGED")
-    slug = job["choices"][choice - 1]["slug"]
-    video = job["video"]
-    result, changes = notes.stage(root, rows, before, video, job["note"], slug)
-    writes = {
-        f"media/videos/{video['id']}/{f['name']}": f["data"] for f in video["frames"]
-    }
+    selected = job["choices"][choice - 1]
+    proposal = job.pop("proposal", None)
+    if selected.get("new"):
+        drive.require_new_folder(selected["slug"])
+        before, _ = drive.inventory()
+        if before != job["before"]:
+            raise Problem("REMOTE_CHANGED")
+        result, writes = proposal["result"], proposal["files"]
+    else:
+        before, rows = drive.checkout(root)
+        if before != job["before"]:
+            raise Problem("REMOTE_CHANGED")
+        video = job["video"]
+        result, changes = notes.stage(
+            root, rows, before, video, job["note"], selected["slug"]
+        )
+        writes = encode_changes(changes, video)
     for name, data in writes.items():
-        if name in before and drive.read(name) != base64.b64decode(data):
+        if (
+            name.startswith("media/")
+            and name in before
+            and drive.read(name) != base64.b64decode(data)
+        ):
             raise Problem("MEDIA_CONFLICT")
-    writes.update(
-        {name: base64.b64encode(data).decode() for name, data in changes.items()}
-    )
+    names = {name.casefold(): name for name in before}
+    for name in writes:
+        if names.setdefault(name.casefold(), name) != name:
+            raise Problem("AMBIGUOUS_DRIVE_FILE")
     job.update(result=result, choice=choice, writes=writes, reply=message)
     save(path, job)
     return publish(job, drive, path, folder)

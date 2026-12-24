@@ -135,6 +135,17 @@ else:
         assert call("list", payload={}, ok=False)["error"] == "OWNER_DM_REQUIRED"
         return
     assert (home / "skills/mylibrary-video/SKILL.md").is_file()
+    assert (home / "skills/mylibrary-topic-manage/SKILL.md").is_file()
+    preview = call(
+        "create",
+        payload={
+            "new_topic": dict(
+                title="新的研究", slug="research", goal="目标", steps=["起步"]
+            )
+        },
+    )
+    assert preview["choices"][0]["new"]
+    assert call("cancel", payload={"job": preview["job"]})["status"] == "cancelled"
     assert not list((home / "mylibrary-phone-test").iterdir())
     url = "BV1REx46NEc4"
     job = call(
@@ -201,3 +212,70 @@ def test_bootstrap_topics_only(tmp_path, monkeypatch):
     monkeypatch.setattr(install, "download", download)
     monkeypatch.setattr(subprocess, "call", execute)
     assert install.main() == 0
+
+
+def test_upgrade_existing_video_keeps_pending_and_settings(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    root = home / "mylibrary-video"
+    state = root / "state"
+    state.mkdir(parents=True)
+    skill = home / "skills" / root.name / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    old = b"old video app"
+    settings = {"owner": "fake", "marker": "bound", "remote": "gdrive:Vault"}
+    (root / "settings.json").write_text(json.dumps(settings))
+    (root / "yt_dlp.whl").write_bytes(b"wheel")
+    monkeypatch.setattr(media, "WHEEL_SHA", hashlib.sha256(b"wheel").hexdigest())
+    skill.write_bytes(b"original")
+    (state / "pending.json").write_bytes(b"journal")
+    (root / "app.zip").write_bytes(old)
+    app = home / "installer.zip"
+    data = source(home)
+    install.build(data, app, install.digest(install.sources(data)))
+    monkeypatch.setattr(sys, "argv", [str(app)])
+    with pytest.raises(Problem, match="CONFLICT"):
+        entry.install(home, root, settings, topics=False)
+    monkeypatch.setattr(entry, "OLD_VIDEO_APP", hashlib.sha256(old).hexdigest())
+    monkeypatch.setattr(
+        entry, "OLD_VIDEO_SKILL", hashlib.sha256(b"original").hexdigest()
+    )
+    with pytest.raises(Problem, match="CONFLICT"):
+        entry.install(home, root, dict(settings, owner="other"), topics=False)
+    skill.write_bytes(b"local edit")
+    with pytest.raises(Problem, match="CONFLICT"):
+        entry.install(home, root, settings, topics=False)
+    assert (root / "app.zip").read_bytes() == old
+    skill.write_bytes(b"original")
+    entry.install(home, root, settings, topics=False)
+    entry.install(home, root, settings, topics=False)
+    assert (root / "app.zip").read_bytes() == app.read_bytes()
+    assert b"name: mylibrary-video" in skill.read_bytes()
+    assert (home / "skills/mylibrary-topic-manage/SKILL.md").is_file()
+    assert (state / "pending.json").read_bytes() == b"journal"
+    assert entry.read_settings(root) == settings
+
+
+def test_concurrent_install_does_not_overwrite_other_skill(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    app = home / "installer.zip"
+    data = source(home)
+    install.build(data, app, install.digest(install.sources(data)))
+    monkeypatch.setattr(sys, "argv", [str(app)])
+    other = home / "skills/mylibrary-topic-manage/SKILL.md"
+
+    def download(*args, **kwargs):
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"created during download")
+        return io.BytesIO(b"wheel")
+
+    monkeypatch.setattr(media, "WHEEL_SHA", hashlib.sha256(b"wheel").hexdigest())
+    monkeypatch.setattr(entry, "urlopen", download)
+    with pytest.raises(Problem, match="SKILL_CONFLICT"):
+        entry.install(home, home / "mylibrary-video", {}, topics=False)
+    assert other.read_bytes() == b"created during download"

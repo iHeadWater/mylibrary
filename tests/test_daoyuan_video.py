@@ -433,3 +433,226 @@ def test_transcription_does_not_consume_confirmation_window(setup, monkeypatch):
 
     monkeypatch.setattr(media, "collect", slow)
     assert prepare(run)
+
+
+NEW = dict(
+    slug="flood-model",
+    title="山洪预警模型",
+    goal="评估预警效果",
+    steps=["比较数据来源", "检验漏报率"],
+)
+
+
+def test_new_topic_from_phone(setup, monkeypatch):
+    from hydrolitagent.daoyuan import query
+
+    run, vault, drive = setup
+    before = snapshot(vault)
+    config = Path(os.environ["RCLONE_CONFIG"]).read_bytes()
+    preview = run("create", new_topic=NEW)
+    assert preview["choices"][0]["path"] == "topics/flood-model"
+    assert preview["similar"][0]["slug"] == "flood"
+    assert "检验漏报率" in preview["markdown"]
+    token = preview["confirmation"]
+    assert before == snapshot(vault)
+    with pytest.raises(auth.Problem, match="CONFIRMATION_REQUIRED"):
+        run("commit", confirmation=token, choice=1)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    result = run("commit", confirmation=token, choice=1)
+    assert result["status"] == "saved" and result["topic"] == "flood-model"
+    assert run("commit", confirmation=token, choice=1)["status"] == "already_saved"
+    assert (
+        "评估预警效果"
+        in query.run(drive, "route", dict(slug="flood-model"))["markdown"]
+    )
+    assert query.run(drive, "list", {})["total"] == 3
+    assert cli.show_topic(vault, "flood-model")["title"] == NEW["title"]
+    after = snapshot(vault)
+    assert "山洪预警模型" in after["topics/_generated/_topics.md"].decode()
+    assert cli.build(vault, topic="flood-model")["ok"] and snapshot(vault) == after
+    for name, data in before.items():
+        if not name.startswith("topics/_generated/"):
+            assert after[name] == data
+    assert config == Path(os.environ["RCLONE_CONFIG"]).read_bytes()
+
+
+@pytest.mark.parametrize(
+    "changes,error",
+    [
+        (dict(slug="flood"), "TOPIC_EXISTS"),
+        (dict(title="雷达降雨"), "TOPIC_EXISTS"),
+        (dict(slug="../private"), "INVALID_TOPIC"),
+        (dict(path="outside"), "INVALID_TOPIC"),
+        (dict(steps=[]), "INVALID_TOPIC"),
+        (dict(title="注入\n#"), "INVALID_TOPIC"),
+    ],
+)
+def test_invalid_new_topic(setup, changes, error):
+    run, vault, _ = setup
+    before = snapshot(vault)
+    with pytest.raises(auth.Problem, match=error):
+        run("create", new_topic=dict(NEW, **changes))
+    assert snapshot(vault) == before
+
+
+def test_create_auto_slug_cancel_and_conflict(setup, monkeypatch):
+    run, vault, _ = setup
+    before = snapshot(vault)
+    new = {k: v for k, v in NEW.items() if k != "slug"}
+    preview = run("create", new_topic=new)
+    assert preview["choices"][0]["slug"].isascii()
+    run("cancel", job=preview["job"])
+    assert snapshot(vault) == before
+    preview = run("create", new_topic=NEW)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    target = vault / "topics/flood-model"
+    target.mkdir()
+    (target / "index.md").write_bytes(b"PC")
+    before = snapshot(vault)
+    with pytest.raises(auth.Problem, match="TOPIC_EXISTS|REMOTE_CHANGED"):
+        run("commit", confirmation=preview["confirmation"], choice=1)
+    assert snapshot(vault) == before
+
+
+@pytest.mark.parametrize("choice", [1, 2])
+def test_new_video_option(setup, monkeypatch, choice):
+    run, vault, drive = setup
+    before = snapshot(vault)
+    job = run("fetch", url=URL)["job"]
+    note = dict(
+        NOTE, topics={"flood": "山洪案例", "flood-model": "在模型中检验土壤含水量。"}
+    )
+    preview = run("preview", job=job, note=note, new_topic=NEW)
+    assert [x["slug"] for x in preview["choices"]] == ["flood", "flood-model"]
+    assert preview["choices"][-1]["steps"] == NEW["steps"]
+    assert before == snapshot(vault)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    token = preview["confirmation"]
+    saved = run("commit", confirmation=token, choice=choice)
+    assert saved["topic"] == preview["choices"][choice - 1]["slug"]
+    assert (vault / "topics/flood-model").exists() == (choice == 2)
+    assert "视频解读" in (vault / saved["index"]).read_text(encoding="utf8")
+    assert len(list((vault / "sources/videos").glob("*.md"))) == 1
+    assert run("fetch", url=BV)["status"] == "already_saved"
+
+
+def test_interrupted_new_topic_before_catalog(setup, monkeypatch):
+    run, vault, drive = setup
+    preview = run("create", new_topic=NEW)
+    original = drive.upload
+
+    def fail(name, *args):
+        if name.endswith("_topics.json"):
+            raise auth.Problem("DRIVE_UNAVAILABLE")
+        original(name, *args)
+
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    kwargs = dict(confirmation=preview["confirmation"], choice=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(drive, "upload", fail)
+        with pytest.raises(auth.Problem, match="DRIVE_UNAVAILABLE"):
+            run("commit", **kwargs)
+    assert (vault / "topics/flood-model/refs.toml").exists()
+    assert run("pending")["confirmation"] == kwargs["confirmation"]
+    with pytest.raises(auth.Problem, match="UNFINISHED_UPLOAD"):
+        run("fetch", url=BV)
+    assert run("commit", **kwargs)["status"] == "saved"
+    assert run("pending")["status"] == "clear"
+
+
+def test_creation_rejects_case_alias_of_generated_page(setup):
+    run, vault, _ = setup
+    (vault / "topics/_generated/FLOOD-MODEL.md").write_bytes(b"private")
+    before = snapshot(vault)
+    with pytest.raises(auth.Problem, match="TOPIC_EXISTS"):
+        run("create", new_topic=NEW)
+    assert before == snapshot(vault)
+
+
+def test_creation_redacts_suggestions(setup):
+    run, vault, _ = setup
+    (vault / "学习/山洪/index.md").write_text(
+        "# 山洪预警 https://user:PRIVATE@example.org/a?token=PRIVATE", encoding="utf8"
+    )
+    preview = run("create", new_topic=NEW)
+    assert "PRIVATE" not in str(preview)
+    assert "PRIVATE" not in str(run("fetch", url=URL))
+
+
+def test_abandon_message_cannot_create_another_topic(setup, monkeypatch):
+    run, _, drive = setup
+    first = run("create", new_topic=NEW)["confirmation"]
+    other = run("create", new_topic=dict(NEW, slug="other"))["confirmation"]
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    with monkeypatch.context() as patch:
+
+        def fail(*args):
+            raise auth.Problem("DRIVE_UNAVAILABLE")
+
+        patch.setattr(drive, "upload", fail)
+        with pytest.raises(auth.Problem, match="DRIVE_UNAVAILABLE"):
+            run("commit", confirmation=first, choice=1)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m3")
+    run("abandon", confirmation=first, accept_partial=True)
+    with pytest.raises(auth.Problem, match="CONFIRMATION_REQUIRED"):
+        run("commit", confirmation=other, choice=1)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m4")
+    assert run("commit", confirmation=other, choice=1)["status"] == "saved"
+
+
+def test_additional_preview_matches_new_interpretation(setup, monkeypatch):
+    run, vault, _ = setup
+    token = prepare(run)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    prior = run("commit", confirmation=token, choice=1)
+    source = vault / prior["source"]
+    original = source.read_bytes()
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m3")
+    job = run("fetch", url=URL, additional=True)["job"]
+    note = dict(
+        NOTE,
+        topics={NEW["slug"]: "新的解读角度"},
+        chapters=[dict(NOTE["chapters"][0], body="仅在完整笔记中")],
+    )
+    second = run("preview", job=job, note=note, new_topic=NEW)
+    assert second["reused_source"] == prior["source"]
+    assert "仅在完整笔记中" not in second["markdown"]
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m4")
+    result = run("commit", confirmation=second["confirmation"], choice=1)
+    assert (vault / result["interpretation"]).read_text(encoding="utf8") == second[
+        "markdown"
+    ]
+    assert original == source.read_bytes()
+
+
+@pytest.mark.parametrize("with_video", [False, True])
+def test_new_topic_stage_matches_pc_on_all_platforms(tmp_path, with_video):
+    """CI can exercise the same creation pipeline even without rclone."""
+    import json
+
+    from hydrolitagent.daoyuan import creation
+    from hydrolitagent.daoyuan.drive import CATALOG, digest
+
+    root = tmp_path.resolve() / "staging"
+    root.mkdir()
+    assert cli.create_topic(root, "old", "已有主题")["ok"]
+    original = snapshot(root)
+    before = {name: digest(data) for name, data in original.items()}
+    rows = auth.entries(json.loads(original[CATALOG]))
+
+    class Local:
+        def require_new_folder(self, slug):
+            assert not (root / "topics" / slug).exists()
+
+    spec = creation.specification(NEW)
+    video_args = (
+        (VIDEO, dict(NOTE, topics={NEW["slug"]: "新的模型视角"})) if with_video else ()
+    )
+    result, changes, _ = creation.stage(root, Local(), rows, before, spec, *video_args)
+    assert list(changes)[-1] == CATALOG
+    assert result["created_topic"] == spec["path"]
+    assert snapshot(root) == {**original, **changes}
+    assert cli.list_topics(root)["ok"]
+    assert len(cli.list_topics(root)["topics"]) == 2
+    assert cli.build(root, topic=NEW["slug"])["ok"]
+    assert snapshot(root) == {**original, **changes}

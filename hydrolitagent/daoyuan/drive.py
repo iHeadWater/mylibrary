@@ -111,7 +111,15 @@ class Drive:
             raise Problem("REMOTE_CHANGED")
         return data
 
-    def inventory(self):
+    def require_new_folder(self, slug):
+        # A directory can exist without a mapping (even when entirely empty).
+        listing = json.loads(
+            self.call("lsjson", "--max-depth", "1", self.remote + "/topics")
+        )
+        if any(item["Path"].casefold() == slug for item in listing):
+            raise Problem("TOPIC_EXISTS")
+
+    def inventory(self, proposed=None):
         """List just index inputs. Never fetch attachments to enumerate materials."""
         catalog = self.read(CATALOG, 2 * MIB)
         topics = entries(json.loads(catalog))
@@ -124,6 +132,8 @@ class Drive:
             "/reading/themes/TH-*.md",
             "/log.md",
         ]
+        if proposed:
+            patterns.append(f"/{topic_folder(proposed)}/**")
         for row in topics:
             folder = topic_folder(row["path"])
             patterns.extend(
