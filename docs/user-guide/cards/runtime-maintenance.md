@@ -4,6 +4,8 @@
 
 安装与凭据见[前提与配置](../../getting-started/installation.md)。
 
+![本次运行：paths --check 与 cards doctor 的实际输出](../../assets/screenshots/features/15-runtime-checks-terminal.png){width=820}
+
 ## 状态文件在哪
 
 程序自己维护的状态都在**仓库根**：
