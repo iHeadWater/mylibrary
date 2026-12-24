@@ -1,6 +1,7 @@
 """Mobile capture contracts. No network, real vault, model or Hermes required."""
 import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -15,6 +16,9 @@ from hydrolitagent.topics.config import load_refs
 def vault(tmp_path, monkeypatch, capsys):
     root = tmp_path / "vault"
     root.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path.resolve() / "data/profiles/daoyuan"))
+    monkeypatch.setenv("HERMES_PROFILE", "daoyuan")
+    monkeypatch.setenv("HERMES_SESSION_PROFILE", "daoyuan")
     monkeypatch.setenv("HYDROLITAGENT_CAPTURE_STATE", str(tmp_path / "private"))
     monkeypatch.setenv("HYDROLITAGENT_CAPTURE_OWNER", "feishu:owner")
     monkeypatch.delenv("HYDROLITAGENT_CAPTURE_AUTO_EXACT", raising=False)
@@ -323,3 +327,36 @@ def test_hash_route_is_not_a_section_anchor():
     assert source_id(root + "#/article/1") != source_id(root + "#/article/2")
     assert source_id(root + "#!/a") != source_id(root + "#!/b")
     assert source_id(root + "#section") == source_id(root)
+
+@pytest.mark.parametrize("field", ["HERMES_PROFILE", "HERMES_SESSION_PROFILE", "HERMES_HOME"])
+def test_wrong_hermes_profile_rejected_before_capture(run, monkeypatch, field):
+    monkeypatch.setenv(field, "/opt/data" if field == "HERMES_HOME" else "default")
+    run("doctor", {}, error="DAOYUAN_REQUIRED")
+
+
+def test_missing_session_never_falls_back_to_local_in_hermes(monkeypatch):
+    from hydrolitagent.capture.session import session
+    from hydrolitagent.topics.config import TopicsError
+
+    for key in tuple(os.environ):
+        if key.startswith("HERMES_"):
+            monkeypatch.delenv(key)
+    assert session(False) == ("local", "")
+    for key in ("HERMES_PROFILE", "HERMES_HOME", "HERMES_SESSION_PROFILE"):
+        with monkeypatch.context() as patch:
+            patch.setenv(key, "default")
+            with pytest.raises(TopicsError) as exc:
+                session(False)
+            assert exc.value.code == "SESSION_REQUIRED"
+
+
+def test_relative_daoyuan_home_rejected(run, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", "data/profiles/daoyuan")
+    run("doctor", {}, error="DAOYUAN_REQUIRED")
+
+
+def test_gateway_route_without_process_profile(run, monkeypatch):
+    monkeypatch.delenv("HERMES_PROFILE")
+    assert run("doctor", {})["hermes"]
+    monkeypatch.delenv("HERMES_SESSION_PROFILE")
+    run("doctor", {}, error="DAOYUAN_REQUIRED")
