@@ -1,6 +1,6 @@
-# 功能手册：做什么、怎么做、得到什么
+# 功能手册
 
-这页把 mylibrary 的当前功能按 **功能 → 步骤 → 结果** 集中讲清楚，并附上运行截图和进一步阅读的入口。第一次使用，请先完成[前提与配置](../getting-started/installation.md)。所有命令都从仓库根执行；默认产物根是 `outputs/`，实际位置可以用下面的命令查看：
+这页把 mylibrary 的 17 个功能按 **能做什么 → 怎么开始 → 得到什么** 展开，方便逐项查阅。想先看实际工作流，读[使用指南](index.md)；第一次使用，先完成[前提与配置](../getting-started/installation.md)。所有命令都从仓库根执行；默认产物根是 `outputs/`，实际位置可以用下面的命令查看：
 
 ```bash
 uv run hydrolitagent paths --json
@@ -14,9 +14,6 @@ uv run hydrolitagent paths --json
 | 内容生产 | [周度文献综述](#weekly-review) · [公众号周报与配图](#wechat) · [论文动画课](#paper-video) · [B 站投稿](#bilibili) · [视频笔记](#video-notes) |
 | 素材、采集与统计 | [主题素材库](#topics) · [手机私聊收网页](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) |
 | 运行维护与实验工具 | [运行与模型自查](#runtime-checks) · [知识图谱](#graph) · [论文复现](#repro) |
-
-!!! note "截图说明"
-    以下配图来自 2026-12-24 的本机运行或仓库已有示例；为便于阅读，终端输出中的长路径和长 JSON 有删节。写库、推送和投稿等动作需要在你的环境中配置凭据后执行。
 
 ## 论文、文献卡与主题
 
@@ -70,7 +67,7 @@ uv run hydrolitagent paths --json
 
 **截图**
 
-![本次运行：标题解析与 arXiv PDF 下载](../assets/screenshots/features/01-ingest-terminal.png){width=820}
+![标题解析与 arXiv PDF 下载](../assets/screenshots/features/01-ingest-terminal.png){width=820}
 
 **详细**
 
@@ -107,7 +104,7 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：Zotero MCP Server 启动与 tools/list（Local API）](../assets/screenshots/features/02-zotero-mcp-terminal.png){width=820}
+![Zotero MCP Server 启动与 tools/list（Local API）](../assets/screenshots/features/02-zotero-mcp-terminal.png){width=820}
 
 **详细**
 
@@ -172,7 +169,7 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：校验通过并保存后的文献卡阅读页](../assets/screenshots/features/03-cards.png){width=820}
+![校验通过并保存后的文献卡阅读页](../assets/screenshots/features/03-cards.png){width=820}
 
 **详细**
 
@@ -220,9 +217,9 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：主题池只读审计与候选 dry-run 预览](../assets/screenshots/features/04-themes-terminal.png){width=820}
+![主题池只读审计与候选 dry-run 预览](../assets/screenshots/features/04-themes-terminal.png){width=820}
 
-![已有示例：主题阅读页](../assets/screenshots/theme-page.png){width=820}
+![主题阅读页](../assets/screenshots/theme-page.png){width=820}
 
 **详细**
 
@@ -253,9 +250,9 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：在隔离输出根重建阅读层](../assets/screenshots/features/05-reading-layer-terminal.png){width=820}
+![在隔离输出根重建阅读层](../assets/screenshots/features/05-reading-layer-terminal.png){width=820}
 
-![已有示例：Obsidian 阅读层首页](../assets/screenshots/reading-layer-home.png){width=820}
+![Obsidian 阅读层首页](../assets/screenshots/reading-layer-home.png){width=820}
 
 **详细**
 
@@ -287,7 +284,7 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![已有示例：每周文献综述](../assets/screenshots/weekly-review.png){width=820}
+![每周文献综述](../assets/screenshots/weekly-review.png){width=820}
 
 **详细**
 
@@ -326,9 +323,9 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：wechat.push --dry-run 生成的公众号 HTML](../assets/screenshots/features/07-wechat-article.png){width=820}
+![wechat.push --dry-run 生成的公众号 HTML](../assets/screenshots/features/07-wechat-article.png){width=820}
 
-![本次运行：wechat.figure 从 Zotero PDF 抽取的配图](../assets/screenshots/features/07-wechat-figure.webp){width=820}
+![wechat.figure 从 Zotero PDF 抽取的配图](../assets/screenshots/features/07-wechat-figure.webp){width=820}
 
 **详细**
 
@@ -368,9 +365,9 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：paper_video setup 与 prepare](../assets/screenshots/features/08-paper-video-terminal.png){width=820}
+![paper_video setup 与 prepare](../assets/screenshots/features/08-paper-video-terminal.png){width=820}
 
-![已有示例：论文动画课成片](../assets/showcase/drlim.jpg){width=820}
+![论文动画课成片](../assets/showcase/drlim.jpg){width=820}
 
 **详细**
 
@@ -407,9 +404,9 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **截图**
 
-![本次运行：B 站投稿链路 dry-run](../assets/screenshots/features/09-bilibili-terminal.png){width=820}
+![B 站投稿 dry-run：生成封面与 MP4](../assets/screenshots/features/09-bilibili-terminal.png){width=820}
 
-![本次运行：dry-run 自动生成的封面](../assets/screenshots/features/09-bilibili-cover.png){width=820}
+![自动生成的 B 站封面](../assets/screenshots/features/09-bilibili-cover.png){width=820}
 
 **详细**
 
@@ -455,7 +452,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **截图**
 
-![本次运行：视频笔记生成页（本地视频 + SRT）](../assets/screenshots/features/10-video-notes.png){width=820}
+![视频笔记生成页（本地视频 + SRT）](../assets/screenshots/features/10-video-notes.png){width=820}
 
 **详细**
 
@@ -505,9 +502,9 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **截图**
 
-![本次运行：主题创建、添加素材与搜索](../assets/screenshots/features/11-topics-terminal.png){width=820}
+![主题创建、添加素材与搜索](../assets/screenshots/features/11-topics-terminal.png){width=820}
 
-![已有示例：AI Scientist 主题素材索引页](../assets/screenshots/topics-index-ai-scientist.png){width=820}
+![AI Scientist 主题素材索引页](../assets/screenshots/topics-index-ai-scientist.png){width=820}
 
 **详细**
 
@@ -534,7 +531,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **截图**
 
-![本次运行：手机私聊收网页的本地协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
+![手机私聊收网页的本地协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
 
 **详细**
 
@@ -574,7 +571,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **截图**
 
-![本次运行：学者与机构发文统计](../assets/screenshots/features/13-scholars-terminal.png){width=820}
+![学者与机构发文统计](../assets/screenshots/features/13-scholars-terminal.png){width=820}
 
 **详细**
 
@@ -604,7 +601,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **截图**
 
-![本次运行：两个科研 workflow skill 的离线自测](../assets/screenshots/features/14-research-workflow-terminal.png){width=820}
+![两个科研 workflow skill 的离线自测](../assets/screenshots/features/14-research-workflow-terminal.png){width=820}
 
 **详细**
 
@@ -645,7 +642,7 @@ uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup
 
 **截图**
 
-![本次运行：路径可写性与能力自查](../assets/screenshots/features/15-runtime-checks-terminal.png){width=820}
+![路径可写性与能力自查](../assets/screenshots/features/15-runtime-checks-terminal.png){width=820}
 
 **详细**
 
@@ -675,7 +672,7 @@ uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
 
 **截图**
 
-![本次运行：1 篇论文抽取的交互式知识图谱（27 节点 / 49 边 / 5 社区）](../assets/screenshots/features/16-graph.png){width=820}
+![1 篇论文抽取的交互式知识图谱（27 节点 / 49 边 / 5 社区）](../assets/screenshots/features/16-graph.png){width=820}
 
 **详细**
 
@@ -705,4 +702,4 @@ uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
 
 **截图**
 
-![本次运行：equation_from_data 当前在已知问题处失败](../assets/screenshots/features/17-repro-terminal.png){width=820}
+![equation_from_data 当前在已知问题处失败](../assets/screenshots/features/17-repro-terminal.png){width=820}

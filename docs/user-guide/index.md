@@ -1,64 +1,73 @@
-# 用户指南
+# 使用指南
 
-**先用这个顺序开始**：完成[前提与配置](../getting-started/installation.md) → 看[功能手册](features.md)挑一个任务 → 按对应页面的步骤做。每个功能在功能手册里都按「做什么 → 怎么做 → 得到什么」说明，并附运行截图；本页是按类别找页面的入口。
+mylibrary 把科研工作里反复发生的动作串成一条线：**收论文 → 读成证据 → 组织成主题 → 产出内容 → 沉淀为资产**。按你现在想完成的目标选入口；需要逐条命令时，查[功能手册](features.md)。
 
-## 论文与知识资产
+第一次使用，先看[5 分钟上手](../getting-started/quickstart.md)；需要准备环境，看[安装与配置](../getting-started/installation.md)。
 
-| 功能 | 页面 |
-|---|---|
-| 下载论文并加入 Zotero（DOI / arXiv / 标题 / OpenReview / CNKI / 本地 PDF） | [论文入库流水线](paper-pipeline.md) · [论文 PDF 下载](download-pdf.md) · [Zotero 入库（linked_file）](zotero-sync.md) |
-| 查询自己的 Zotero 库（12 个 MCP 工具） | [MCP Server 工具](mcp-tools.md) |
-| 单篇论文 → 文献卡 / 主体卡、校验与版本 | [文献卡与主题卡](cards/index.md)（细分页见下） |
-| 轻量快读卡 | [在 Obsidian 里读产物](cards/reading-in-obsidian.md) |
-| 多张卡 → 候选主题、主题池维护 | [统一文献池与主题池](cards/unified-theme-pool.md) |
-| 生成读得进去的 Obsidian 阅读层 | [在 Obsidian 里读产物](cards/reading-in-obsidian.md) |
+## 收论文 {#collect}
 
-## 内容生产
+从 DOI、arXiv、标题、OpenReview 或本地 PDF 开始。mylibrary 解析元数据、检查 PDF、处理重复，把条目和 PDF 挂进 Zotero，同时让库里的内容可被检索。
 
-| 功能 | 页面 |
-|---|---|
-| 一周文献 → 8 段分析卡 → 中文公众号文章 | [文献深度处理](literature.md) |
-| 周报成稿、配图、封面与公众号草稿 | [文献深度处理](literature.md) |
-| 单篇论文 → 中文论文动画课 | [论文动画课](paper-video.md) |
-| 音频 → B 站视频稿件 | [文献深度处理](literature.md) |
-| B 站 / 本地视频 → 中文视频笔记 | [视频笔记](video-notes.md) |
+![Zotero 条目下的 linked_file 附件](../assets/screenshots/zotero-ingest.webp){width=820}
 
-## 素材、采集与统计
+- [论文入库流水线](paper-pipeline.md)：缺 PDF 补挂、批量入库和故障排查
+- [PDF 下载与出版商处理](download-pdf.md)：开放获取、付费墙、CNKI
+- [Zotero 入库（linked_file）](zotero-sync.md)
+- [检索自己的 Zotero 库（MCP Server）](mcp-tools.md)
 
-| 功能 | 页面 |
-|---|---|
-| 新建、加素材、搜索和维护主题素材库 | [主题与素材（学习路线）](topics.md) |
-| 手机私聊里收网页、选主题、读回笔记 | [手机私聊收网页](mobile-capture.md) |
-| 按人 / 机构统计 OpenAlex 发文 | [学者与机构论文统计](scholars/index.md) |
-| 科研证据卡 L0–L3 与人工筛选后的主题综合 | [功能手册](features.md) · [公共模板](cards/templates.md) |
+## 读成证据 {#evidence}
 
-## 运行维护与实验工具
+把一篇论文转为带页锚点的 Markdown，再生成可追溯的证据卡。每张卡都有逐字引文、页码和覆盖率校验；只需要快速浏览时，也可以先做一张快读卡。
 
-| 功能 | 页面 |
-|---|---|
-| 产物根、模型、转换器、运行器自查 | [运行维护](cards/runtime-maintenance.md) · [环境排障](../getting-started/troubleshooting.md) |
-| 知识图谱（实验性） | [模块架构](../development/architecture.md) |
-| 论文复现 | [功能手册](features.md) |
+![证据卡正文中的内嵌图](../assets/screenshots/card-inline-figure.png){width=820}
 
-## 文献卡与主题卡：细分页
+- [文献卡与主题卡](cards/index.md)
+- [单篇论文输入](cards/paper-input.md) · [主体卡草稿](cards/subject-card-draft.md) · [校验门禁](cards/subject-card-validation.md)
+- [两阶段制卡与自查](cards/run-and-doctor.md)
 
-从**你自己的** Zotero 文献出发：文献卡 → 代码校验 → 候选主题。默认路径是 PDF→Markdown，
-macOS / Linux / Windows 行为一致，**不需要 Poppler**。
-配好之后多数事直接跟 agent 说人话即可，见[概述](cards/index.md)。
+## 组织成主题 {#themes}
 
-| 页面 | 讲什么 |
-|---|---|
-| [概述](cards/index.md) | 是什么、14 个子命令、边界 |
-| [单篇论文输入](cards/paper-input.md) · [主体卡草稿](cards/subject-card-draft.md) · [主体卡校验](cards/subject-card-validation.md) | 单篇三步 |
-| [两阶段制卡与自查](cards/run-and-doctor.md) | `cards run prepare/finalize` 协议与 `cards doctor` 检查项 |
-| [统一主题池](cards/unified-theme-pool.md) | 一个研究问题一个长期主题：候选演化、合并/拆分、正式主题保护 |
-| [公共模板](cards/templates.md) · [运行维护](cards/runtime-maintenance.md) | 模板资产与排障 |
-| [项目级设计](../development/platform/project-design.md) · [配置字段参考](../development/platform/config.md) | 开发者向 |
+一张卡只代表一篇论文；多张卡可以聚成一个长期演化的主题。候选主题自动维护证据引用与版本，结果在 Obsidian 里按主题、卡片和索引互相跳转。
 
-## 相关
+![候选主题阅读页](../assets/screenshots/theme-page.png){width=820}
 
-- [功能手册](features.md) —— 每个功能的「做什么 → 怎么做 → 得到什么」，附实际运行截图
-- [前提与配置](../getting-started/installation.md) —— 通用前提 + 按能力看额外要什么 + 凭据放哪
-- [5 分钟上手](../getting-started/quickstart.md) —— 最短路径
-- [模块架构](../development/architecture.md) —— 代码结构与数据流
-- [ADR-0002](../adr/0002-zotero-two-clients-boundary.md) —— 为什么读 Zotero 保留两套客户端、各自服务哪种运行环境
+- [统一文献池与主题池](cards/unified-theme-pool.md)
+- [在 Obsidian 里读产物](cards/reading-in-obsidian.md)
+- [公共模板](cards/templates.md) · [运行维护](cards/runtime-maintenance.md)
+
+## 写成内容 {#publish}
+
+从主题池或单篇文献出发，生成不同形态的内容：周度文献综述、公众号文章与配图、单篇论文的中文动画课，以及音频投稿视频。
+
+![每周文献综述](../assets/screenshots/weekly-review.png){width=820}
+
+![两期论文动画课](../assets/showcase/drlim.jpg){width=820}
+
+- [文献深度处理](literature.md)：周报、公众号与 B 站
+- [论文动画课](paper-video.md)：1080p、旁白、字幕、可编辑工程
+
+## 把视频变成笔记 {#video}
+
+B 站视频或本地音视频经转写、校对、切章、正文和抽帧配图，生成可导入 vault 的中文笔记；导入前有人工确认。
+
+- [视频笔记](video-notes.md)
+
+## 积累研究资料 {#research}
+
+主题素材库、手机私聊收网页、OpenAlex 学者统计，以及按证据等级写卡的科研工作流技能。
+
+![AI Scientist 主题素材索引](../assets/screenshots/topics-index-ai-scientist.png){width=520}
+
+- [主题与素材（学习路线）](topics.md)
+- [手机私聊收网页](mobile-capture.md)
+- [学者与机构论文统计](scholars/index.md)
+- [科研证据卡与主题综合](features.md#research-workflow)
+
+## 维护与实验 {#tools}
+
+运行自查、卡片模板、知识图谱和论文复现属于参考与实验工具。
+
+- [运行维护](cards/runtime-maintenance.md)
+- [知识图谱](features.md#graph)
+- [论文复现](features.md#repro)
+- [完整功能手册](features.md)
