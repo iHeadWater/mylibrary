@@ -4,7 +4,7 @@
 
 mylibrary helps you collect papers in Zotero, read and organize them, and turn them into reusable evidence cards, reviews, articles, and animated explainers. The upstream [dailyinfo](https://github.com/iHeadWater/dailyinfo) project collects research updates before papers enter Zotero.
 
-**Not sure where to start? Open the [feature manual](docs/user-guide/features.md): every feature is explained as "what it does → how to start → what you get".**
+**Not sure where to start? Open the [feature manual](docs/user-guide/features.md): every feature is explained as "what it does → how to start → what you get", with a run screenshot.**
 
 ## Quick start
 

@@ -1,6 +1,6 @@
 # 用户指南
 
-**先用这个顺序开始**：完成[前提与配置](../getting-started/installation.md) → 看[功能手册](features.md)挑一个任务 → 按对应页面的步骤做。每个功能在功能手册里都按「做什么 → 怎么做 → 得到什么」说明；本页是按类别找页面的入口。
+**先用这个顺序开始**：完成[前提与配置](../getting-started/installation.md) → 看[功能手册](features.md)挑一个任务 → 按对应页面的步骤做。每个功能在功能手册里都按「做什么 → 怎么做 → 得到什么」说明，并附运行截图；本页是按类别找页面的入口。
 
 ## 论文与知识资产
 
@@ -57,7 +57,7 @@ macOS / Linux / Windows 行为一致，**不需要 Poppler**。
 
 ## 相关
 
-- [功能手册](features.md) —— 每个功能的「做什么 → 怎么做 → 得到什么」
+- [功能手册](features.md) —— 每个功能的「做什么 → 怎么做 → 得到什么」，附实际运行截图
 - [前提与配置](../getting-started/installation.md) —— 通用前提 + 按能力看额外要什么 + 凭据放哪
 - [5 分钟上手](../getting-started/quickstart.md) —— 最短路径
 - [模块架构](../development/architecture.md) —— 代码结构与数据流

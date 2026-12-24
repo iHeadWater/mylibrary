@@ -10,7 +10,7 @@ mylibrary 帮你把论文收进 Zotero，完成精读与整理，再产出可复
 入口是 **Zotero 文献库**；进入 Zotero **之前**的情报采集由上游兄弟仓库
 [dailyinfo](https://github.com/iHeadWater/dailyinfo) 负责 —— 本仓库从那里接手。
 
-**功能很多，不知道先看哪个？打开 [功能手册](user-guide/features.md)：每个功能都按「做什么 → 怎么做 → 得到什么」写清楚。**
+**功能很多，不知道先看哪个？打开 [功能手册](user-guide/features.md)：每个功能都按「做什么 → 怎么做 → 得到什么」写清楚，并附实际运行截图。**
 
 ## 快速开始
 

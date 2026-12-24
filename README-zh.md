@@ -4,7 +4,7 @@
 
 mylibrary 帮你把论文收进 Zotero，完成精读与整理，再产出可复用的证据卡、综述、文章和动画课。上游项目 [dailyinfo](https://github.com/iHeadWater/dailyinfo) 负责论文入库前的科研情报采集。
 
-**功能很多，不知道先看哪个？打开 [功能手册](docs/user-guide/features.md)：每个功能都按「做什么 → 怎么做 → 得到什么」写清楚。**
+**功能很多，不知道先看哪个？打开 [功能手册](docs/user-guide/features.md)：每个功能都按「做什么 → 怎么做 → 得到什么」写清楚，并附实际运行截图。**
 
 ## 快速开始
 
