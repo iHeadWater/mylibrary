@@ -1,6 +1,7 @@
 """Isolated app. Only the verified install step accepts a vault location."""
 
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -30,6 +31,8 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_BATCH_APP = "4b7409fc0531c8107bb2d5d894498a3b8a310fb3ae7a9981d7979558325ae0ef"
+MANAGE_TEMPLATE = "integrations/daoyuan/mylibrary-topic-manage/SKILL.md"
 PREVIOUS_PREVIEW_APP = (
     "45e1027881f8a48b65cc6063fa360ffeb801f3f6ba404346f34ee5122076577e"
 )
@@ -71,6 +74,78 @@ def install_skill(target, data, previous):
             raise Problem("SKILL_CONFLICT") from None
 
 
+def verified_installation(root, settings, *, topics):
+    if not topics:
+        from . import media
+    if not root.is_dir() or root.is_symlink():
+        raise Problem("INSTALL_CONFLICT")
+    for name in ("app.zip", "settings.json", "yt_dlp.whl", "state"):
+        if (root / name).is_symlink():
+            raise Problem("UNSAFE_PATH")
+    if (
+        read_settings(root) != settings
+        or (not topics and not (root / "state").is_dir())
+        or not (root / "app.zip").is_file()
+        or (
+            not topics
+            and (
+                not (root / "yt_dlp.whl").is_file()
+                or hashlib.sha256((root / "yt_dlp.whl").read_bytes()).hexdigest()
+                != media.WHEEL_SHA
+            )
+        )
+    ):
+        raise Problem("INSTALL_CONFLICT")
+    return (root / "app.zip").read_bytes()
+
+
+def upgrade_app(home, root, settings, keep_digest):
+    """Upgrade a known bundle without installing, trusting or changing a local skill."""
+    if not root.is_dir() or not (root / "state").is_dir():
+        raise Problem("INSTALL_CONFLICT")
+    lock_path = root / "state" / "lock"
+    if lock_path.resolve() != lock_path:
+        raise Problem("UNSAFE_PATH")
+    target = Path(sys.argv[0]).read_bytes()
+    with closing(sqlite3.connect(lock_path, timeout=1)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        current = verified_installation(root, settings, topics=False)
+        if current != target and hashlib.sha256(current).hexdigest() not in (
+            PREVIOUS_PREVIEW_APP,
+            PREVIOUS_BATCH_APP,
+        ):
+            raise Problem("INSTALL_CONFLICT")
+        # Only parse a verified previous release. Both shipped templates must
+        # remain byte-identical, even when the installed management skill differs.
+        with ZipFile(io.BytesIO(current)) as old, ZipFile(io.BytesIO(target)) as new:
+            for name, template in (
+                (root.name, "SKILL.md"),
+                ("mylibrary-topic-manage", MANAGE_TEMPLATE),
+            ):
+                path = home / "skills" / name / "SKILL.md"
+                if (
+                    old.read(template) != new.read(template)
+                    or path.resolve() != path
+                    or not path.is_file()
+                    or not 0 < path.stat().st_size <= 65536
+                ):
+                    raise Problem("SKILL_CONFLICT")
+                actual = hashlib.sha256(path.read_bytes()).hexdigest()
+                expected = (
+                    keep_digest
+                    if template == MANAGE_TEMPLATE
+                    else hashlib.sha256(new.read(template)).hexdigest()
+                )
+                if actual != expected:
+                    raise Problem("SKILL_CONFLICT")
+        if current != target:
+            replace_file(root / "app.zip", target, current)
+    return {
+        "app_sha256": hashlib.sha256(target).hexdigest(),
+        "kept_manage_sha256": keep_digest,
+    }
+
+
 def install(home, root, settings, *, topics):
     if not topics:
         from . import media
@@ -78,9 +153,7 @@ def install(home, root, settings, *, topics):
     with ZipFile(app) as archive:
         skills = {root.name: archive.read("SKILL.md")}
         if not topics:
-            skills["mylibrary-topic-manage"] = archive.read(
-                "integrations/daoyuan/mylibrary-topic-manage/SKILL.md"
-            )
+            skills["mylibrary-topic-manage"] = archive.read(MANAGE_TEMPLATE)
     updates = {}
     for name, data in skills.items():
         target = home / "skills" / name / "SKILL.md"
@@ -101,26 +174,13 @@ def install(home, root, settings, *, topics):
                 raise Problem("SKILL_CONFLICT")
         updates[target] = (data, previous)
     if root.exists():
-        for name in ("app.zip", "settings.json", "yt_dlp.whl", "state"):
-            if (root / name).is_symlink():
-                raise Problem("UNSAFE_PATH")
-        if (
-            read_settings(root) != settings
-            or (not topics and not (root / "state").is_dir())
-            or not (root / "app.zip").is_file()
-            or (
-                not topics
-                and hashlib.sha256((root / "yt_dlp.whl").read_bytes()).hexdigest()
-                != media.WHEEL_SHA
-            )
-        ):
-            raise Problem("INSTALL_CONFLICT")
-        current = (root / "app.zip").read_bytes()
+        current = verified_installation(root, settings, topics=topics)
         if current != app.read_bytes():
             if topics or hashlib.sha256(current).hexdigest() not in (
                 OLD_VIDEO_APP,
                 PREVIOUS_CREATE_APP,
                 PREVIOUS_PREVIEW_APP,
+                PREVIOUS_BATCH_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
@@ -158,7 +218,15 @@ def dispatch(args, *, topics=False):
     if home.resolve() != home or root.is_symlink():
         raise Problem("UNSAFE_PATH")
     owner = hashlib.sha256(os.environ["HERMES_SESSION_USER_ID"].encode()).hexdigest()
-    if args[:3] == ["install", "--my-drive", "--drive"] and len(args) == 4:
+    upgrading = (
+        not topics
+        and len(args) == 6
+        and args[0] == "upgrade-app"
+        and args[4] == "--keep-manage-sha256"
+    )
+    if args[1:3] == ["--my-drive", "--drive"] and (
+        upgrading or (len(args) == 4 and args[0] == "install")
+    ):
         drive = Drive(args[3])
         marker = drive.marker()
         if topics:
@@ -168,12 +236,13 @@ def dispatch(args, *, topics=False):
             result = dict(topic_count=listing["total"], samples=listing["topics"][:3])
         else:
             result = auth.inspect_drive(drive.remote, my_drive=True)
-        install(
-            home,
-            root,
-            dict(owner=owner, remote=drive.remote, marker=marker),
-            topics=topics,
-        )
+        settings = {"owner": owner, "remote": drive.remote, "marker": marker}
+        if upgrading:
+            return dict(
+                topics=result["topic_count"],
+                **upgrade_app(home, root, settings, args[5]),
+            )
+        install(home, root, settings, topics=topics)
         return dict(
             topics=result["topic_count"],
             samples=result["samples"],

@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "7a2c4c2365318c2ec29cb3e8a60860d2ac21747b"
-EXPECTED = "0d4910261289f6d38a88ed0d2b3f043dba76769799909046b41a45249c517e24"
+REVISION = "03389b665cbf69b4f922c87f99651fd6a3678216"
+EXPECTED = "71cbda9b0443defb7c7ed283c967c1136f56ea0547c654c831d3448c982f92a7"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
@@ -136,12 +136,16 @@ def main():
     ):
         print('{"ok":false,"error":"DAOYUAN_DM_REQUIRED"}')
         return 2
+    installing = len(sys.argv) == 5 and sys.argv[1] in ("install", "install-topics")
+    upgrading = (
+        len(sys.argv) == 7
+        and sys.argv[1] == "upgrade-app"
+        and sys.argv[5] == "--keep-manage-sha256"
+    )
     if (
         sys.version_info < (3, 12)
-        or sys.argv[1:3]
-        not in (["install", "--my-drive"], ["install-topics", "--my-drive"])
-        or len(sys.argv) != 5
-        or sys.argv[3] != "--drive"
+        or not (installing or upgrading)
+        or sys.argv[2:4] != ["--my-drive", "--drive"]
     ):
         print('{"ok":false,"error":"EXPECTED_INSTALL"}')
         return 2
@@ -156,7 +160,14 @@ def main():
             )
             build(data, target, TOPICS_EXPECTED if topics else EXPECTED, topics=topics)
             return subprocess.call(
-                [sys.executable, "-I", "-S", str(target), "install", *sys.argv[2:]]
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    str(target),
+                    "install" if topics else sys.argv[1],
+                    *sys.argv[2:],
+                ]
             )
     except (BadZipFile, KeyError, OSError, ValueError, EOFError, RuntimeError):
         print('{"ok":false,"error":"DOWNLOAD_OR_CHECKSUM_FAILED"}')
