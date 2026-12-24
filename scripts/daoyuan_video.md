@@ -8,10 +8,10 @@
 
 把下文的“库路径”替换为本人确认的、从“我的云端硬盘”根目录开始的相对路径。需要该路径处已存在 `.obsidian`、`topics/_generated/_topics.json` 和 PC 维护的主题。安装自带[只读预检](hermes_video_preflight.md)，若尚未核对连接权限，可先单独执行该预检。
 
-> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/0b5ac1f236670e6b3342f8bbcb6b3d6da8bc1eb6/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 6ad43b1bbc9d00621bdbd7787257d2a378cb185364b2273e8d404f8288b1a2c2 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
+> 请在道元本地终端把 https://raw.githubusercontent.com/iHeadWater/mylibrary/b5e44566279fec9eaffd96350cf82d8b6fbc1983/scripts/install_daoyuan_video.py 下载到新的临时文件，核对 SHA-256 为 83c4352567cf1058dfc1b4375b79649620c6e39c08e1b8a7da11e37ae817fb3e 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器路径" install --my-drive --drive "gdrive:库路径"`。只允许在道元本地安装或升级 mylibrary-video 和 mylibrary-topic-manage 并只读核对该库。不改 rclone 配置，不复制凭据，不打印身份，不写云盘，不改其他技能。回报主题数量、抽查结果或错误码。
 
 - `--my-drive` 只让本次操作的每个 rclone 子进程使用 `--drive-root-folder-id root`，沿用已有账号的实际访问权限。原来的 Zotero 根目录继续生效。rclone 自身仍可能按正常流程刷新 OAuth 令牌。程序不建立第二份配置。
-- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108 发布的原版 Linux 视频技能升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
+- 安装器用固定提交及允许清单校验源码，再由程序核验道元本人私聊及目录标记，下载并校验与仓库锁文件相同版本的 yt-dlp wheel。保存在道元自己的 `mylibrary-video/`，视频和主题管理技能分别位于 `skills/mylibrary-video/` 和 `skills/mylibrary-topic-manage/`。安装不会修改容器的 Python 环境。同版同库可以重复执行。支持从 #108 和 #110 发布的原版 Linux 应用升级，核对应用和技能校验值、主人及库绑定，沿用已有任务和下载组件。请等待正在运行的操作结束再升级。发现本地修改或未知版本时停止，勿强制覆盖。
 - 安装成功后，单独发 `/reload-skills`。确认技能可见，再发 `/mylibrary-video 视频链接 先预览，暂不入库`。可以发单个 BV 号或标准 HTTPS 链接。b23.tv 只接受一次跳转到受支持的地址。拒绝多分 P、合集及超过两小时的视频。
 
 ## 新建主题
@@ -19,7 +19,14 @@
 1. 在道元本人私聊发 `/mylibrary-topic-manage 帮我规划一个物理信息神经网络与水文学的 Topic，先预览`。道元拟定标题、英文 slug、目标与有序步骤，在临时副本调用 PC 创建逻辑，返回相近主题和拟写入目录。未确认时云盘不变。相似度按 PC 关键词命中排序。相同标题、已占用目录或重复标识会停止。
 2. 选择取消，或核对预览后单独发“确认创建这个主题”。首次需要实际建库时请在测试库验收。仅支持在绑定的现有库中新建 `topics/<slug>/`。确认后创建 index.md、mapping.toml、refs.toml 并更新单主题索引、全局目录与生成清单。若安装了只读技能，发 `/mylibrary-topics 列出全部主题` 核对新条目，再查看路线。
 3. 发送视频并要求“建议一个新主题并预览归档”时，道元可把新主题列入同一预览。确认新建并归档只需要回复一次。改选已有主题不会新建目录。已有视频追加新主题时，保留原完整笔记，预览只展示本次拟新增的解读。
-4. 两个技能共用写入锁和任务日志。预览限一小时内确认。上传中断时先要求道元查询未完成任务（`pending`），核对主题再确认恢复。程序按原预览的文件补传，最后发布 JSON 主题清单。不要同时在其他端改库。
+4. 两个技能共用写入锁和任务日志。新版独立创建从预览生成完毕起一小时内确认。已有预览升级后保留原有效期和写入计划。上传中断时先要求道元查询未完成任务（`pending`），核对主题再确认恢复。程序按原预览的文件补传，最后发布 JSON 主题清单。不要同时在其他端改库。
+
+## 等待时间与状态
+
+- 单独新建主题时，预览只下载 `_topics.json` 和 `.topics-layer.json`，并检查库标记和目标目录。相似主题按最近一次构建清单的标题和标识匹配。查询实时配置、子题或引用标题仍可用只读技能。
+- 确认后核对目录、真实主题配置和预览路线，再按 PC 规则构建索引。新主题页包含未归类视频，因此这一步会读取视频笔记。单独新建无需逐个探测旧主题的外部文件引用。视频联合归档仍使用完整流程。
+- 终端返回的 `rclone_calls` 是命令调用数，单条命令可能发出多次 API 请求。`timings_ms` 按命令类型累计耗时，`total` 是本次处理总耗时。测量时分别记录 create 和 commit，勿发送凭据或确认串。
+- 前台等待结束后，先查原进程和结果。若为 `needs_confirmation`，直接展示已有预览，不重复执行。只有确认串过期后才需重新预览。`pending` 的 `clear` 仅表示没有需要恢复的上传。
 
 ## 视频首次验收
 

@@ -54,7 +54,13 @@ def publish(job, drive, path, folder):
     writes = job["writes"]
     expected = job["before"].copy()
     proposed = job["result"].get("created_topic")
-    current, _ = drive.inventory(proposed)
+
+    def inventory():
+        if "creation_rows" in job:
+            return drive.creation_inputs(job["creation_rows"], proposed)
+        return drive.inventory(proposed)[0]
+
+    current = inventory()
     for name, encoded in writes.items():
         if current.get(name) == digest(base64.b64decode(encoded)):
             expected[name] = current[name]
@@ -69,7 +75,7 @@ def publish(job, drive, path, folder):
         elif drive.read(name) != data:
             raise Problem("VERIFY_FAILED")
         expected[name] = digest(data)
-    if drive.marker() != job["marker"] or drive.inventory(proposed)[0] != expected:
+    if drive.marker() != job["marker"] or inventory() != expected:
         raise Problem("VERIFY_FAILED")
     result = job["result"]
     save(
@@ -145,7 +151,7 @@ def page(video, offset):
     return dict(cues=part, next=end if end < len(cues) else None)
 
 
-def run(state, drive, op, payload):
+def run(state, drive, op, payload, *, verified_marker=None):
     require_owner()
     if (
         not isinstance(payload, dict)
@@ -157,10 +163,17 @@ def run(state, drive, op, payload):
     with closing(sqlite3.connect(state / "lock", timeout=1)) as lock:
         lock.execute("BEGIN IMMEDIATE")
         with tempfile.TemporaryDirectory(dir=state) as tmp:
-            return dispatch(state, drive, op, payload, Path(tmp))
+            result = dispatch(state, drive, op, payload, Path(tmp), verified_marker)
+            if op in ("create", "commit"):
+                result["timings_ms"] = dict(
+                    drive.timings,
+                    total=round((time.perf_counter() - drive.started) * 1000),
+                )
+                result["rclone_calls"] = drive.calls
+            return result
 
 
-def dispatch(state, drive, op, payload, folder):
+def dispatch(state, drive, op, payload, folder, verified_marker=None):
     scope_id = scope(drive)
     message = os.environ["HERMES_SESSION_MESSAGE_ID"]
     now = time.time()
@@ -204,9 +217,16 @@ def dispatch(state, drive, op, payload, folder):
         if pending:
             raise Problem("UNFINISHED_UPLOAD")
         spec = creation.specification(payload.get("new_topic"))
-        job = dict(scope=scope_id, created=now, marker=drive.marker())
-        similar = plan_topic(drive, root, job, spec)
-        markdown = (root / spec["path"] / "index.md").read_text(encoding="utf8")
+        marker = verified_marker or drive.marker()
+        catalog_files, similar, route = creation.catalog_preview(root, drive, spec)
+        job = dict(
+            scope=scope_id,
+            created=time.time(),
+            marker=marker,
+            catalog_files=catalog_files,
+            route_digest=hashlib.sha256(route).hexdigest(),
+        )
+        markdown = route.decode("utf8")
         return preview(
             state,
             secrets.token_hex(10),
@@ -405,7 +425,19 @@ def dispatch(state, drive, op, payload, folder):
         raise Problem("VAULT_CHANGED")
     selected = job["choices"][choice - 1]
     proposal = job.pop("proposal", None)
-    if selected.get("new"):
+    if "catalog_files" in job:
+        # New standalone previews defer all derived pages to confirmation.
+        # Old previews and video proposals keep their exact staged bytes.
+        before, rows = drive.checkout_creation(root, job["catalog_files"])
+        result, changes, _ = creation.stage(root, drive, rows, before, selected)
+        if (
+            hashlib.sha256(changes[selected["path"] + "/index.md"]).hexdigest()
+            != job["route_digest"]
+        ):
+            raise Problem("REMOTE_CHANGED")
+        job.update(before=before, creation_rows=rows)
+        writes = encode_changes(changes, {})
+    elif selected.get("new"):
         drive.require_new_folder(selected["slug"])
         before, _ = drive.inventory()
         if before != job["before"]:

@@ -214,7 +214,10 @@ def test_bootstrap_topics_only(tmp_path, monkeypatch):
     assert install.main() == 0
 
 
-def test_upgrade_existing_video_keeps_pending_and_settings(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_management", [False, True])
+def test_upgrade_existing_video_keeps_pending_and_settings(
+    tmp_path, monkeypatch, with_management
+):
     from hydrolitagent.daoyuan import entry
     from scripts.hermes_video_preflight import Problem
 
@@ -238,7 +241,20 @@ def test_upgrade_existing_video_keeps_pending_and_settings(tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", [str(app)])
     with pytest.raises(Problem, match="CONFLICT"):
         entry.install(home, root, settings, topics=False)
-    monkeypatch.setattr(entry, "OLD_VIDEO_APP", hashlib.sha256(old).hexdigest())
+    if with_management:
+        manage = home / "skills/mylibrary-topic-manage/SKILL.md"
+        manage.parent.mkdir(parents=True)
+        manage.write_bytes(b"prior management")
+        monkeypatch.setattr(
+            entry,
+            "PREVIOUS_MANAGE_SKILL",
+            hashlib.sha256(manage.read_bytes()).hexdigest(),
+        )
+    monkeypatch.setattr(
+        entry,
+        "PREVIOUS_CREATE_APP" if with_management else "OLD_VIDEO_APP",
+        hashlib.sha256(old).hexdigest(),
+    )
     monkeypatch.setattr(
         entry, "OLD_VIDEO_SKILL", hashlib.sha256(b"original").hexdigest()
     )

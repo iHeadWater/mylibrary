@@ -4,14 +4,15 @@ import hashlib
 import json
 import re
 import unicodedata
+from pathlib import Path
 
 from hydrolitagent.topics import cli, search
-from hydrolitagent.topics.config import SLUG_PATTERN
+from hydrolitagent.topics.config import SLUG_PATTERN, TopicMapping
 from hydrolitagent.topics.publish import read_manifest
 from scripts.hermes_video_preflight import Problem, clean, entries
 
 from . import notes, query
-from .drive import CATALOG, MANIFEST, digest
+from .drive import CATALOG, MANIFEST, MIB, digest, topic_folder
 
 CATALOG_MD = "topics/_generated/_topics.md"
 
@@ -50,8 +51,7 @@ def specification(raw):
     )
 
 
-def stage(root, drive, rows, before, spec, video=None, note=None):
-    items = notes.catalog(root, rows)
+def check_topic(root, items, before, spec):
     slug, title = spec["slug"], spec["title"]
     generated = f"topics/_generated/{slug}.md"
     if any(
@@ -61,12 +61,63 @@ def stage(root, drive, rows, before, spec, video=None, note=None):
         raise Problem("TOPIC_EXISTS")
     if len(items) >= 100:
         raise Problem("TOO_MANY_TOPICS")
-    drive.require_new_folder(slug)
     if (
         generated.casefold() in {k.casefold() for k in before}
         or (root / spec["path"]).exists()
     ):
         raise Problem("TOPIC_EXISTS")
+    return query.redact(search.rank(items, title, limit=3, format_match=query.redact))
+
+
+def catalog_preview(root, drive, spec):
+    """No vault scan or source-note checkout until the user chooses to save."""
+    files = drive.list_files(["/topics/_generated/*", "/topics/_registry.toml"])
+    if not {CATALOG, MANIFEST, CATALOG_MD} <= files.keys():
+        raise Problem("INDEX_CONFLICT")
+    drive.retrieve(root, files, {CATALOG, MANIFEST})
+    catalog = (root / CATALOG).read_bytes()
+    if (
+        len(catalog) > 2 * MIB
+        or read_manifest(root / MANIFEST).get("_topics.json")
+        != hashlib.sha256(catalog).hexdigest()
+    ):
+        raise Problem("INDEX_CONFLICT")
+    rows = entries(json.loads(catalog))
+    if len(rows) >= 100:
+        raise Problem("TOO_MANY_TOPICS")
+    # Rank only validated catalog fields. Full PC metadata is checked at commit.
+    items = []
+    for row in rows:
+        mapping = TopicMapping(
+            slug=row["slug"],
+            title=row["title"],
+            themes=(),
+            videos=(),
+            subtopics=(),
+            path=Path(topic_folder(row["path"])) / "mapping.toml",
+            warnings=(),
+        )
+        items.append(search.Entry(mapping, (), ()))
+    drive.require_new_folder(spec["slug"])
+    similar = check_topic(root, items, files, spec)
+    cli.create_topic(
+        root,
+        spec["slug"],
+        spec["title"],
+        goal=spec["goal"],
+        steps=tuple(spec["steps"]),
+        no_build=True,
+    )
+    route = (root / spec["path"] / "index.md").read_bytes()
+    return files, similar, route
+
+
+def stage(root, drive, rows, before, spec, video=None, note=None):
+    drive.require_new_folder(spec["slug"])
+    items = notes.catalog(root, rows)
+    slug, title = spec["slug"], spec["title"]
+    generated = f"topics/_generated/{slug}.md"
+    similar = check_topic(root, items, before, spec)
     recorded = read_manifest(root / MANIFEST)
     for name in (CATALOG, CATALOG_MD):
         if (
@@ -75,9 +126,6 @@ def stage(root, drive, rows, before, spec, video=None, note=None):
             != hashlib.sha256((root / name).read_bytes()).hexdigest()
         ):
             raise Problem("INDEX_CONFLICT")
-    similar = query.redact(
-        search.rank(items, title, limit=3, format_match=query.redact)
-    )
     report = cli.create_topic(
         root, slug, title, goal=spec["goal"], steps=tuple(spec["steps"])
     )

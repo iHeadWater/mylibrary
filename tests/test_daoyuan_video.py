@@ -656,3 +656,136 @@ def test_new_topic_stage_matches_pc_on_all_platforms(tmp_path, with_video):
     assert len(cli.list_topics(root)["topics"]) == 2
     assert cli.build(root, topic=NEW["slug"])["ok"]
     assert snapshot(root) == {**original, **changes}
+
+
+def test_preview_does_not_scan_sources_or_external_refs(setup, monkeypatch):
+    from hydrolitagent.daoyuan.drive import CATALOG, MANIFEST
+
+    run, vault, drive = setup
+    (vault / "sources/videos").mkdir(parents=True)
+    for i in range(100):
+        (vault / f"sources/videos/unfiled{i}.md").write_text("# paper")
+    (vault / "other").mkdir()
+    with (vault / "topics/rain/refs.toml").open("a", encoding="utf8") as refs:
+        for i in range(20):
+            (vault / f"other/file{i}.pdf").write_bytes(b"pdf")
+            refs.write(f'\n[[ref]]\nkind="file"\nvalue="other/file{i}.pdf"\n')
+    assert cli.build(vault)["ok"]
+    calls = []
+    downloads = []
+    original = drive.call
+
+    def spy(*args):
+        calls.append(args)
+        if args[0] == "copy":
+            downloads.extend(
+                Path(args[args.index("--files-from-raw") + 1])
+                .read_text(encoding="utf8")
+                .splitlines()
+            )
+        return original(*args)
+
+    monkeypatch.setattr(drive, "call", spy)
+    before = snapshot(vault)
+    preview = run("create", new_topic=NEW)
+    assert len(calls) <= 4
+    assert set(downloads) == {CATALOG, MANIFEST}
+    assert not any(
+        any(
+            part in str(args)
+            for part in ("sources/", "materials/", "other/", "media/", "reading/")
+        )
+        for args in calls
+    )
+    assert before == snapshot(vault)
+    assert preview["timings_ms"]["total"] >= 0
+    calls.clear()
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    saved = run("commit", confirmation=preview["confirmation"], choice=1)
+    assert not any("other/" in str(args) or "materials/" in str(args) for args in calls)
+    assert "unfiled99" in (vault / saved["index"]).read_text(encoding="utf8")
+    assert (vault / "topics/flood-model/index.md").read_text(
+        encoding="utf8"
+    ) == preview["markdown"]
+    after = snapshot(vault)
+    assert cli.build(vault, topic=NEW["slug"])["ok"] and after == snapshot(vault)
+
+
+def test_catalog_changed_after_preview(setup, monkeypatch):
+    run, vault, _ = setup
+    p = run("create", new_topic=NEW)
+    assert cli.create_topic(vault, "pc", "PC")["ok"]
+    before = snapshot(vault)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    with pytest.raises(auth.Problem, match="REMOTE_CHANGED"):
+        run("commit", confirmation=p["confirmation"], choice=1)
+    assert before == snapshot(vault)
+
+
+def test_preview_keeps_full_confirmation_window(setup, monkeypatch):
+    run, vault, drive = setup
+    now = [2000.0]
+    monkeypatch.setattr(workflow.time, "time", lambda: now[0])
+    original = drive.require_new_folder
+
+    def delayed(slug):
+        now[0] += 524
+        return original(slug)
+
+    monkeypatch.setattr(drive, "require_new_folder", delayed)
+    p = run("create", new_topic=NEW)
+    now[0] += 3550
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "m2")
+    assert run("commit", confirmation=p["confirmation"], choice=1)["status"] == "saved"
+
+
+def test_catalog_preview_redacts_title_and_skips_finder_files(setup):
+    run, vault, _ = setup
+    assert cli.create_topic(
+        vault, "link", "山洪预警模型 https://user:PRIVATE@example.org/p?key=PRIVATE"
+    )["ok"]
+    for name in [".DS_Store", "._link.md"]:
+        (vault / "topics/_generated" / name).write_bytes(b"PRIVATE")
+    preview = run("create", new_topic=NEW)
+    assert "https://example.org/p" in str(preview["similar"])
+    assert "PRIVATE" not in str(preview)
+
+
+def test_preview_reads_only_catalog_on_every_platform(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan import creation
+    from hydrolitagent.daoyuan.drive import CATALOG, MANIFEST, digest
+
+    root = tmp_path.resolve() / "pc"
+    assert cli.create_topic(root, "old", "山洪")["ok"]
+    files = snapshot(root)
+
+    class Preview:
+        def list_files(self, patterns):
+            assert not any("sources" in p or "materials" in p for p in patterns)
+            return {
+                n: digest(v)
+                for n, v in files.items()
+                if n.startswith("topics/_generated/")
+            }
+
+        def retrieve(self, folder, hashes, wanted):
+            assert wanted == {CATALOG, MANIFEST}
+            for name in wanted:
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_bytes(files[name])
+
+        def require_new_folder(self, slug):
+            assert slug == NEW["slug"]
+
+    staging = tmp_path.resolve() / "preview"
+    _, matches, route = creation.catalog_preview(
+        staging, Preview(), creation.specification(NEW)
+    )
+    assert matches[0]["slug"] == "old"
+    assert cli.create_topic(root, **NEW)["ok"]
+    assert route == (root / "topics/flood-model/index.md").read_bytes()
+    files[CATALOG] += b" "
+    with pytest.raises(auth.Problem, match="INDEX_CONFLICT"):
+        creation.catalog_preview(
+            tmp_path.resolve() / "other", Preview(), creation.specification(NEW)
+        )
