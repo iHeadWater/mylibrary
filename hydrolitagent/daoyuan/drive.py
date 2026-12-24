@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import time
@@ -50,7 +51,7 @@ class Drive:
         self.timings = {}
         self.calls = 0
 
-    def call(self, *args):
+    def call(self, *args, pass_fds=(), timeout=180):
         start = time.perf_counter()
         self.calls += 1
         try:
@@ -69,7 +70,13 @@ class Drive:
                 stdin=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                timeout=180,
+                timeout=timeout,
+                pass_fds=pass_fds,
+                env={
+                    k: v
+                    for k, v in os.environ.items()
+                    if not k.startswith("DASHSCOPE_")
+                },
                 check=True,
             ).stdout
         except (OSError, subprocess.SubprocessError):
@@ -84,6 +91,62 @@ class Drive:
             self.timings[key] = self.timings.get(key, 0) + round(
                 (time.perf_counter() - start) * 1000
             )
+
+    def original_matches(self, video):
+        name = checked(video["original"])
+        if not re.fullmatch(
+            r"media/videos/local-[a-f0-9]{10}/original\.[a-z0-9]+", name
+        ):
+            raise Problem("UNSAFE_PATH")
+        rows = json.loads(
+            self.call(
+                "lsjson",
+                "-R",
+                "--hash-type",
+                "md5",
+                "--include",
+                "/" + name.rsplit(".", 1)[0] + ".*",
+                self.remote,
+            )
+        )
+        rows = [
+            row
+            for row in rows
+            if not row.get("IsDir")
+            or row.get("Path", "").startswith(name.rsplit(".", 1)[0] + ".")
+        ]
+        if not rows:
+            return False
+        if (
+            len(rows) != 1
+            or rows[0].get("Path") != name
+            or rows[0].get("IsDir") is not False
+            or rows[0].get("Size") != video["bytes"]
+            or (rows[0].get("Hashes") or {}).get("md5") != video["md5"]
+        ):
+            raise Problem("ORIGINAL_CONFLICT")
+        return True
+
+    def upload_original(self, stream, name):
+        # Linux profile: rclone reads the already checked descriptor, not a
+        # user-supplied path. No local copy, temp file or cached upload body.
+        fd = stream.fileno()
+        self.call(
+            "copyto",
+            "--copy-links",
+            "--immutable",
+            "--ignore-existing",
+            "--buffer-size",
+            "128K",
+            "--multi-thread-streams",
+            "0",
+            "--drive-chunk-size",
+            "8M",
+            f"/proc/self/fd/{fd}",
+            self.remote + "/" + checked(name),
+            pass_fds=(fd,),
+            timeout=3600,
+        )
 
     def stat(self, rel):
         return json.loads(self.call("lsjson", "--stat", self.remote + "/" + rel))

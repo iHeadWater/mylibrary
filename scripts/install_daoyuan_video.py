@@ -11,14 +11,16 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "03389b665cbf69b4f922c87f99651fd6a3678216"
-EXPECTED = "71cbda9b0443defb7c7ed283c967c1136f56ea0547c654c831d3448c982f92a7"
+REVISION = "c1a040516e66381a2a80b494340c4448dfdd4656"
+EXPECTED = "d5c11330a8940222064be2f603d586290e2ab9cd38072da0d49490ba6fb3adbf"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
     "LICENSE",
     SKILL,
     "integrations/daoyuan/mylibrary-topic-manage/SKILL.md",
+    "integrations/daoyuan/mylibrary-vision/__init__.py",
+    "integrations/daoyuan/mylibrary-vision/plugin.yaml",
     "scripts/hermes_video_preflight.py",
     "hydrolitagent/__init__.py",
     "hydrolitagent/_config.py",
@@ -30,6 +32,8 @@ MEMBERS = (
             "entry",
             "drive",
             "media",
+            "local_video",
+            "cloud_video",
             "notes",
             "workflow",
             "creation",
@@ -38,7 +42,7 @@ MEMBERS = (
     ),
     *(
         f"hydrolitagent/literature/video_notes/{name}.py"
-        for name in ("__init__", "naming", "subs")
+        for name in ("__init__", "naming", "subs", "local")
     ),
     *(
         f"hydrolitagent/topics/{name}.py"
@@ -136,10 +140,14 @@ def main():
     ):
         print('{"ok":false,"error":"DAOYUAN_DM_REQUIRED"}')
         return 2
-    installing = len(sys.argv) == 5 and sys.argv[1] in ("install", "install-topics")
+    installing = len(sys.argv) == 5 and sys.argv[1] in (
+        "install",
+        "install-topics",
+        "install-vision",
+    )
     upgrading = (
         len(sys.argv) == 7
-        and sys.argv[1] == "upgrade-app"
+        and sys.argv[1] in ("upgrade-app", "upgrade-video")
         and sys.argv[5] == "--keep-manage-sha256"
     )
     if (

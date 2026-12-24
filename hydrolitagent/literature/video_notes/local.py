@@ -40,14 +40,23 @@ def library_root() -> Path:
 
 def fingerprint(path: Path) -> str:
     """``local-<10 位十六进制>``；只看大小与首尾各 4 MB。"""
-    size = path.stat().st_size
+    with path.open("rb") as handle:
+        return fingerprint_stream(handle, os.fstat(handle.fileno()).st_size)
+
+
+def fingerprint_stream(handle, size: int) -> str:
+    """沿用 PC 指纹格式。允许道元用已经安全打开的文件，不重开路径。"""
     digest = hashlib.sha1()
     digest.update(str(size).encode("ascii"))
-    with path.open("rb") as handle:
-        digest.update(handle.read(CHUNK))
-        if size > CHUNK * 2:
-            handle.seek(-CHUNK, os.SEEK_END)
-            digest.update(handle.read(CHUNK))
+    for offset in [0, size - CHUNK] if size > CHUNK * 2 else [0]:
+        handle.seek(offset)
+        left = min(CHUNK, size)
+        while left:
+            block = handle.read(min(left, 128 * 1024))
+            if not block:
+                raise ValueError("文件读取不完整")
+            digest.update(block)
+            left -= len(block)
     return f"local-{digest.hexdigest()[:10]}"
 
 
