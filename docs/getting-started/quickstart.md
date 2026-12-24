@@ -15,6 +15,8 @@ cd /path/to/mylibrary        # 换成你 clone 下来的位置
 > 下面每个场景先给「**你可以这么说**」—— 直接跟 agent 说人话就行；
 > 后面的命令是等价做法，agent 不方便用时自己敲也一样。
 
+> 每个功能完整的「做什么 → 怎么做 → 得到什么」见[功能手册](../user-guide/features.md)。
+
 ## 场景 1：找文献
 
 **你可以这么说**：
@@ -117,6 +119,7 @@ uv run hydrolitagent cards index
 ## 下一步
 
 - [前提与配置](installation.md) — 通用前提 + 按能力看额外要什么 + 凭据放哪
+- [功能手册](../user-guide/features.md) — 所有功能的步骤、产物和示例
 - [论文入库流水线](../user-guide/paper-pipeline.md) — 下载与入库的完整流程和故障排查
 - [MCP Server 工具](../user-guide/mcp-tools.md) — 12 个工具的用途、参数与返回格式
 - [文献深度处理](../user-guide/literature.md) — 精读和公众号

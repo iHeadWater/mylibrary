@@ -114,7 +114,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - 归档孤儿:`uv run hydrolitagent cards themes-prune --json`(默认 dry-run;`--apply` 只移动不删除)
 - 退役同证据重复主题:`uv run hydrolitagent cards themes-merge --canonical TH-... --retire TH-... --reason "..." --json`
 
-全部 13 个子命令:`uv run hydrolitagent cards --help`。
+全部 14 个子命令:`uv run hydrolitagent cards --help`。
 
 不要直接读写平台的状态文件与主题池注册表(`themes/_registry.json`),也不要手工编辑生成的文献卡/主题文件——平台原子写入并校验哈希,手改会被判为漂移。完整说明在 `docs/user-guide/cards/`,实现细节在 `docs/development/platform/`。
 

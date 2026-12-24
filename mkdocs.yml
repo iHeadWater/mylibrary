@@ -62,6 +62,7 @@ nav:
       - 环境排障: getting-started/troubleshooting.md
   - 用户指南:
       - 总览: user-guide/index.md
+      - 功能手册: user-guide/features.md
       - MCP Server 工具: user-guide/mcp-tools.md
       - 论文入库流水线: user-guide/paper-pipeline.md
       - 论文 PDF 下载: user-guide/download-pdf.md
