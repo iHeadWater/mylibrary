@@ -1,0 +1,228 @@
+"""One explicit My Drive vault, never a sync or configuration change."""
+
+import hashlib
+import json
+import re
+import subprocess
+
+from hydrolitagent.topics.config import load_refs
+from scripts.hermes_video_preflight import Problem, drive_flags, entries, safe_path
+
+CATALOG = "topics/_generated/_topics.json"
+MANIFEST = "topics/_generated/.topics-layer.json"
+MIB = 1024 * 1024
+
+
+def digest(data):
+    # Interoperate with Google Drive's binary file checksum, not authentication.
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()
+
+
+def checked(path):
+    if (
+        not safe_path(path)
+        or any(part.startswith(".") for part in path.split("/"))
+        and path != MANIFEST
+    ):
+        raise Problem("UNSAFE_PATH")
+    return path
+
+
+class Drive:
+    def __init__(self, remote):
+        self.flags = drive_flags(remote, True)
+        self.remote = remote
+
+    def call(self, *args):
+        try:
+            return subprocess.run(
+                [
+                    "rclone",
+                    "--retries",
+                    "1",
+                    "--low-level-retries",
+                    "1",
+                    "--ask-password=false",
+                    "--drive-skip-shortcuts",
+                    *self.flags,
+                    *args,
+                ],
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                timeout=180,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise Problem("DRIVE_UNAVAILABLE") from None
+
+    def stat(self, rel):
+        return json.loads(self.call("lsjson", "--stat", self.remote + "/" + rel))
+
+    def marker(self, *, require_id=True):
+        # --stat on a directory can return rclone's synthetic root, without ID.
+        rows = json.loads(
+            self.call(
+                "lsjson",
+                "--dirs-only",
+                "--max-depth",
+                "1",
+                "--include",
+                "/.obsidian/",
+                self.remote,
+            )
+        )
+        if not isinstance(rows, list) or len(rows) != 1:
+            raise Problem("VAULT_MARKER_MISSING")
+        marker = rows[0]
+        if (
+            marker.get("Path") != ".obsidian"
+            or marker.get("IsDir") is not True
+            or (require_id and not marker.get("ID"))
+        ):
+            raise Problem("VAULT_MARKER_MISSING")
+        return marker.get("ID")
+
+    def read(self, rel, limit=8 * MIB):
+        path = self.remote + "/" + checked(rel)
+        stat = self.stat(rel)
+        if (
+            not isinstance(stat, dict)
+            or stat.get("IsDir") is not False
+            or type(stat.get("Size")) is not int
+            or not 0 <= stat["Size"] <= limit
+        ):
+            raise Problem("INVALID_METADATA")
+        data = self.call("cat", "--count", str(limit + 1), path)
+        if len(data) != stat["Size"]:
+            raise Problem("REMOTE_CHANGED")
+        return data
+
+    def inventory(self):
+        """List just index inputs. Never fetch attachments to enumerate materials."""
+        catalog = self.read(CATALOG, 2 * MIB)
+        topics = entries(json.loads(catalog))
+        patterns = [
+            "/topics/_registry.toml",
+            "/topics/_generated/*",
+            "/topics/*/mapping.toml",
+            "/sources/videos/*.md",
+            "/media/videos/BV*/frame-*.jpg",
+            "/reading/themes/TH-*.md",
+            "/log.md",
+        ]
+        for row in topics:
+            folder = checked(row["path"])
+            # All extra filter components must be literal, never rclone globs.
+            if (
+                re.search(r"[*?{}\[\]<>|]", folder)
+                or folder.split("/")[0].casefold()
+                in {"media", "sources", "zotero", "cards", "reading", "video-notes"}
+                or folder.startswith("topics/_generated")
+            ):
+                raise Problem("UNSAFE_TOPIC")
+            patterns.extend(
+                f"/{folder}/{item}"
+                for item in ("mapping.toml", "index.md", "refs.toml", "materials/**")
+            )
+        if len(topics) > 100:
+            raise Problem("TOO_MANY_TOPICS")
+        flags = [v for p in patterns for v in ("--include", p)]
+        listing = json.loads(
+            self.call(
+                "lsjson",
+                "-R",
+                "--files-only",
+                "--hash-type",
+                "md5",
+                *flags,
+                self.remote,
+            )
+        )
+        files = {}
+        seen = set()
+        for item in listing:
+            path = item["Path"]
+            if (
+                safe_path(path)
+                and "/materials/" in path
+                and any(p.startswith(".") for p in path.split("/"))
+            ):
+                continue
+            path = checked(path)
+            md5 = item.get("Hashes", {}).get("md5", "")
+            if path.casefold() in seen or not re.fullmatch("[a-f0-9]{32}", md5):
+                raise Problem("AMBIGUOUS_DRIVE_FILE")
+            seen.add(path.casefold())
+            files[path] = md5
+        if files.get(CATALOG) != digest(catalog):
+            raise Problem("REMOTE_CHANGED")
+        return files, topics
+
+    def checkout(self, root):
+        files, topics = self.inventory()
+        wanted = {
+            CATALOG,
+            MANIFEST,
+            "topics/_registry.toml",
+            "topics/_generated/_topics.md",
+            "log.md",
+        }
+        for t in topics:
+            wanted.update(
+                t["path"] + "/" + n for n in ("mapping.toml", "index.md", "refs.toml")
+            )
+            wanted.add("topics/_generated/" + t["slug"] + ".md")
+        wanted.update(p for p in files if p.startswith("sources/videos/"))
+        for path in files:
+            checked(path)
+            if path not in wanted:
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch(exist_ok=False)
+        wanted = sorted(wanted.intersection(files))
+        paths = root.parent / "inputs.txt"
+        paths.write_text("\n".join(wanted) + "\n", encoding="utf8")
+        self.call(
+            "copy",
+            "--files-from-raw",
+            str(paths),
+            "--max-transfer",
+            "64M",
+            self.remote,
+            str(root),
+        )
+        for path in wanted:
+            f = root / path
+            if (
+                f.resolve() != f
+                or not f.is_file()
+                or f.stat().st_size > 8 * MIB
+                or digest(f.read_bytes()) != files[path]
+            ):
+                raise Problem("INCOMPLETE_SNAPSHOT")
+        # PC indices may link PDFs outside materials/. Check existence only.
+        for row in topics:
+            refs, _ = load_refs(root / row["path"] / "refs.toml")
+            for ref in refs:
+                if ref.kind == "file" and ref.value not in files:
+                    rel = checked(ref.value)
+                    if self.stat(rel).get("IsDir") is not False:
+                        raise Problem("MISSING_FILE_REF")
+                    candidate = root / rel
+                    candidate.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.touch(exist_ok=True)
+        return files, topics
+
+    def upload(self, path, local, previous):
+        # rclone has no compare-and-swap. Use one writer, check old contents
+        # immediately before each change, then verify the remote bytes.
+        data = local.read_bytes()
+        flags = ["--ignore-existing"]
+        if previous is not None:
+            if digest(self.read(path)) != previous:
+                raise Problem("REMOTE_CHANGED")
+            flags = ["--ignore-times"]
+        self.call("copyto", *flags, str(local), self.remote + "/" + checked(path))
+        if self.read(path) != data:
+            raise Problem("VERIFY_FAILED")

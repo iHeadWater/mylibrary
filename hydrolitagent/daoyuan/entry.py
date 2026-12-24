@@ -1,0 +1,119 @@
+"""Isolated app. Only the verified install step accepts a vault location."""
+
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+from scripts import hermes_video_preflight as auth
+from scripts.hermes_video_preflight import Problem
+
+from . import media, workflow
+from .drive import Drive
+
+
+def install(home, root, settings):
+    app = Path(sys.argv[0]).resolve()
+    with ZipFile(app) as archive:
+        skill = archive.read("SKILL.md")
+    target = home / "skills/mylibrary-video/SKILL.md"
+    if target.resolve() != target or (
+        target.parent.exists()
+        and (not target.is_file() or target.read_bytes() != skill or not root.exists())
+    ):
+        raise Problem("SKILL_CONFLICT")
+    if root.exists():
+        for name in ("app.zip", "settings.json", "yt_dlp.whl", "state"):
+            if (root / name).is_symlink():
+                raise Problem("UNSAFE_PATH")
+        if (
+            workflow.load(root / "settings.json") != settings
+            or not (root / "state").is_dir()
+            or (root / "app.zip").read_bytes() != app.read_bytes()
+            or hashlib.sha256((root / "yt_dlp.whl").read_bytes()).hexdigest()
+            != media.WHEEL_SHA
+        ):
+            raise Problem("INSTALL_CONFLICT")
+    else:
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            folder = Path(tmp) / "deployment"
+            folder.mkdir()
+            (folder / "state").mkdir()
+            (folder / "app.zip").write_bytes(app.read_bytes())
+            try:
+                with urlopen(media.WHEEL_URL, timeout=60) as stream:
+                    wheel = stream.read(4 * 1024 * 1024)
+            except OSError:
+                raise Problem("DOWNLOADER_UNAVAILABLE") from None
+            if hashlib.sha256(wheel).hexdigest() != media.WHEEL_SHA:
+                raise Problem("DOWNLOADER_CHECKSUM")
+            (folder / "yt_dlp.whl").write_bytes(wheel)
+            workflow.save(folder / "settings.json", settings)
+            folder.rename(root)
+    if not target.exists():
+        target.parent.mkdir(exist_ok=True, parents=True)
+        with target.open("xb") as f:
+            f.write(skill)
+
+
+def dispatch(args):
+    auth.require_owner()
+    home = Path(auth.PROFILE_HOME)
+    root = home / "mylibrary-video"
+    if home.resolve() != home or root.is_symlink():
+        raise Problem("UNSAFE_PATH")
+    owner = hashlib.sha256(os.environ["HERMES_SESSION_USER_ID"].encode()).hexdigest()
+    if args[:3] == ["install", "--my-drive", "--drive"] and len(args) == 4:
+        drive = Drive(args[3])
+        marker = drive.marker()
+        result = auth.inspect_drive(drive.remote, my_drive=True)
+        install(home, root, dict(owner=owner, remote=drive.remote, marker=marker))
+        return dict(
+            topics=result["topic_count"],
+            samples=result["samples"],
+            next="/reload-skills",
+        )
+    if len(args) != 1 or args[0] not in (
+        "fetch",
+        "preview",
+        "cues",
+        "frames",
+        "commit",
+        "cancel",
+        "abandon",
+        "read",
+    ):
+        raise Problem("INVALID_REQUEST")
+    settings = workflow.load(root / "settings.json")
+    if owner != settings["owner"]:
+        raise Problem("OWNER_CHANGED")
+    drive = Drive(settings["remote"])
+    if drive.marker() != settings["marker"]:
+        raise Problem("VAULT_CHANGED")
+    data = sys.stdin.buffer.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise Problem("INPUT_TOO_LARGE")
+    return workflow.run(root / "state", drive, args[0], json.loads(data))
+
+
+def main():
+    os.umask(0o077)
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        result = dispatch(sys.argv[1:])
+        print(json.dumps(dict(ok=True, **result), ensure_ascii=False))
+        return 0
+    except Problem as exc:
+        error = str(exc)
+    except sqlite3.OperationalError:
+        error = "BUSY"
+    except Exception:
+        # Paths, API URLs, subprocess output and note contents are private.
+        error = "VIDEO_OPERATION_FAILED"
+    print(json.dumps(dict(ok=False, error=error)))
+    return 2
