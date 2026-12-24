@@ -31,6 +31,14 @@ OLD_VIDEO_APP = "81a68497c712c1554b1f412792e5b6b8c951656350bd9c3003fc275f998c9f6
 OLD_VIDEO_SKILL = "41e30de01aa2311487dad6cc079552087cabddb5ca5ad720bbb2d0b35ee31c9a"
 
 
+PREVIOUS_REMOTE_APP = "f94ffc7a84ab3a0abbbbcf73217913a52bb9738eae6f590b3ea5086832deb575"
+REMOTE_SKILL = "3ce56012b9f162a64747d987f7f682651a282e5c9c491d0fc3415b0ec4d3c562"
+PREVIOUS_YOUTUBE_APP = (
+    "07cb3386fbb9bddd24cf2b115fda9ae7eac196d62cee150e7f12a1073e61ab95"
+)
+YOUTUBE_SKILL = "e41bd1886ec0b1801f3f8ed2f227282db083ee4bc5f01f704c61e4a1fadfb2f1"
+PREVIOUS_LOCAL_APP = "ba942d7e68df3e89011b4fd05f6dc6866c2b1212031e2ebb5f13fa9032caecd2"
+LOCAL_VIDEO_SKILL = "3c2b1c4a7e672b7c942460b667723789e89620661f5230cd2e78acaac1599871"
 PREVIOUS_KEEP_APP = "0cc0bf582f257afdd92b655771a1bc8a64f55e017f9cd7b6bcef198c36681445"
 PREVIOUS_VIDEO_SKILL = (
     "674b3b2e3117fc4c32fff574bbe24b765c4239c555c45b9453d4487b294572dc"
@@ -103,8 +111,10 @@ def verified_installation(root, settings, *, topics):
     return (root / "app.zip").read_bytes()
 
 
-def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
-    """Keep local management edits. Only upgrade-video can replace a factory video skill."""
+def upgrade_app(
+    home, root, settings, keep_digest, *, update_video=False, reviewed=None
+):
+    """Keep local management edits. Only replace a custom skill after review and backup."""
     if not root.is_dir() or not (root / "state").is_dir():
         raise Problem("INSTALL_CONFLICT")
     lock_path = root / "state" / "lock"
@@ -118,6 +128,9 @@ def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
             PREVIOUS_PREVIEW_APP,
             PREVIOUS_BATCH_APP,
             PREVIOUS_KEEP_APP,
+            PREVIOUS_LOCAL_APP,
+            PREVIOUS_YOUTUBE_APP,
+            PREVIOUS_REMOTE_APP,
         ):
             raise Problem("INSTALL_CONFLICT")
         # Both commands require identical shipped management templates.
@@ -142,11 +155,28 @@ def upgrade_app(home, root, settings, keep_digest, *, update_video=False):
         if hashlib.sha256(manage).hexdigest() != keep_digest:
             raise Problem("SKILL_CONFLICT")
         path, previous = checked_skill(root.name)
-        if previous != factory and (
-            not update_video
-            or hashlib.sha256(previous).hexdigest() != PREVIOUS_VIDEO_SKILL
-        ):
-            raise Problem("SKILL_CONFLICT")
+        if previous != factory:
+            digest = hashlib.sha256(previous).hexdigest()
+            if not update_video:
+                raise Problem("SKILL_CONFLICT")
+            if digest not in (
+                PREVIOUS_VIDEO_SKILL,
+                LOCAL_VIDEO_SKILL,
+                YOUTUBE_SKILL,
+                REMOTE_SKILL,
+            ):
+                if reviewed != digest:
+                    raise Problem("SKILL_CONFLICT")
+                backup = root / f"video-skill-{digest}.bak"
+                if backup.resolve() != backup:
+                    raise Problem("SKILL_CONFLICT")
+                if not backup.exists():
+                    with backup.open("xb") as output:
+                        output.write(previous)
+                        output.flush()
+                        os.fsync(output.fileno())
+                if not backup.is_file() or backup.read_bytes() != previous:
+                    raise Problem("SKILL_CONFLICT")
         if current != target:
             replace_file(root / "app.zip", target, current)
         if previous != factory:
@@ -182,9 +212,13 @@ def install(home, root, settings, *, topics):
                 "mylibrary-video": OLD_VIDEO_SKILL,
                 "mylibrary-topic-manage": PREVIOUS_MANAGE_SKILL,
             }
-            if (
-                name == root.name == "mylibrary-video"
-                and hashlib.sha256(previous).hexdigest() == PREVIOUS_VIDEO_SKILL
+            if name == root.name == "mylibrary-video" and hashlib.sha256(
+                previous
+            ).hexdigest() in (
+                PREVIOUS_VIDEO_SKILL,
+                LOCAL_VIDEO_SKILL,
+                YOUTUBE_SKILL,
+                REMOTE_SKILL,
             ):
                 updates[target] = (data, previous)
                 continue
@@ -200,6 +234,9 @@ def install(home, root, settings, *, topics):
                 PREVIOUS_PREVIEW_APP,
                 PREVIOUS_BATCH_APP,
                 PREVIOUS_KEEP_APP,
+                PREVIOUS_LOCAL_APP,
+                PREVIOUS_YOUTUBE_APP,
+                PREVIOUS_REMOTE_APP,
             ):
                 raise Problem("INSTALL_CONFLICT")
             if (root / "state" / "lock").is_symlink():
@@ -242,14 +279,30 @@ def install_vision(home, app):
             for name in ("__init__.py", "plugin.yaml")
         }
     if folder.exists():
-        for name, expected in files.items():
+        # Re-pin only an untouched plugin from the previous release.
+        current = {}
+        for name in files:
             target = folder / name
-            if (
-                target.is_symlink()
-                or not target.is_file()
-                or target.read_bytes() != expected
+            if target.is_symlink() or not target.is_file():
+                raise Problem("PLUGIN_CONFLICT")
+            current[name] = target.read_bytes()
+        if current != files:
+            if not any(
+                current
+                == {
+                    **files,
+                    "__init__.py": files["__init__.py"].replace(digest, pin.encode()),
+                }
+                for pin in (
+                    PREVIOUS_LOCAL_APP,
+                    PREVIOUS_YOUTUBE_APP,
+                    PREVIOUS_REMOTE_APP,
+                )
             ):
                 raise Problem("PLUGIN_CONFLICT")
+            replace_file(
+                folder / "__init__.py", files["__init__.py"], current["__init__.py"]
+            )
         return
     folder.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
@@ -271,7 +324,14 @@ def dispatch(args, *, topics=False):
     owner = hashlib.sha256(os.environ["HERMES_SESSION_USER_ID"].encode()).hexdigest()
     upgrading = (
         not topics
-        and len(args) == 6
+        and (
+            len(args) == 6
+            or (
+                len(args) == 8
+                and args[0] == "upgrade-video"
+                and args[6] == "--reviewed-video-sha256"
+            )
+        )
         and args[0] in ("upgrade-app", "upgrade-video")
         and args[4] == "--keep-manage-sha256"
     )
@@ -310,6 +370,7 @@ def dispatch(args, *, topics=False):
                     settings,
                     args[5],
                     update_video=args[0] == "upgrade-video",
+                    reviewed=args[7] if len(args) == 8 else None,
                 ),
             )
         install(home, root, settings, topics=topics)
@@ -318,10 +379,13 @@ def dispatch(args, *, topics=False):
             samples=result["samples"],
             next="/reload-skills",
         )
+    if not topics:
+        from . import remote
     allowed = (
         query.PARAMS
         if topics
         else (
+            *remote.OPS,
             "create",
             "pending",
             "fetch",
@@ -342,7 +406,11 @@ def dispatch(args, *, topics=False):
     if owner != settings["owner"]:
         raise Problem("OWNER_CHANGED")
     drive = Drive(settings["remote"])
-    verified_marker = drive.marker()
+    verified_marker = (
+        settings["marker"]
+        if not topics and args[0] in remote.NO_DRIVE
+        else drive.marker()
+    )
     if verified_marker != settings["marker"]:
         raise Problem("VAULT_CHANGED")
     data = sys.stdin.buffer.read(1024 * 1024 + 1)

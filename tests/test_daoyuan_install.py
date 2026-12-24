@@ -547,3 +547,113 @@ def test_host_tool_pins_app_limits_operation_and_keeps_profile_separate(
     app.write_bytes(original)
     with pytest.raises(Problem, match="PLUGIN_CONFLICT"):
         entry.install_vision(home, app)
+
+
+def test_vision_plugin_repin_only_from_identical_previous_release(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    data = source(home)
+    app = home / "app.zip"
+    install.build(data, app, install.digest(install.sources(data)))
+    entry.install_vision(home, app)
+    path = home / "plugins/mylibrary-vision/__init__.py"
+    previous = path.read_bytes()
+    old = hashlib.sha256(app.read_bytes()).hexdigest()
+    monkeypatch.setattr(entry, "PREVIOUS_LOCAL_APP", old)
+    with ZipFile(app, "a") as package:
+        package.writestr("version", "youtube")
+    path.write_bytes(previous + b"# extra")
+    with pytest.raises(Problem, match="PLUGIN_CONFLICT"):
+        entry.install_vision(home, app)
+    path.write_bytes(previous)
+    entry.install_vision(home, app)
+    assert path.read_bytes() == previous.replace(
+        old.encode(), hashlib.sha256(app.read_bytes()).hexdigest().encode()
+    )
+
+
+def test_new_daoyuan_bundle_has_only_client_and_supports_previous_youtube():
+    from hydrolitagent.daoyuan import entry
+
+    assert (
+        entry.PREVIOUS_YOUTUBE_APP
+        == "07cb3386fbb9bddd24cf2b115fda9ae7eac196d62cee150e7f12a1073e61ab95"
+    )
+    assert (
+        entry.YOUTUBE_SKILL
+        == "e41bd1886ec0b1801f3f8ed2f227282db083ee4bc5f01f704c61e4a1fadfb2f1"
+    )
+    assert "hydrolitagent/daoyuan/remote.py" in install.MEMBERS
+    assert not any(
+        "/worker/" in p or p.endswith(("asr.py", "download.py", "frames.py"))
+        for p in install.MEMBERS
+    )
+    skill = (ROOT / install.SKILL).read_text(encoding="utf8")
+    for op in (
+        "pc-doctor",
+        "pc-submit",
+        "pc-start",
+        "pc-status",
+        "pc-wait",
+        "pc-preview",
+        "pc-open",
+        "pc-stop",
+        "pc-retry",
+        "pc-attach",
+        "pc-release",
+    ):
+        assert op in skill
+
+
+def test_video_curator_changes_require_exact_review_and_backup(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan import entry
+    from scripts.hermes_video_preflight import Problem
+
+    home = tmp_path.resolve()
+    root = home / "mylibrary-video"
+    (root / "state").mkdir(parents=True)
+    (root / "settings.json").write_bytes(b"{}")
+    (root / "yt_dlp.whl").write_bytes(b"wheel")
+    monkeypatch.setattr(media, "WHEEL_SHA", hashlib.sha256(b"wheel").hexdigest())
+    data = source(home)
+    app = home / "new.zip"
+    install.build(data, app, install.digest(install.sources(data)))
+    monkeypatch.setattr(sys, "argv", [str(app)])
+    (root / "app.zip").write_bytes(app.read_bytes())
+    video = home / "skills/mylibrary-video/SKILL.md"
+    manage = home / "skills/mylibrary-topic-manage/SKILL.md"
+    for path, content in [(manage, b"manage edits"), (video, b"curator edits")]:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(content)
+    digest = hashlib.sha256(manage.read_bytes()).hexdigest()
+    approved = hashlib.sha256(video.read_bytes()).hexdigest()
+    for invalid in (None, "f" * 64):
+        with pytest.raises(Problem, match="SKILL_CONFLICT"):
+            entry.upgrade_app(
+                home, root, {}, digest, update_video=True, reviewed=invalid
+            )
+        assert video.read_bytes() == b"curator edits"
+    entry.upgrade_app(home, root, {}, digest, update_video=True, reviewed=approved)
+    assert (
+        root / ("video-skill-" + approved + ".bak")
+    ).read_bytes() == b"curator edits"
+    assert manage.read_bytes() == b"manage edits"
+    with ZipFile(app) as bundle:
+        assert video.read_bytes() == bundle.read("SKILL.md")
+
+
+def test_daoyuan_zip_contains_private_tls_client_but_no_service(tmp_path):
+    data = source(tmp_path.resolve())
+    app = tmp_path / "app.zip"
+    install.build(data, app, install.digest(install.sources(data)))
+    with ZipFile(app) as bundle:
+        assert b"MINI_ORIGIN" in bundle.read("hydrolitagent/daoyuan/remote.py")
+        assert b"delivery=chat" in bundle.read("SKILL.md")
+        assert not any(
+            "/worker/" in name or name.endswith("daoyuan_service.py")
+            for name in bundle.namelist()
+        )

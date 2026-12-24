@@ -243,7 +243,7 @@ def test_real_subtitles_no_model_or_network(monkeypatch):
             media.collect(BV, title="测试视频", subtitles=value)
 
 
-def test_link_download_and_local_transcription(monkeypatch):
+def test_bilibili_public_captions(monkeypatch):
     assert media.identify(URL) == BV
     meta = {
         "id": BV,
@@ -260,35 +260,18 @@ def test_link_download_and_local_transcription(monkeypatch):
     meta.update(id=BV, subtitles={})
     with pytest.raises(auth.Problem, match="NO_TRANSCRIPT"):
         media.collect(BV)
-    monkeypatch.setattr(media, "download", lambda *a: None)
-    monkeypatch.setattr(media, "transcript", lambda *a: VIDEO["cues"])
-    assert media.collect(BV, transcribe=True)["origin"] == "本地语音转写"
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires ffmpeg")
-def test_real_jpeg_frames(tmp_path):
-    import base64
-    import subprocess
-
-    clip = tmp_path / "clip.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=duration=5:size=128x96:rate=2",
-            "-c:v",
-            "mpeg4",
-            str(clip),
-        ],
-        check=True,
+@pytest.mark.parametrize("key", [BV, "youtube-Ab_cd-0123Z"])
+def test_gateway_has_no_local_media_pipeline(key, monkeypatch):
+    monkeypatch.setattr(
+        media, "metadata", lambda *a: pytest.fail("metadata not allowed")
     )
-    shots = media.extract(clip, 5)
-    assert shots and len(shots) <= 4
-    assert all(base64.b64decode(s["data"]).startswith(b"\xff\xd8") for s in shots)
+    for flag in ("frames", "transcribe"):
+        with pytest.raises(auth.Problem, match="LOCAL_PROCESSING_DISABLED"):
+            media.collect(key, **{flag: True})
+    for name in ("download", "extract", "transcript", "ffmpeg"):
+        assert not hasattr(media, name)
 
 
 def test_marker_uses_directory_listing_for_stable_id(monkeypatch):
@@ -1019,7 +1002,7 @@ def test_local_video_roundtrip_without_media_processing(setup, monkeypatch, atta
         pytest.fail("unexpected media processing")
 
     for obj, keys in [
-        (media, ("collect", "download", "transcript", "extract", "command")),
+        (media, ("collect", "command")),
         (local, ("probe", "collect", "prepare")),
     ]:
         for name in keys:
@@ -1371,3 +1354,152 @@ def test_visual_and_subtitles_archive_then_add_second_topic(setup, monkeypatch):
         assert result["source"] in (vault / result["index"]).read_text(encoding="utf8")
     assert len(list((vault / "sources/videos").glob("*.md"))) == 1
     assert (vault / "log.md").read_text(encoding="utf8").count("视频入库") == 1
+
+
+YT_SHORT = "https://youtu.be/Ab_cd-0123Z?si=discard"
+YT_URL = "https://www.youtube.com/watch?v=Ab_cd-0123Z"
+YT_KEY = "youtube-Ab_cd-0123Z"
+AI_TOPIC = dict(
+    slug="ai-industry",
+    title="产业观察示例",
+    goal="跟踪产业变化",
+    steps=["建立分类", "核对原始资料"],
+)
+REAL_COLLECT = media.collect
+
+
+@pytest.mark.parametrize("link_only", [True, False])
+def test_youtube_new_topic_archive_or_explicit_link(setup, monkeypatch, link_only):
+    run, vault, drive = setup
+    before = snapshot(vault)
+    monkeypatch.setattr(media, "collect", REAL_COLLECT)
+    monkeypatch.setattr(
+        media, "command", lambda *a, **kw: pytest.fail("no video or network")
+    )
+    reason = {"topics": {AI_TOPIC["slug"]: "本人指定的来源。"}}
+    data = {"link_only": True} if link_only else {"title": "字幕样例", "subtitles": SRT}
+    fetched = run("fetch", url=YT_SHORT, **data)
+    assert fetched["video"]["id"] == YT_KEY
+    if link_only:
+        assert not fetched["video"]["cues"]
+        with pytest.raises(auth.Problem, match="NO_VIDEO_EVIDENCE"):
+            run(
+                "preview",
+                job=fetched["job"],
+                note=dict(NOTE, **reason),
+                new_topic=AI_TOPIC,
+            )
+    else:
+        assert fetched["status"] == "needs_analysis"
+    preview = run(
+        "preview",
+        job=fetched["job"],
+        note=reason if link_only else dict(NOTE, **reason),
+        new_topic=AI_TOPIC,
+    )
+    assert (YT_SHORT.split("?")[0] if link_only else YT_URL) in preview[
+        "markdown"
+    ] and "si=discard" not in preview["markdown"]
+    assert preview["choices"][0]["new"]
+    assert snapshot(vault) == before
+    with pytest.raises(auth.Problem, match="CONFIRMATION_REQUIRED"):
+        run("commit", confirmation=preview["confirmation"], choice=1)
+    monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "confirm")
+    saved = run("commit", confirmation=preview["confirmation"], choice=1)
+    assert saved["created_topic"] == "topics/ai-industry"
+    files = snapshot(vault)
+    assert AI_TOPIC["title"] in files["topics/_generated/_topics.md"].decode()
+    refs = load_refs(vault / "topics/ai-industry/refs.toml")[0]
+    page = files[saved["index"]].decode()
+    if link_only:
+        url = YT_SHORT.split("?")[0]
+        assert saved["link"] == url and url in page
+        from hydrolitagent.daoyuan import query
+
+        assert (
+            query.run(drive, "show", {"slug": AI_TOPIC["slug"]})["refs"][0]["value"]
+            == url
+        )
+        assert [(r.kind, r.value) for r in refs] == [("link", url)]
+        assert not list((vault / "sources/videos").glob("*.md"))
+    else:
+        assert [(r.kind, r.value) for r in refs] == [("video", YT_KEY)]
+        source = files[saved["source"]].decode()
+        assert "bilibili" not in source and YT_URL + "&t=45s" in source
+        assert 'platform: "youtube"' in source and saved["source"] in page
+        assert YT_URL + "&t=45s" in files[saved["interpretation"]].decode()
+        assert run("read", url=YT_URL)["markdown"] == source
+        assert run("fetch", url=YT_URL)["status"] == "already_saved"
+    assert (
+        run("commit", confirmation=preview["confirmation"], choice=1)["status"]
+        == "already_saved"
+    )
+    assert cli.build(vault, topic="ai-industry")["ok"] and snapshot(vault) == files
+    assert not (vault / "media").exists()
+
+
+def test_youtube_failure_does_not_create_job_or_call_local_media(setup, monkeypatch):
+    run, vault, _ = setup
+    before = snapshot(vault)
+    monkeypatch.setattr(media, "collect", REAL_COLLECT)
+    monkeypatch.setattr(
+        media, "command", lambda *a, **kw: pytest.fail("local fallback")
+    )
+    monkeypatch.setattr(
+        media,
+        "metadata",
+        lambda key: {"id": "Ab_cd-0123Z", "title": "不能只看标题", "duration": 300},
+    )
+    with pytest.raises(auth.Problem, match="NO_TRANSCRIPT"):
+        run("fetch", url=YT_SHORT)
+    for flag in ("frames", "transcribe"):
+        with pytest.raises(auth.Problem, match="LOCAL_PROCESSING_DISABLED"):
+            run("fetch", url=YT_SHORT, **{flag: True})
+    assert snapshot(vault) == before and not list(
+        (Path(auth.PROFILE_HOME) / "state").glob("*.json")
+    )
+
+
+def test_youtube_link_upgrades_to_single_video_ref_preserving_user_text(
+    setup, monkeypatch
+):
+    run, vault, _ = setup
+    monkeypatch.setattr(media, "collect", REAL_COLLECT)
+    refs = vault / "学习/山洪/refs.toml"
+    original = refs.read_bytes()
+    for index, data in enumerate(
+        [{"link_only": True}, {"title": "隔离视频", "subtitles": SRT}]
+    ):
+        fetched = run("fetch", url=YT_URL, **data)
+        topic = {"topics": {"flood": "核对关联"}}
+        preview = run(
+            "preview",
+            job=fetched["job"],
+            note=topic if not index else dict(NOTE, **topic),
+        )
+        monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "confirm" + str(index))
+        run("commit", confirmation=preview["confirmation"], choice=1)
+        assert refs.read_bytes().startswith(original)
+        assert len(load_refs(refs)[0]) == 1
+    assert load_refs(refs)[0][0].value == YT_KEY
+
+
+def test_link_only_cannot_follow_redirect_or_fetch_media(setup, monkeypatch):
+    run, vault, _ = setup
+    before = snapshot(vault)
+
+    def forbidden(*a, **kw):
+        pytest.fail("no platform requests for link_only")
+
+    monkeypatch.setattr(media.http.client, "HTTPSConnection", forbidden)
+    monkeypatch.setattr(media, "collect", forbidden)
+    for request in (
+        {"url": "https://b23.tv/abc123"},
+        {"url": BV},
+        {"path": "/sample.mp4"},
+        {"url": YT_SHORT, "subtitles": SRT},
+        {"url": YT_URL, "additional": True},
+    ):
+        with pytest.raises(auth.Problem, match="INVALID_LINK"):
+            run("fetch", link_only=True, **request)
+    assert snapshot(vault) == before

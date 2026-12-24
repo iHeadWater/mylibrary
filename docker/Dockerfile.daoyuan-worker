@@ -1,0 +1,17 @@
+# Build from the PR checkout. Dedicated Linux containers only. Never run in the gateway.
+FROM python:3.12-slim
+RUN --mount=type=secret,id=build_ca \
+    if [ -f /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca; fi \
+ && apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir av==19.0.2 yt-dlp==2026.10.26 numpy==2.4.6 \
+      markdown==3.10.3 pillow==13.0.0 python-dotenv==1.2.2 openai==2.41.1 gunicorn==26.2.0
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1 MYLIBRARY_JOBS=/jobs
+RUN mkdir /jobs && chown 11001:11001 /jobs
+COPY --chown=11001:11001 hydrolitagent/ hydrolitagent/
+COPY --chown=11001:11001 scripts/hermes_video_preflight.py scripts/
+# Desktop bind mounts use the host UID. Do not inherit private checkout modes.
+RUN chmod -R a+rX /app
+USER 11001:11001
+CMD ["python", "-m", "hydrolitagent.daoyuan.worker.runner"]

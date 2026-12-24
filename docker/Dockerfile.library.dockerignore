@@ -1,0 +1,10 @@
+**
+!hydrolitagent/__init__.py
+!hydrolitagent/_config.py
+!hydrolitagent/topics/*.py
+!hydrolitagent/library_service/*.py
+!scripts/hermes_video_preflight.py
+!scripts/daoyuan_library.py
+!hydrolitagent/daoyuan/*.py
+!hydrolitagent/literature/__init__.py
+!hydrolitagent/literature/video_notes/*.py

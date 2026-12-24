@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-REVISION = "c1a040516e66381a2a80b494340c4448dfdd4656"
-EXPECTED = "d5c11330a8940222064be2f603d586290e2ab9cd38072da0d49490ba6fb3adbf"
+REVISION = "66bce51fb5b8393edcdc5ef37a5d2b5a21550c46"
+EXPECTED = "9c54b6664ff090b1f89194c5cf1b353196e2f737a0ad5d38121ca3a7cc755cf7"
 PREFIX = f"mylibrary-{REVISION}/"
 SKILL = "integrations/daoyuan/mylibrary-video/SKILL.md"
 MEMBERS = (
@@ -36,13 +36,16 @@ MEMBERS = (
             "cloud_video",
             "notes",
             "workflow",
+            "contract",
+            "remote",
+            "delivery",
             "creation",
             "query",
         )
     ),
     *(
         f"hydrolitagent/literature/video_notes/{name}.py"
-        for name in ("__init__", "naming", "subs", "local")
+        for name in ("__init__", "naming", "subs", "local", "online")
     ),
     *(
         f"hydrolitagent/topics/{name}.py"
@@ -146,7 +149,14 @@ def main():
         "install-vision",
     )
     upgrading = (
-        len(sys.argv) == 7
+        (
+            len(sys.argv) == 7
+            or (
+                len(sys.argv) == 9
+                and sys.argv[1] == "upgrade-video"
+                and sys.argv[7] == "--reviewed-video-sha256"
+            )
+        )
         and sys.argv[1] in ("upgrade-app", "upgrade-video")
         and sys.argv[5] == "--keep-manage-sha256"
     )

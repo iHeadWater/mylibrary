@@ -17,6 +17,8 @@ import shutil
 import time
 from pathlib import Path
 
+from . import online
+
 FULL_HEADING = "## 全文整理"
 CAPTION_PREFIX = "图｜"
 EMBED = re.compile(r"!\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]")
@@ -87,6 +89,11 @@ def _frontmatter(meta: dict, kind: str, origin: str) -> str:
         duration = None
     if isinstance(duration, str) and duration.strip().isdigit():
         duration = int(duration)
+    platform = (
+        "local"
+        if meta.get("source") == "file"
+        else ("youtube" if online.YOUTUBE.fullmatch(meta["id"]) else "bilibili")
+    )
     lines = [
         f"title: {_yaml_scalar(str(meta['title']))}",
         f"author: {_yaml_scalar(str(meta.get('uploader') or ''))}",
@@ -94,7 +101,7 @@ def _frontmatter(meta: dict, kind: str, origin: str) -> str:
         origin,
         f'source_id: "video:{meta["id"]}"',
         "source_type: video",
-        f"platform: {'local' if meta.get('source') == 'file' else 'bilibili'}",
+        f"platform: {platform}",
     ]
     if isinstance(duration, (int, float)) and not isinstance(duration, bool):
         lines.append(f"duration_s: {int(duration)}")
@@ -141,22 +148,20 @@ def build_markdown(
                 shutil.copy2(src, work / image_dir / fname)
                 parts.append(f"![[{image_dir}/{fname}]]\n{caption_line(it['desc'])}")
                 n_img += 1
-        parts_sec.append(
-            f"## {cn_num(i + 1)}、{sec['title']}\n\n" + "\n\n".join(parts)
-        )
+        parts_sec.append(f"## {cn_num(i + 1)}、{sec['title']}\n\n" + "\n\n".join(parts))
 
     if meta.get("source") == "file":
         # 本地素材没有网页，记原始路径；`url:` 那一行就别硬造了
         origin = f"file: {meta.get('original_path') or meta.get('source_path') or ''}"
         kind = "视频笔记 - 本地文件"
+    elif online.YOUTUBE.fullmatch(meta["id"]):
+        origin = "url: " + online.watch_url(meta["id"])
+        kind = "视频笔记 - YouTube"
     else:
-        origin = (
-            "url: "
-            + (
-                url
-                or meta.get("webpage_url")
-                or f"https://www.bilibili.com/video/{meta['id']}/"
-            )
+        origin = "url: " + (
+            url
+            or meta.get("webpage_url")
+            or f"https://www.bilibili.com/video/{meta['id']}/"
         )
         kind = "视频笔记 - B站"
     author = meta.get("uploader") or ""

@@ -1,10 +1,29 @@
-# 视频笔记（B 站 / 本地音视频）
+# 视频笔记（YouTube / B 站 / 本地音视频）
 
 ![视频笔记流水线产出的中文笔记与配图](../assets/screenshots/video-notes-pipeline-dsh.webp){width=820}
 
-把一条 B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
+把一条 YouTube、B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。
+
+## 手机上使用道元
+
+可以在[同一台 Mac mini 的专用容器](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_mini.md)或[另一台 Linux 主机](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_worker.md)部署视频服务。在仓库根目录运行 `python3 scripts/daoyuan_service.py smoke`，用离线快读卡验证服务启动和重启恢复。测试不会调用模型或访问知识库。
+
+接入道元后，在本人飞书私聊提交视频。服务运行下文同一套 PC 程序，能取得媒体时可在没有字幕的情况下通过云端转写生成图文笔记。先确认计算授权，同机模式在私聊里核对正文、时间点和图注，选择或新建主题并确认归档后，在 Obsidian 查看配图。附件与本地文件需先确认原片备份。服务离线时停止，道元容器不下载或解析视频。
+
+## YouTube 链接和字幕
+
+PC 和道元将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
+
+```bash
+uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk"
+uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
+```
+
+`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题。道元的兼容模式用字幕整理章节和解读，缺少字幕时经本人选择可只存链接。确认归档前可以同时预览新主题。
+
+下文的完整 `run` 流程在 PC 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免与道元重复建档。
 
 ## 前提
 

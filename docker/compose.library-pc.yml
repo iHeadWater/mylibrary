@@ -1,0 +1,9 @@
+# Docker cannot publish a port on an internal-only bridge. Only opt-in PC
+# deployments join this additional bridge. Bind the published port to loopback.
+services:
+  mylibrary:
+    ports: ["127.0.0.1:8766:8766"]
+    networks: [pc_port]
+
+networks:
+  pc_port: {}

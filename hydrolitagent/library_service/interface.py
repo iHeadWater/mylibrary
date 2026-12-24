@@ -1,0 +1,127 @@
+"""Shared service operations. No agent-facing tool accepts identities, paths or credentials."""
+
+import re
+
+from mcp import types
+
+from scripts.hermes_video_preflight import Problem
+
+ID = "^[a-f0-9]{20}$"
+TEXT = {"type": "string", "minLength": 1}
+JOB = {"type": "string", "pattern": ID}
+
+
+def obj(**fields):
+    return {"type": "object", "properties": fields, "additionalProperties": False}
+
+
+FIELDS = {
+    "image": {"type": "integer", "minimum": 1},
+    "job": JOB,
+    "attachment": JOB,
+    "preserved": JOB,
+    "topic": TEXT,
+    "confirmation": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "offset": {"type": "integer", "minimum": 0},
+    "request_id": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+        "description": "每个新请求用不同的 ID。重发使用原 ID。",
+    },
+    "new_topic": obj(
+        slug=TEXT, title=TEXT, goal=TEXT, steps={"type": "array", "items": TEXT}
+    ),
+    "link": obj(url=TEXT, title=TEXT),
+    "note": obj(summary=TEXT, reason=TEXT, limits=TEXT),
+    "url": TEXT,
+    "video_id": TEXT,
+    "brief": obj(paper={"type": "object"}, body=TEXT),
+}
+# Description, mandatory fields and optional fields. The service checks combinations.
+OPERATIONS = {
+    "read_image": (
+        "按从 1 开始的序号获取一张已核验的 Worker 草稿配图。",
+        ("job", "image"),
+        (),
+    ),
+    "check_worker": ("检查隔离 Worker 心跳与视频配置，不调用付费模型。", (), ()),
+    "preview_change": (
+        "预览新建主题、添加链接或附件、提交 Worker 成果。选 topic 或 new_topic，视频另附 note。快读卡只需 job。",
+        (),
+        ("topic", "new_topic", "link", "attachment", "job", "note", "video_id", "url"),
+    ),
+    "commit_change": (
+        "仅在用户独立批准本次预览后发布。中断可用原参数继续。",
+        ("job", "confirmation"),
+        (),
+    ),
+    "pending_change": ("查找当前会话未完成的写入。", (), ()),
+    "get_receipt": ("取已经回读校验的归档结果。", ("job",), ()),
+    "submit_job": (
+        "申请隔离 Worker 处理 YouTube/B站 url、已备份文件 preserved 或快读卡 brief。等待独立许可。",
+        (),
+        ("url", "preserved", "brief"),
+    ),
+    "authorize_job": (
+        "用户独立批准后交给 Worker 处理，可能产生费用。失败重试须重新批准。",
+        ("job", "confirmation"),
+        (),
+    ),
+    "preserve_file": (
+        "用户独立批准后在库中备份并校验上传原片。",
+        ("job", "confirmation"),
+        (),
+    ),
+    "get_job": ("查询进度、预览或重试申请。", ("job",), ()),
+    "read_preview": (
+        "分页查看草稿。先读完整 Worker 文稿再预览归档。",
+        ("job",),
+        ("offset",),
+    ),
+    "cancel_job": ("取消未写入的任务。保留已备份原片。", ("job",), ()),
+    "release_job": ("仅在已归档回执提示清理失败时释放 Worker 保留标志。", ("job",), ()),
+}
+CREATE = {"submit_job", "preview_change"}
+
+
+def definitions(vault):
+    for name, (description, required, optional) in OPERATIONS.items():
+        if name in CREATE:
+            required = (*required, "request_id")
+        props = {k: FIELDS[k] for k in required + optional}
+        yield types.Tool(
+            name=name,
+            description=description,
+            inputSchema={
+                **obj(vault={"type": "string", "enum": [vault]}, **props),
+                "required": ["vault", *required],
+            },
+            annotations=types.ToolAnnotations(
+                readOnlyHint=name
+                in (
+                    "get_receipt",
+                    "pending_change",
+                    "read_preview",
+                    "read_image",
+                    "check_worker",
+                )
+            ),
+        )
+
+
+def validate(name, args, *, pc):
+    _, required, optional = OPERATIONS[name]
+    message = None
+    if pc and name in CREATE:
+        message = args.pop("request_id", None)
+        if not isinstance(message, str) or not re.fullmatch(
+            FIELDS["request_id"]["pattern"], message
+        ):
+            raise Problem("INVALID_REQUEST")
+    if not set(required) <= args.keys() or args.keys() - {
+        "vault",
+        *required,
+        *optional,
+    }:
+        raise Problem("INVALID_REQUEST")
+    return message

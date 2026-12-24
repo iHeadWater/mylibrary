@@ -13,8 +13,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_TIMESTAMP = r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})"
-_TIME_LINE = re.compile(rf"{_TIMESTAMP}\s*-->\s*{_TIMESTAMP}")
+_TIMESTAMP = r"(?:(\d{1,2}):)?([0-5]\d):([0-5]\d)[,.](\d{1,3})"
+_TIME_LINE = re.compile(rf"{_TIMESTAMP}\s*-->\s*{_TIMESTAMP}(?:\s+.*)?")
 # ``<i>`` 之类的富文本标签，以及 B 站字幕里的 ``{\an8}`` 定位指令
 _MARKUP = re.compile(r"<[^>]+>|\{[^}]*\}")
 
@@ -24,62 +24,59 @@ _ALIASES = ("", ".zh", ".chs", ".zh-CN", ".zh-Hans")
 Seg = dict[str, float | str]
 
 
-def _seconds(hours: str, minutes: str, seconds: str, fraction: str) -> float:
+def _seconds(hours: str | None, minutes: str, seconds: str, fraction: str) -> float:
     return (
-        int(hours) * 3600
+        int(hours or 0) * 3600
         + int(minutes) * 60
         + int(seconds)
         + int(fraction.ljust(3, "0")[:3]) / 1000
     )
 
 
-def _block_to_seg(block: list[str]) -> Seg | None:
-    """一个空行分隔的块 → 一段。块里找得到时间行就算数（VTT 的 cue 名同理跳过）。"""
-    hit = next((i for i, line in enumerate(block) if _TIME_LINE.search(line)), None)
-    if hit is None:
-        return None
-    match = _TIME_LINE.search(block[hit])
-    body = " ".join(
-        _MARKUP.sub("", line).strip() for line in block[hit + 1 :] if line.strip()
-    ).strip()
-    if not body:
-        return None
-    return {
-        "start": round(_seconds(*match.group(1, 2, 3, 4)), 2),
-        "end": round(_seconds(*match.group(5, 6, 7, 8)), 2),
-        "text": body,
-    }
-
-
-def _parse_blocks(text: str) -> list[Seg]:
+def _parse_blocks(text: str, *, rolling: bool = False) -> list[Seg]:
+    """Read timing lines after an optional cue identifier, never inside comments."""
     segs: list[Seg] = []
-    block: list[str] = []
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if line.strip():
-            block.append(line)
+    last_end = -1
+    last_line = ""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    for block in re.split(r"\n[ \t]*\n", text):
+        lines = block.strip().splitlines()
+        if not lines or lines[0].split()[0] in {"NOTE", "STYLE", "REGION", "WEBVTT"}:
             continue
-        seg = _block_to_seg(block)
-        if seg is not None:
-            segs.append(seg)
-        block = []
-    seg = _block_to_seg(block)
-    if seg is not None:
-        segs.append(seg)
+        offset = 0 if "-->" in lines[0] else 1
+        if offset + 1 >= len(lines):
+            continue
+        match = _TIME_LINE.fullmatch(lines[offset].strip())
+        if not match:
+            continue
+        start = round(_seconds(*match.group(1, 2, 3, 4)), 3)
+        end = round(_seconds(*match.group(5, 6, 7, 8)), 3)
+        body = [_MARKUP.sub("", line).strip() for line in lines[offset + 1 :]]
+        body = [line for line in body if line]
+        if not body:
+            continue
+        # YouTube automatic captions carry the previous line in a very
+        # short cue and then at the top of the next two-line cue.
+        if (
+            rolling
+            and last_end <= start <= last_end + 0.05
+            and body[0] == last_line
+            and (len(body) > 1 or end - start <= 0.05)
+        ):
+            body = body[1:]
+        last_end = end
+        if body:
+            last_line = body[-1]
+            segs.append({"start": start, "end": end, "text": " ".join(body)})
     return segs
 
 
 def parse_srt(text: str) -> list[Seg]:
-    """SRT：空行分块，块内「序号 / 时间行 / 若干文本行」。"""
     return _parse_blocks(text)
 
 
-def parse_vtt(text: str) -> list[Seg]:
-    """VTT：把 ``WEBVTT`` 头与 ``NOTE`` 块切掉，其余与 SRT 同一套解析。"""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    for i, line in enumerate(lines):
-        if _TIME_LINE.search(line):
-            return _parse_blocks("\n".join(lines[i:]))
-    return []
+def parse_vtt(text: str, *, rolling: bool = False) -> list[Seg]:
+    return _parse_blocks(text, rolling=rolling)
 
 
 def decode(raw: bytes) -> str:

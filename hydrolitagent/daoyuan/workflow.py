@@ -13,11 +13,13 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from hydrolitagent.literature.video_notes import online
+from hydrolitagent.topics.cli import youtube_placeholder
 from hydrolitagent.topics.publish import atomic_write_text
 from hydrolitagent.topics.search import rank
 from scripts.hermes_video_preflight import Problem, require_owner
 
-from . import cloud_video, creation, local_video, media, notes
+from . import cloud_video, creation, delivery, local_video, media, notes, remote
 from . import query as topic_query
 from .drive import digest
 
@@ -58,6 +60,8 @@ def publish(job, drive, path, folder):
     proposed = job["result"].get("created_topic")
 
     def inventory():
+        if "brief_files" in job:
+            return drive.list_files(["/" + name for name in job["brief_files"]])
         if "creation_rows" in job:
             return drive.creation_inputs(job["creation_rows"], proposed)
         return drive.inventory(proposed)[0]
@@ -68,6 +72,10 @@ def publish(job, drive, path, folder):
             expected[name] = current[name]
     if current != expected:
         raise Problem("REMOTE_CHANGED")
+    if "pc_assets" in job:
+        delivery.publish_assets(path.parent, path.stem, job, drive, folder)
+        if inventory() != expected or drive.marker() != job["marker"]:
+            raise Problem("REMOTE_CHANGED")
     if "creation_rows" in job:
         changes = {name: base64.b64decode(data) for name, data in writes.items()}
         creation.publish_batches(
@@ -86,14 +94,17 @@ def publish(job, drive, path, folder):
     if drive.marker() != job["marker"] or inventory() != expected:
         raise Problem("VERIFY_FAILED")
     local_video.verify(drive, job.get("video", {}))
+    if "pc_assets" in job:
+        delivery.verify_media(drive, job["pc_assets"])
     result = job["result"]
-    save(
-        path,
-        {
-            k: job[k]
-            for k in ("scope", "confirmation", "choice", "result", "created", "reply")
-        },
-    )
+    receipt = {
+        k: job[k]
+        for k in ("scope", "confirmation", "choice", "result", "created", "reply")
+    }
+    if not delivery.release(path.parent, path.stem, job):
+        result["cleanup_pending"] = True
+        receipt["cleanup_origin"] = job["origin"]
+    save(path, receipt)
     cleanup(path)
     return dict(status="saved", **result)
 
@@ -208,16 +219,38 @@ def run(state, drive, op, payload, *, verified_marker=None):
     ):
         raise Problem("INVALID_REQUEST")
     if (
-        op in ("fetch", "preserve", "analyze", "preview", "commit", "create", "read")
+        op
+        in (
+            "fetch",
+            "preserve",
+            "analyze",
+            "preview",
+            "commit",
+            "create",
+            "read",
+            "pc-preview",
+            "pc-attach",
+            "pc-start",
+            "pc-retry",
+        )
         and shutil.disk_usage(state).free < 256 * 1024**2
     ):
         raise Problem("LOW_DISK_SPACE")
+    if op == "pc-wait":
+        return remote.wait_for_job(state, drive, payload)
     # Separate durable journal survives network errors and process termination.
     with closing(sqlite3.connect(state / "lock", timeout=1)) as lock:
         lock.execute("BEGIN IMMEDIATE")
         with tempfile.TemporaryDirectory(dir=state) as tmp:
             result = dispatch(state, drive, op, payload, Path(tmp), verified_marker)
-            if op in ("create", "commit"):
+            if op in (
+                "create",
+                "commit",
+                "pc-start",
+                "pc-preview",
+                "pc-attach",
+                "pc-retry",
+            ):
                 result["timings_ms"] = dict(
                     drive.timings,
                     total=round((time.perf_counter() - drive.started) * 1000),
@@ -255,7 +288,7 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         if "created" not in prior or "scope" not in prior:
             continue
         if (
-            op in ("preserve", "analyze", "commit", "abandon")
+            op in ("preserve", "analyze", "commit", "abandon", "pc-start", "pc-retry")
             and prior.get("consent_reply") == message
             and prior["scope"] == scope_id
             and not (
@@ -271,22 +304,28 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             )
         if "writes" in prior:
             pending.append(prior)
-        elif prior["created"] < now - 86400:
+        elif not prior.get("cleanup_origin") and prior["created"] < now - (
+            7 * 86400 if "remote" in prior else 86400
+        ):
             cleanup(old)
             old.unlink()
             continue
         if (
-            op in ("commit", "abandon", "analyze", "preserve")
+            op in ("commit", "abandon", "analyze", "preserve", "pc-start", "pc-retry")
             and prior["scope"] == scope_id
             and message in (prior.get("reply"), prior.get("release_reply"))
             and (
-                op in ("analyze", "preserve")
+                op in ("analyze", "preserve", "pc-start", "pc-retry")
                 or prior.get("confirmation") != payload.get("confirmation")
             )
         ):
             raise Problem("CONFIRMATION_REQUIRED")
     root = folder / "vault"
     root.mkdir()
+    if op in remote.OPS:
+        return remote.dispatch(
+            state, drive, op, payload, scope_id, message, pending, root
+        )
     if op == "pending":
         if not pending:
             return dict(status="clear")
@@ -326,6 +365,11 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             similar,
         )
     if op in ("fetch", "read"):
+        link_only = payload.get("link_only") is True
+        if "link_only" in payload and (
+            not link_only or op != "fetch" or set(payload) != {"url", "link_only"}
+        ):
+            raise Problem("INVALID_LINK")
         local = None
         if "path" in payload:
             local, stamp = local_video.inspect(payload)
@@ -340,7 +384,9 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
         else:
             if payload.get("frames") or payload.get("transcribe"):
                 raise Problem("LOCAL_PROCESSING_DISABLED")
-            bv = media.identify(payload.get("url"))
+            bv = media.identify(payload.get("url"), allow_redirect=not link_only)
+            if link_only and not online.YOUTUBE.fullmatch(bv):
+                raise Problem("INVALID_LINK")
         for partial in pending:
             if partial.get("video", {}).get("id") == bv:
                 if partial["scope"] != scope_id:
@@ -370,11 +416,22 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
                 **details,
                 markdown=old.read_text(encoding="utf-8-sig"),
             )
-        video = local or media.collect(
-            bv,
-            subtitles=payload.get("subtitles"),
-            title=payload.get("title"),
-        )
+        if link_only:
+            video = dict(
+                id=bv,
+                platform="youtube",
+                title=youtube_placeholder(bv).title,
+                webpage_url=online.watch_url(bv),
+                link_only=True,
+                cues=[],
+                frames=[],
+            )
+        else:
+            video = local or media.collect(
+                bv,
+                subtitles=payload.get("subtitles"),
+                title=payload.get("title"),
+            )
         if old:
             video["frames"] = []
         query = video["title"] + " " + " ".join(c["text"] for c in video["cues"])
@@ -433,6 +490,10 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
     job = load(path)
     if job["scope"] != scope_id:
         raise Problem("CONFIRMATION_REQUIRED")
+    if "attached" in job and op not in ("commit", "abandon", "cancel"):
+        raise Problem("INVALID_REQUEST")
+    if "remote" in job and op not in ("commit", "abandon"):
+        raise Problem("INVALID_REQUEST")
     if op == "abandon":
         if (
             "writes" not in job
@@ -441,19 +502,25 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
             or message in (job["reply"], job["preview_message"])
         ):
             raise Problem("CONFIRMATION_REQUIRED")
-        # Release only the local queue. Preserve a receipt, never undo remote edits.
-        save(
-            path,
-            dict(
-                scope=scope_id,
-                created=now,
-                reply=job["reply"],
-                release_reply=message,
-                released=True,
-            ),
+        receipt = dict(
+            scope=scope_id,
+            created=now,
+            reply=job["reply"],
+            release_reply=message,
+            released=True,
         )
+        result = dict(status="released_unverified", possible_files=list(job["writes"]))
+        if "pc_assets" in job:
+            assets = job["pc_assets"]
+            result["possible_files"].extend(
+                assets["prefix"] + "/" + r["name"] for r in assets["rows"]
+            )
+            if not delivery.release(state, path.stem, job):
+                result["cleanup_pending"] = True
+                receipt["cleanup_origin"] = job["origin"]
+        save(path, receipt)
         cleanup(path)
-        return dict(status="released_unverified", possible_files=list(job["writes"]))
+        return result
     if job.get("released"):
         raise Problem("EXPIRED_OR_CLOSED")
     if op == "commit" and type(payload.get("choice")) is not int:
@@ -610,7 +677,20 @@ def dispatch(state, drive, op, payload, folder, verified_marker=None):
     local_video.verify(drive, job.get("video", {}))
     selected = job["choices"][choice - 1]
     proposal = job.pop("proposal", None)
-    if "catalog_files" in job:
+    if "remote" in job or "attached" in job:
+        if not proposal:
+            raise Problem("CONFIRMATION_REQUIRED")
+        if selected.get("new"):
+            drive.require_new_folder(selected["slug"])
+        before = (
+            drive.list_files(["/" + name for name in job["brief_files"]])
+            if "brief_files" in job
+            else drive.inventory()[0]
+        )
+        if before != job["before"]:
+            raise Problem("REMOTE_CHANGED")
+        result, writes = proposal["result"], proposal["files"]
+    elif "catalog_files" in job:
         # New standalone previews defer all derived pages to confirmation.
         # Old previews and video proposals keep their exact staged bytes.
         before, rows = drive.checkout_creation(

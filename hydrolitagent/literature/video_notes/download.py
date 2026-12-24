@@ -19,9 +19,8 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 
-from . import fmt
+from . import fmt, online
 
-VIDEO_URL = "https://www.bilibili.com/video/{bv}/"
 MAX_HEIGHT = 720
 
 
@@ -36,24 +35,49 @@ def _ytdlp() -> list[str]:
 
 
 def video_url(bv: str) -> str:
-    return VIDEO_URL.format(bv=bv)
+    return online.watch_url(bv)
+
+
+def metadata(key: str) -> dict:
+    """Read the same public metadata as the mobile gateway, using the PC executable."""
+    try:
+        out = subprocess.run(
+            [
+                *_ytdlp(),
+                "--ignore-config",
+                "--no-plugin-dirs",
+                "--no-playlist",
+                "--no-warnings",
+                "--no-cache-dir",
+                *online.metadata_args(key),
+                video_url(key),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=True,
+        )
+        return json.loads(out.stdout)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise online.SourceError(
+            "YOUTUBE_UNAVAILABLE"
+            if online.YOUTUBE.fullmatch(key)
+            else "BILIBILI_UNAVAILABLE"
+        ) from exc
 
 
 def fetch_meta(bv: str) -> dict:
-    """取元信息 + 官方章节。``chapters`` 可能为空（多数 UP 主不划）。"""
-    out = subprocess.run(
-        [*_ytdlp(), "--no-warnings", "-J", video_url(bv)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    m = json.loads(out)
+    """只保留稳定的来源字段，不把签名字幕地址写进 meta.json。"""
+    m = metadata(bv)
+    online.check_metadata(bv, m)
     return {
         "id": bv,
         "title": m["title"],
         "duration": m["duration"],
         "uploader": m.get("uploader"),
-        "webpage_url": m.get("webpage_url"),
+        "webpage_url": video_url(bv),
+        "platform": online.platform(bv),
         "chapters": [
             {"start": round(c["start_time"], 1), "title": c.get("title") or ""}
             for c in (m.get("chapters") or [])
@@ -68,6 +92,7 @@ def download_media(bv: str, dest: Path, *, max_height: int = MAX_HEIGHT) -> Path
         [
             *_ytdlp(),
             "--no-warnings",
+            "--no-playlist",
             "-f",
             f"bv*[height<={max_height}]+ba/b[height<={max_height}]",
             "--merge-output-format",

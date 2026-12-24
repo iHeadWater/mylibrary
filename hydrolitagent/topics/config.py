@@ -453,9 +453,15 @@ def load_refs(path: Path) -> tuple[tuple[Ref, ...], tuple[dict, ...]]:
     if not path.is_file():
         return (), ()
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        return parse_refs(path.read_text(encoding="utf-8-sig"), path=path)
     except (OSError, UnicodeDecodeError) as exc:
         raise TopicsError("REFS_UNREADABLE", f"读取失败：{path}") from exc
+
+
+def parse_refs(text: str, *, path: Path) -> tuple[tuple[Ref, ...], tuple[dict, ...]]:
+    """Check a proposed refs edit before replacing the original file."""
+    try:
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise TopicsError("REFS_TOML_INVALID", f"TOML 解析失败：{path}") from exc
 

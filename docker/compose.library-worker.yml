@@ -1,0 +1,14 @@
+# The existing mini stack owns its API, runner, model credentials and disk limits.
+services:
+  publisher:
+    networks: [worker]
+    volumes:
+      - type: bind
+        source: ${LIBRARY_WORKER_CLIENT:?}
+        target: /publish/worker.json
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  worker:
+    external: true
+    name: ${LIBRARY_WORKER_NETWORK:?}
