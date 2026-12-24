@@ -431,8 +431,7 @@ def _location_fields(mapping, vault_root: Path, topics_root: Path) -> dict:
     }
 
 
-def cmd_list(args) -> dict:
-    vault = _vault_root(args)
+def list_topics(vault: Path) -> dict:
     root = resolve_topics_root(vault)
     mappings, warnings = load_all_mappings(root, vault_root=vault)
     all_warnings = list(warnings)
@@ -451,10 +450,9 @@ def cmd_list(args) -> dict:
     }
 
 
-def cmd_show(args) -> dict:
-    vault = _vault_root(args)
+def show_topic(vault: Path, slug: str) -> dict:
     root = resolve_topics_root(vault)
-    slug = args.slug.strip()
+    slug = slug.strip()
     mappings, warnings = load_all_mappings(root, vault_root=vault)
     mapping = next((item for item in mappings if item.slug == slug), None)
     if mapping is None:
@@ -936,9 +934,9 @@ def main(argv: list[str] | None = None) -> int:
             candidates = rank(catalog(_vault_root(args)), args.query, args.limit)
             report = dict(operation=operation, ok=True, candidates=candidates, exit_code=0)
         elif args.command == "list":
-            report = cmd_list(args)
+            report = list_topics(_vault_root(args))
         else:
-            report = cmd_show(args)
+            report = show_topic(_vault_root(args), args.slug)
     except (TopicsError, OSError) as exc:
         code = exc.code if isinstance(exc, TopicsError) else "IO_ERROR"
         report = _new_error(operation, code, str(exc), **_error_context(args))

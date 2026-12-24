@@ -1,4 +1,4 @@
-"""Isolated mobile video installer. Verify this file before running -I -S."""
+"""Isolated Daoyuan video and read-only topics installer. Verify this file before running -I -S."""
 
 import hashlib
 import io
@@ -47,6 +47,31 @@ MEMBERS = (
 )
 
 
+TOPICS_REVISION = "2a724f81f5e9bb1c6e0678bc7ba29edfd7130c6e"
+TOPICS_EXPECTED = "c4cc0eb6f91060b9f4fc6ce807a870f921ea7c04a0b4b930f2b2d76dcea8fd70"
+TOPICS_PREFIX = f"mylibrary-{TOPICS_REVISION}/"
+TOPICS_SKILL = "integrations/daoyuan/mylibrary-topics/SKILL.md"
+TOPICS_MEMBERS = (
+    TOPICS_SKILL,
+    "hydrolitagent/daoyuan/query.py",
+    *(
+        name
+        for name in MEMBERS
+        if name.startswith("hydrolitagent/topics/")
+        or name
+        in (
+            "LICENSE",
+            "scripts/hermes_video_preflight.py",
+            "hydrolitagent/__init__.py",
+            "hydrolitagent/_config.py",
+            "hydrolitagent/daoyuan/__init__.py",
+            "hydrolitagent/daoyuan/entry.py",
+            "hydrolitagent/daoyuan/drive.py",
+        )
+    ),
+)
+
+
 def download(url, limit):
     with urlopen(url, timeout=60) as stream:
         content = stream.read(limit + 1)
@@ -55,11 +80,12 @@ def download(url, limit):
     return content
 
 
-def sources(data):
+def sources(data, *, topics=False):
+    prefix = TOPICS_PREFIX if topics else PREFIX
     with ZipFile(io.BytesIO(data)) as source:
         files = {}
-        for path in MEMBERS:
-            with source.open(PREFIX + path) as f:
+        for path in TOPICS_MEMBERS if topics else MEMBERS:
+            with source.open(prefix + path) as f:
                 files[path] = f.read(256 * 1024 + 1)
             if len(files[path]) > 256 * 1024:
                 raise ValueError
@@ -71,15 +97,19 @@ def digest(files):
     return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
 
 
-def build(data, path, expected):
-    files = sources(data)
+def build(data, path, expected, *, topics=False):
+    files = sources(data, topics=topics)
     if digest(files) != expected:
         raise ValueError
     files["scripts/__init__.py"] = b""
     files["__main__.py"] = (
         b"from hydrolitagent.daoyuan.entry import main\nraise SystemExit(main())\n"
     )
-    files["SKILL.md"] = files.pop(SKILL)
+    if topics:
+        files["__main__.py"] = (
+            b"from hydrolitagent.daoyuan.entry import main\nraise SystemExit(main(topics=True))\n"
+        )
+    files["SKILL.md"] = files.pop(TOPICS_SKILL if topics else SKILL)
     with ZipFile(path, "x") as z:
         for key, value in files.items():
             z.writestr(ZipInfo(key), value)
@@ -98,22 +128,25 @@ def main():
         return 2
     if (
         sys.version_info < (3, 12)
-        or sys.argv[1:3] != ["install", "--my-drive"]
+        or sys.argv[1:3]
+        not in (["install", "--my-drive"], ["install-topics", "--my-drive"])
         or len(sys.argv) != 5
         or sys.argv[3] != "--drive"
     ):
         print('{"ok":false,"error":"EXPECTED_INSTALL"}')
         return 2
+    topics = sys.argv[1] == "install-topics"
+    revision = TOPICS_REVISION if topics else REVISION
     try:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "app.zip"
             data = download(
-                "https://codeload.github.com/iHeadWater/mylibrary/zip/" + REVISION,
+                "https://codeload.github.com/iHeadWater/mylibrary/zip/" + revision,
                 16 * 1024 * 1024,
             )
-            build(data, target, EXPECTED)
+            build(data, target, TOPICS_EXPECTED if topics else EXPECTED, topics=topics)
             return subprocess.call(
-                [sys.executable, "-I", "-S", str(target), *sys.argv[1:]]
+                [sys.executable, "-I", "-S", str(target), "install", *sys.argv[2:]]
             )
     except (BadZipFile, KeyError, OSError, ValueError, EOFError, RuntimeError):
         print('{"ok":false,"error":"DOWNLOAD_OR_CHECKSUM_FAILED"}')
