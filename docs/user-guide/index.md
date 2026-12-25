@@ -54,12 +54,13 @@ B 站视频或本地音视频经转写、校对、切章、正文和抽帧配图
 
 ## 积累研究资料 {#research}
 
-主题素材库、手机私聊收网页、OpenAlex 学者统计，以及按证据等级写卡的科研工作流技能。
+主题素材库、网页笔记与本地采集、共享 MCP 服务、OpenAlex 学者统计，以及按证据等级写卡的科研工作流技能。
 
 ![AI Scientist 主题素材索引](../assets/screenshots/topics-index-ai-scientist.png){width=520}
 
 - [主题与素材（学习路线）](topics.md)
-- [手机私聊收网页](mobile-capture.md)
+- [共享主题查询与通用 MCP 接入](library-service.md) · [通用 MCP 接入与权限](library-mcp.md) · [共享归档与迁移](library-archive.md)
+- [本地网页采集与网页笔记](mobile-capture.md)
 - [学者与机构论文统计](scholars/index.md)
 - [科研证据卡与主题综合](features.md#research-workflow)
 

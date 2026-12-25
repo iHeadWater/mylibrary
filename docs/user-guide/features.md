@@ -12,7 +12,7 @@ uv run hydrolitagent paths --json
 |---|---|
 | 论文与知识资产 | [论文下载并入库](#ingest) · [Zotero 查询](#zotero) · [文献卡与快读卡](#cards) · [主题池](#themes) · [Obsidian 阅读层](#reading-layer) |
 | 内容生产 | [周度文献综述](#weekly-review) · [公众号周报与配图](#wechat) · [论文动画课](#paper-video) · [B 站投稿](#bilibili) · [视频笔记](#video-notes) |
-| 素材、采集与统计 | [主题素材库](#topics) · [手机私聊收网页](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) |
+| 素材、采集与统计 | [主题素材库](#topics) · [网页笔记与采集](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) |
 | 运行维护与实验工具 | [运行与模型自查](#runtime-checks) · [知识图谱](#graph) · [论文复现](#repro) |
 
 ## 论文、文献卡与主题
@@ -449,6 +449,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 - 生成目录在 `$OUT/video-notes/<名字>/`：`note.md`、`note.html`、`images/`、`transcript.json`、`polished.json`、`outline.json`、`bodies.json`、`meta.json` 等。
 - 导入后写入 vault 的 `sources/videos/<名字>.md` 和 `media/videos/<名字>/`，并向 `log.md` 追加一条记录；同一篇不会重复记录。
 - 纯音频文件暂不支持（配图依赖视频轨）；付费/登录/地区限制由 `yt-dlp` 处理；生成内容入库前必须人工过一遍。默认模型、云端策略和超时限制见详细页。
+- 共享服务模式下视频处理只在独立 Worker 运行，通过 MCP 申请、独立批准计算、看稿和归档；切换后手机工作流需等 MyOpenClaw 等宿主接入，详见[共享归档、Worker 与迁移切换](library-archive.md)。
 
 **截图**
 
@@ -510,32 +511,32 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 [主题与素材（学习路线）](topics.md)
 
-### 12. 用手机私聊收网页 {#mobile-capture}
+### 12. 网页笔记与采集 {#mobile-capture}
 
 **功能**
 
-在授权的 Hermes 私聊里发一篇公开网页，先在手机上读中文摘要、候选主题和选择编号，再确认归档；之后还能在同一私聊里读回全文笔记。阅读网页和生成摘要由 Hermes 的 Agent 完成，mylibrary 的 `capture` 协议负责校验引用、保存 Markdown、登记主题引用并重建索引。首轮使用独立测试库，不触碰 Zotero 或 Google Drive。
+把一篇公开网页整理成带证据引用的 Markdown 笔记，登记到一个或多个主题。网页阅读和摘要由当前会话/宿主完成，MyLibrary 只校验输入、保存笔记、登记引用并重建索引。本地 CLI 采集保留；已启用发布服务的共享库可通过通用 MCP `web_note` 预览、独立批准后归档；旧手机直连、独立安装器和 `--hermes` 路径已退役。
 
 **步骤**
 
-1. 先按 [手机私聊收网页](mobile-capture.md) 在 Mac mini/本机启动带 `docker/compose.hermes-capture.yml` 的 Hermes 服务，并确认使用的是授权私聊和独立测试库；里面有离线测试和真实手机验收清单。
-2. 在私聊中发一条公开网页，并说「把这篇网页整理到知识库」。Hermes 会返回摘要、阅读范围、来源、候选主题和编号。
-3. 回复编号（或先回复“只看”“取消”）；确认后 Hermes 会调用 `capture prepare` / `capture commit` 完成归档，之后可以发「看全文笔记」找回原文。
-4. 本地/集成调用使用 `uv run hydrolitagent capture <prepare|commit|cancel|read|doctor|sync> --json`，默认从标准输入读取一个 UTF-8 JSON 对象，也可用 `--input <file>`；在 Hermes 内加 `--hermes`。
+1. 本地采集使用 `uv run hydrolitagent capture <prepare|commit|cancel|read|doctor|sync> --json`，默认从标准输入读 UTF-8 JSON，也可用 `--input <file>`；证据与命令见[本地网页采集与网页笔记](mobile-capture.md)。本地脚本自行提供唯一 `request_id`，不要设置或伪造会话环境变量。
+2. 共享服务使用 `preview_change` 提交 `web_note`（`schema_version=1` 的 `source`/`note`）加 `topic` 或 `new_topic`；`web_note` 与链接、附件、计算来源互斥，业务参数上限 1 MiB，只有标题时不能发布正文。
+3. 查看预览后由主人在本地终端或受信网关独立批准，再由原会话 `commit_change` 提交；模型不能自行批准或伪造确认串。之后可用 `read_web_note` 按 URL 分页读回。
+4. 手机工作流需等待 MyOpenClaw 等宿主项目接入新的可信网关与独立确认后另行启用；切换前先只读验证。
 
 **结果**
 
 - 网页笔记写到 `<vault>/sources/web/<来源标识>.md`；主题引用写入 `refs.toml`，并更新主题锚点为同一个来源的多主题共用。生成页和主题索引会重建。
-- 同一网页重发（包括去跟踪参数后的等价 URL）会找回已有笔记并保留人工修订；无法确定是哪篇时会要求澄清，不会猜。
+- 同一网页重发（包括去跟踪参数后的等价 URL）会找回已有笔记并保留人工修订；不同内容拒绝覆盖；无法确定是哪篇时会要求澄清，不会猜。
 - 可选把一份阅读副本用 rclone 发到你配置的私有 Drive 目录并回读校验；默认关闭，不创建公开分享链接、不双向同步。说明和错误码见详细页。
 
 **截图**
 
-![手机私聊收网页的本地协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
+![本地采集协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
 
 **详细**
 
-[手机私聊收网页](mobile-capture.md)
+[本地网页采集与网页笔记](mobile-capture.md) · [共享归档与迁移](library-archive.md)
 
 ### 13. 统计学者与机构发文 {#scholars}
 

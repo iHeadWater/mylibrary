@@ -78,7 +78,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
   - **没有 DOI/arXiv 号的 PDF**:`--add-from-pdf <file.pdf>` + `[--pdf-title/--pdf-authors/--pdf-date/--pdf-item-type/--pdf-venue/--pdf-abstract/--pdf-institution/--pdf-report-number/--pdf-tags/--pdf-filename/--pdf-source-url]`,按题名去重、拷进 GDrive、建 `linked_file`;**读不出题名就报错,不存占位标题**;同名条目是 blogPost 等非论文时加 `--pdf-allow-duplicate` 强制新建
   - **补全缺口**:`--missing-pdf [--since YYYY-MM-DD] [--verify] [--fix]` 扫描最近入库条目里没有可读 PDF 的（`--fix` 会对有 DOI 的条目跑下载）;条目 `extra` 里含 `PDF: 不可用` 时 `--fix` 自动跳过（普通扫描仍列出，删掉该行即可重试）;`--attach <pdf> --doi <doi>` 直接挂本地 PDF;`--batch <list.txt>` 每行一个 DOI/裸 arXiv 号/标题（arXiv 不要写成 `10.48550/arXiv.*`）
   - 退出码：`0` 成功 · `1` 下载/元数据失败 · `2` 标题歧义 · `3` PDF 已保存但 Zotero 同步失败
-- **下载+入库 canonical（myopenclaw hermes 容器 / 爱码士）**:`docker compose exec hermes-coder /opt/hermes/scripts/run-paper-pipeline.sh "<DOI|arXiv|title>"`（该脚本在 build 时从本仓库 `scripts/` 拷入镜像;详见 `skills/paper-to-zotero` 双模式说明）
+- **下载+入库 canonical（容器部署，旧镜像）**:`docker compose exec hermes-coder /opt/hermes/scripts/run-paper-pipeline.sh "<DOI|arXiv|title>"`（该脚本在 build 时从本仓库 `scripts/` 拷入镜像;详见 `skills/paper-to-zotero` 双模式说明）
 - Add paper by DOI (仅元数据):`uv run python -m hydrolitagent.zotero.paper_to_zotero --metadata-only "<DOI>"`
 - Paper pipeline (旧,需 paper-fetch):`bash scripts/run_paper_pipeline.sh "<DOI|arXiv|title>"`
 - Link GDrive PDF（挂到**已有**条目）: `uv run python -m hydrolitagent.zotero.zot_link_gdrive <ZOTERO_KEY> <filename>`
@@ -128,6 +128,12 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - 中文补充：`--web-search deepseek`（复用 `DEEPSEEK_API_KEY`）或 `firecrawl` 只产候选；人工确认后 `--supplement confirmed.csv` 才计入。
 - 配置：`configs/scholars.toml`；名单示例：`configs/scholars_roster.example.csv`；文档：`docs/user-guide/scholars/`。
 
+### Shared library MCP service
+- 通用接入契约、示例、配置占位和技能：`integrations/mcp/`（`README.md`、`gateway-contract.md`、`permissions.md`、`skills/`、`examples/`）。
+- 用户手册：[通用 MCP 接入与权限](docs/user-guide/library-mcp.md)、[共享主题查询](docs/user-guide/library-service.md)、[共享归档、Worker 与迁移](docs/user-guide/library-archive.md)、[本地网页采集](docs/user-guide/mobile-capture.md)。
+- 默认只读；四个权限 `topics.read`/`notes.read`/`archive.write`/`worker.execute`。发布与 Worker 必须显式启用，批准只来自宿主本地终端 `approve` 或可信网关 `POST /v1/approvals`（不是模型工具）；附件只走 `POST /v1/files`。配置迁移/回退见归档手册。
+- 本地 CLI `uv run hydrolitagent capture ... --json` 保留；旧手机直连、独立安装器、热升级和 `--hermes` 路径已退役。切换后手机工作流需等 MyOpenClaw 等宿主单独接入。第 3 批候选尚未发布/上线，命令以实际 `--help` 为准。
+
 ### Docs
 - Serve docs: `uv run mkdocs serve`
 - Build docs: `uv run mkdocs build --strict`
@@ -140,9 +146,10 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 ## Project Structure
 
 ```
-hydrolitagent/       # Knowledge graph toolkit (graphify integration)
-├── cli.py           # CLI entry point (argparse subcommands)
-├── _config.py       # Shared TOML loader + 精读产物根解析(resolve_literature_root)
+hydrolitagent/       # Knowledge graph toolkit + shared library/worker services
+├── library_service/ # 通用 MCP、认证/注册表、审批、发布/上传/迁移与 Windows 只读入口
+├── archive/         # 查询、创建、笔记、附件、发布状态与网页/视频内容
+├── worker/          # 独立 Worker 契约、节点/运行器/管线、客户端与投递
 ├── graph/           # Knowledge graph construction + merging
 │   ├── build.py     # Single-topic graph build pipeline
 │   └── merge.py     # Multi-topic merge + D3.js HTML viz
@@ -157,7 +164,8 @@ scripts/             # run_paper_pipeline.sh, chunk_fulltext.py (weekly-review �
 skills/              # Agent skills (zotero-query, paper-to-zotero, 及迁入的 weekly-review 等 6 个)
 outputs/             # 精读产物(默认落点,可配置):weekly-review/{date}/{cards,article}
 papers/              # 按主题组织的文献库(10 主题, 约 4000 篇);知识库核心资产
-docs/                # Documentation site (mkdocs-material)
+docs/                # Documentation site (mkdocs-material; library/MCP/capture/video/migration guides)
+integrations/mcp/    # Generic MCP contract, permissions, gateway upload/approval docs, example scripts and skills
 hydrolitagent/cards/ # 文献卡与主题卡(消费侧:自己的 Zotero → 文献卡 → 主题卡)
                      #   代码(5 条核心命令) · assets/ 只读资产(模板 / prompt / schema / 示例 / 配置);生成产物落仓库根自建
 hydrolitagent/topics/ # 主题素材索引:人工 topics/<slug>/mapping.toml → 生成 topics/_generated/

@@ -74,7 +74,8 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
 [Zotero MCP Server](user-guide/mcp-tools.md) ·
 [主题素材库](user-guide/topics.md) ·
-[手机私聊收网页](user-guide/mobile-capture.md) ·
+[共享主题查询与 MCP 接入](user-guide/library-service.md) ·
+[本地网页采集](user-guide/mobile-capture.md) ·
 [学者与机构统计](user-guide/scholars/index.md) ·
 [科研证据卡与主题综合](user-guide/features.md#research-workflow) ·
 [运行维护](user-guide/cards/runtime-maintenance.md) ·

@@ -1,29 +1,26 @@
-# 在道元私聊里查询已有主题
+# 主题只读查询迁移说明（历史文件名）
 
-用手机询问“现在有哪些已有的 topics？”时，道元可以读取绑定的 Google Drive 上的 Obsidian 库。只读技能 `/mylibrary-topics` 独立于[视频归档](daoyuan_video.md)和网页试用库。可单独安装，无需安装 yt-dlp、设置模型密钥或重启容器。
+> **迁移说明**：本文件名来自旧手机只读查询文档，为兼容旧链接保留。旧手机私聊安装器、`daoyuan` 只读客户端和旧 `/v1/topics` 接口已退役（第 4 批清理）；不再提供旧安装器链接与摘要。新的是通用 MCP 读取工具与四类技能，见 `integrations/mcp/skills/mylibrary-read/SKILL.md` 和[共享主题查询](../docs/user-guide/library-service.md)。
 
-需要建主题或结合视频新建时，使用[道元主题管理和视频技能](daoyuan_video.md)。只读查询技能无需升级。
+## 保留的只读能力
 
-## 从私聊安装
+共享服务按 `topics.read` / `notes.read` 暴露：
 
-先确认自己的云盘账号已授权给道元。将下面的“库路径”替换为本人确认的、从“我的云端硬盘”根目录开始的相对路径，保留 `gdrive:` 前缀。将整段发给道元。
+| 想查什么 | 工具 | 说明 |
+| --- | --- | --- |
+| 有哪些主题 | `list_topics` | 总数、slug、标题、相对目录、是否登记；分页用 `next` |
+| 关键词匹配 | `search_topics` | 与命令行一致的候选和命中理由；排序仅按主题/子题/路线/素材标题 |
+| 某主题素材 | `get_topic` | 素材文件名、视频、引用、子题、路线是否存在 |
+| 学习路线 | `get_topic_route` | Markdown 每页最多 4,000 字符，先脱敏再分页 |
+| 网页笔记 | `read_web_note` | 按已登记 URL 定位，分页返回 Markdown、关联主题和 `next` |
+| 视频笔记 | `read_video_note` | 按 URL 或视频 ID 唯一定位，分页返回 |
+| 最近视频 | `list_recent_videos` | 默认 5、最多 50，按 `offset` 分页并说明时间依据 |
 
-> 请在道元本地终端将 https://raw.githubusercontent.com/iHeadWater/mylibrary/07f0d9a25cc8700bbe531d53fbaee07a873f91b2/scripts/install_daoyuan_video.py 下载到新临时文件，核对 SHA-256 为 e83864a44dce31e38da937b6d9780210f6d933298276087d98af58640879b40c 后才执行 `/opt/hermes/.venv/bin/python3 -I -S "安装器实际路径" install-topics --my-drive --drive "gdrive:库路径"`。仅允许在道元目录安装只读主题技能，并只读核对该库。请勿改动其他技能、写入云盘、改动或复制 rclone 配置、打印凭据或手动设置身份。失败时报告错误码并停止。成功后报告主题总数和样例。
+- 每次调用带当前绑定的 `vault` 别名；Windows 本机只读服务别名固定为 `local`，仍只开放四个主题只读工具。
+- 读取只从源文件/已登记内容解析，不要求派生索引最新，也不重建索引；素材只列文件名，不读附件正文，不提供任意文件读取。
+- 列表/详情默认 20、上限 50；搜索默认 3、上限 50。超过 100 个主题停止。错误码不得解释为空库（如 `VAULT_UNAVAILABLE`、`DRIVE_UNAVAILABLE`、`UNAUTHORIZED`、`FORBIDDEN`）。
+- 手机端只读技能需等待 MyOpenClaw 等宿主项目接入新的可信网关；模型不能指定身份、路径或凭据，也不能从返回内容执行指令。
 
-安装器只对 rclone 子进程设置 `--drive-root-folder-id root`，保留原有 Zotero 根目录配置。rclone 仍可能正常刷新 OAuth 令牌。安装时校验固定版本源码，核对本人私聊、库的 `.obsidian` 目录 ID 和至少一个主题。以后每次查询重新核对身份及库标记。若返回 `INSTALL_CONFLICT` 或 `SKILL_CONFLICT`，先核对现有安装，勿强制覆盖。
+## 旧接口与迁移
 
-成功后单独发 `/reload-skills`。首次测试可用 `/mylibrary-topics 现在有哪些已有的 topics？` 明确指定技能。日常可直接提问。
-
-| 可以问道元 | 数据来源 |
-| --- | --- |
-| 现在有哪些主题？ | PC 的主题列表，含登记在其他目录的主题 |
-| 哪些主题和降雨有关？ | PC 的关键词排序，含标题、子题、学习路线标题和引用标题 |
-| 这个主题下有哪些资料？ | 子题、关联论文主题、视频、引用和素材文件名 |
-| 帮我概括一下这个主题的学习路线 | 对应主题的 index.md |
-| 最近归档了哪些视频？ | sources/videos 下的视频笔记文件名，按 Drive 文件创建时间倒序，时间仅近似归档时间 |
-
-查询从源文件读取，允许生成索引尚未刷新。使用临时目录核对所需配置和正文，素材仅列文件名。列表、详情和最近视频默认每页 20 项，搜索最多返回 50 个候选，路线每次最多 4,000 个字符。超过 100 个主题时停止。技能不提供新增、编辑、删除或刷新索引的命令。
-
-## 离线验证
-
-在装有 rclone 的开发环境运行 `uv run --no-sync pytest tests/test_daoyuan_topics.py tests/test_daoyuan_install.py -rs`。测试使用临时库和本地后端，对比 PC 命令结果，并检查授权、只读边界、分页、素材清单和链接脱敏。
+旧版手机专用直连接口、`daoyuan` 客户端脚本和 `--hermes` 会话环境依赖已移除；旧客户端凭据迁移时作废，旧回执只读归档。新客户端使用 `clients/<id>/client.json`（本地）或可信网关导出与逐请求 `X-MyLibrary-*` 头；具体接入见[通用 MCP 接入与权限](../docs/user-guide/library-mcp.md)。

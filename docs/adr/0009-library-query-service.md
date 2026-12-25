@@ -1,5 +1,7 @@
 # ADR 0009 · 共享查询的权限边界
 
+> **状态：历史，已被 [ADR 0010](0010-library-mcp-clients.md) 取代。** 本文保留早期只读查询双入口（PC MCP 与旧独立手机客户端）的决策背景；旧手机直连和旧业务接口已在 [ADR 0010](0010-library-mcp-clients.md) 的切换中退役，新接入方式见[通用 MCP 接入](../user-guide/library-mcp.md)。
+
 ## 决策
 
 以独立 HTTPS 容器提供只读主题服务。每个实例只绑定一个库。PC 通过标准 MCP Streamable HTTP 访问，道元用仅依赖 Python 标准库的客户端访问。两种协议调用同一个工具分发器，再进入现有的 `daoyuan.query` 与 `topics` 实现。PC CLI、偏好和原有 Zotero MCP 均保持独立。
