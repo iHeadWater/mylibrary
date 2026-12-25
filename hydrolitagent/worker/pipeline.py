@@ -42,7 +42,7 @@ def preflight():
     pins = {
         "cloud": "b32959bfa89e36903a13673cca161969cf869722cdc07f767ffd965d5986f5dd",
         "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796",
-        "__main__": "109c7271fa9ea16c67864b6c026586ee7a6b59605f88a2622e0bf146be0a0db3",
+        "__main__": "b5543f1a8bbca062a76b2818a4499ba85ae09b26728754ed737c729951dbba3c",
     }
     if any(
         api.fingerprint(Path(video_notes.__file__).with_name(name + ".py").read_bytes())

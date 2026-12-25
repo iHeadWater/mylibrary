@@ -1,7 +1,0 @@
-**
-!hydrolitagent/
-!hydrolitagent/**
-!scripts/
-!scripts/hermes_video_preflight.py
-**/__pycache__/
-**/.env*

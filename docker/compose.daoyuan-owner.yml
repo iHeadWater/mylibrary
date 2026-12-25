@@ -1,6 +1,0 @@
-# Optional MyOpenClaw overlay. The allowlist must contain exactly one identity.
-# No credentials, Drive mounts or environment changes for the default bot.
-services:
-  hermes-daoyuan:
-    environment:
-      HYDROLITAGENT_CAPTURE_OWNER: "feishu:${DAOYUAN_FEISHU_ALLOWED_USERS:?set the single Daoyuan owner}"

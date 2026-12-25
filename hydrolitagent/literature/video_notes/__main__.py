@@ -1,7 +1,7 @@
 """命令行入口：``fetch`` / ``run`` / ``setup`` / ``import``。
 
 ``run`` 接收 YouTube 单集链接、B 站 BV 号，或任意本地音视频文件。
-``fetch`` 与道元共用字幕获取逻辑，不下载音视频。
+``fetch`` 复用共享的字幕获取逻辑，不下载音视频。
 
     uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup
     uv run --extra video-notes python -m hydrolitagent.literature.video_notes run BV1REx46NEc4
