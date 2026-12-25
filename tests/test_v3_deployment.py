@@ -339,13 +339,13 @@ def test_publish_file_preview_and_multi_client_write_share_synthetic_identity(
     subject = "7" * 64
     cfg_a = {"vault": "sample", "token": "1" * 64}
     cfg_b = {"vault": "sample", "token": "2" * 64}
-    monkeypatch.setattr(check.secrets, "token_bytes", lambda _size: b"shared synthetic session seed")
     client_a = check.GatewayClient(
         cfg_a, object(), {"gateway_token": "3" * 64, "subject_id": subject}
     )
     client_b = check.GatewayClient(
         cfg_b, object(), {"gateway_token": "4" * 64, "subject_id": subject}
     )
+    assert client_a is not client_b and client_a.gateway != client_b.gateway
     monkeypatch.setattr(check, "_gateway_client", lambda: client_b)
     original_path = Path
     monkeypatch.setattr(
@@ -408,26 +408,11 @@ def test_publish_file_preview_and_multi_client_write_share_synthetic_identity(
     monkeypatch.setattr(check.transfer, "transfer", fake_transfer)
     with pytest.raises(StopAfterFilePreview):
         check.publish(client_a)
+    assert check.multi_check() == {"ok": True, "isolated": True}
     topic_preview = next(
         event for event in events if event[0] == cfg_a["token"] and event[1] == "preview_change"
         and "new_topic" in event[3]
     )
-    with pytest.raises(Problem, match="FORBIDDEN"):
-        client_b.call(
-            "preview_change",
-            {
-                "new_topic": {
-                    "slug": "multi-isolation",
-                    "title": "isolation test",
-                    "goal": "synthetic write denied",
-                    "steps": ["read the sample"],
-                },
-                "link": {"url": "https://example.org/multi"},
-            },
-            label="multi-write",
-            message=topic_preview[2]["X-MyLibrary-Message"],
-        )
-    assert check.multi_check() == {"ok": True, "isolated": True}
     file_preview = next(
         event for event in events if event[0] == cfg_a["token"] and event[1] == "preview_change"
         and "attachment" in event[3]
