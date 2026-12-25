@@ -1,0 +1,12 @@
+# Add with -f docker/compose.video-download.yml only for authenticated downloads.
+# The worker must use a disposable copy if the downloader updates its cookie jar.
+services:
+  worker:
+    environment:
+      MYLIBRARY_YOUTUBE_COOKIES_FILE: /run/secrets/youtube-cookies.txt
+    volumes:
+      - type: bind
+        source: ${MYLIBRARY_YOUTUBE_COOKIES_FILE:?provide a private cookies file readable by UID 11003}
+        target: /run/secrets/youtube-cookies.txt
+        read_only: true
+        bind: {create_host_path: false}

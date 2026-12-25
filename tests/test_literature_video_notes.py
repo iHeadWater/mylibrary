@@ -527,6 +527,7 @@ def test_prepare_bilibili_creates_work_dir(tmp_path, monkeypatch):
         dest.write_bytes(b"video")
 
     monkeypatch.setattr(download, "download_media", fake_download)
+    monkeypatch.setattr(download, "probe_media", lambda path: 10)
     meta = {"id": "BV1wJK16UEjC", "title": "测试", "duration": 10}
 
     out = download.prepare(work, "BV1wJK16UEjC", meta=meta, log=lambda _msg: None)

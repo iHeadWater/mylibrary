@@ -588,7 +588,8 @@ def test_short_lived_metadata_not_refetched_or_persisted(tmp_path, monkeypatch):
     monkeypatch.setattr(download, "metadata", metadata)
     pipeline.prepare(tmp_path, REQUEST)
     work = tmp_path / "work"
-    (work / "media.mp4").touch()
+    (work / "media.mp4").write_bytes(b"mock video")
+    monkeypatch.setattr(download, "probe_media", lambda path: 8)
     info = download.prepare(work, KEY)
     assert info["duration"] == 8 and requests == [KEY] and "secret" not in str(info)
     pipeline.dump(work / "meta.json", dict(info, duration=10800))

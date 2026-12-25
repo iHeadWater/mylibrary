@@ -66,6 +66,8 @@ def test_reject_non_single_or_untrusted(link):
 
 def test_pc_and_mobile_caption_output_identical(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(media, "metadata", lambda key: META)
+    monkeypatch.setattr(download, "youtube_runtime", lambda: "node")
+    monkeypatch.setattr(download, "ejs_version", lambda: "0.8.0")
     monkeypatch.setattr(download, "_ytdlp", lambda: ["yt-dlp"])
     monkeypatch.setattr(
         download.subprocess,

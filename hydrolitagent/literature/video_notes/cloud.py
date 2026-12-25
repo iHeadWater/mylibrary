@@ -25,6 +25,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from ._youtube import child_env
 from .frames import ffmpeg_bin
 
 COMPAT_SUFFIX = "/compatible-mode/v1"
@@ -251,6 +252,7 @@ def _run_ffmpeg(video: Path, start: float, duration: float, dest: Path) -> None:
             str(part),
         ],
         check=True,
+        env=child_env(),
     )
     os.replace(part, dest)
 
@@ -272,6 +274,7 @@ def _probe_duration(video: Path) -> float:
         check=True,
         capture_output=True,
         text=True,
+        env=child_env(),
     )
     return float(result.stdout.strip())
 

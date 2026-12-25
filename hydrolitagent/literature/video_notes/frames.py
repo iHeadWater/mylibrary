@@ -14,6 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ._youtube import child_env
 from .client import data_uri
 
 FRAME_STEP = 4
@@ -70,6 +71,7 @@ def extract(video: Path, t: int, dest: Path) -> Path:
         ],
         check=True,
         capture_output=True,
+        env=child_env(),
     )
     return dest
 

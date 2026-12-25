@@ -7,6 +7,7 @@ short-lived inputs and never part of a returned note or a persisted job.
 from __future__ import annotations
 
 import http.client
+import math
 import re
 from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
@@ -101,12 +102,58 @@ def metadata_args(key: str) -> tuple[str, ...]:
     )
 
 
+def check_access(key: str, meta: dict, message: str = "") -> None:
+    """Inspect extractor diagnostics, never subtitles or the video description."""
+    if not YOUTUBE.fullmatch(key):
+        return
+    fields = (
+        "error",
+        "reason",
+        "message",
+        "messages",
+        "status",
+        "error_message",
+        "playability_status",
+        "playabilityStatus",
+    )
+    text = " ".join([message, *(str(meta.get(k, "")) for k in fields)])
+    # Some blocked responses use the interstitial as the entire title.
+    title = str(meta.get("title", "")).lower().replace("’", "'")
+    if title.startswith("sign in to confirm"):
+        text += " " + title
+    text = " ".join(text.lower().replace("’", "'").split())
+    if re.search(r"sign in to confirm (?:you're|you are) not a bot", text):
+        raise SourceError("YOUTUBE_BOT_CHECK")
+    age = meta.get("age_limit")
+    if (
+        meta.get("availability") in ("needs_auth", "subscriber_only", "premium_only")
+        or (type(age) in (int, float) and age >= 18)
+        or re.search(
+            r"sign in|log[ -]?in required|login_required|age[ _-]restrict|"
+            r"confirm your age|age verification|members.only|requires authentication",
+            text,
+        )
+    ):
+        raise SourceError("YOUTUBE_AUTH_REQUIRED")
+
+
+def check_duration(value, max_seconds: float | None) -> None:
+    if type(value) not in (int, float) or not 0 < value < math.inf:
+        raise SourceError("METADATA_DURATION_UNKNOWN")
+    if max_seconds is not None and value > max_seconds:
+        raise SourceError("UNSUPPORTED_DURATION")
+
+
 def check_metadata(key: str, meta: dict) -> None:
+    if isinstance(meta, dict):
+        check_access(key, meta)
     if (
         not isinstance(meta, dict)
         or meta.get("id") != key.removeprefix("youtube-")
         or meta.get("_type", "video") != "video"
         or meta.get("is_live")
+        or meta.get("is_upcoming")
+        or meta.get("entries") is not None
         or meta.get("live_status") in ("is_live", "is_upcoming", "post_live")
         or meta.get("availability") not in (None, "public", "unlisted")
     ):
@@ -234,8 +281,7 @@ def capture(key, load, *, title=None, subtitles=None):
         meta = load(key)
         check_metadata(key, meta)
         duration = meta.get("duration")
-        if type(duration) not in (float, int) or not 0 < duration <= MAX_DURATION:
-            raise SourceError("UNSUPPORTED_DURATION")
+        check_duration(duration, MAX_DURATION)
         title = meta["title"]
         author = meta.get("uploader") or ""
         cues, origin = captions(key, meta)
