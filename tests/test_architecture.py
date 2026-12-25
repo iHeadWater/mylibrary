@@ -12,18 +12,51 @@ import pytest
 from hydrolitagent.common import Problem
 
 ROOT = Path(__file__).resolve().parents[1]
+RETIRED_SURFACES = (
+    "hydrolitagent/daoyuan",
+    "integrations/daoyuan",
+    "docker/Dockerfile.daoyuan-worker",
+    "docker/Dockerfile.daoyuan-worker.dockerignore",
+    "docker/compose.daoyuan-mini.yml",
+    "docker/compose.daoyuan-worker.yml",
+    "docker/compose.daoyuan-owner.yml",
+    "docker/compose.hermes-capture.yml",
+    "scripts/daoyuan_library.py",
+    "scripts/hermes_video_preflight.py",
+    "scripts/install_daoyuan_video.py",
+    "scripts/install_hermes_phone.py",
+    "scripts/daoyuan_service.py",
+)
+
+
+def _standard_cached_pyc(path: Path) -> bool:
+    return (
+        not path.is_symlink()
+        and path.is_file()
+        and path.parent.name == "__pycache__"
+        and re.fullmatch(r".+\.cpython-\d{2,3}(?:\.opt-\d+)?\.pyc", path.name)
+        is not None
+    )
 
 
 def _under_retired_cache_only(directory: Path) -> bool:
     """Allow stale bytecode-only directories left by a source checkout."""
     if not directory.exists():
         return True
-    entries = list(directory.rglob("*"))
-    return bool(entries) and all(
-        item.is_dir() and item.name == "__pycache__"
-        or item.is_file() and (item.suffix == ".pyc" or "__pycache__" in item.parts)
-        for item in entries
-    )
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    entries = list(directory.iterdir())
+    if not entries:
+        return False
+    if directory.name == "__pycache__":
+        return all(_standard_cached_pyc(path) for path in entries)
+    for item in entries:
+        if item.is_dir() and not item.is_symlink():
+            if not _under_retired_cache_only(item):
+                return False
+        else:
+            return False
+    return True
 
 
 def _neutral_sources():
@@ -51,28 +84,38 @@ def _neutral_sources():
             yield path
 
 
-def _retired_path_violations():
+def _retired_path_violations(root=ROOT):
     violations = []
     for base in (
-        ROOT / "hydrolitagent",
-        ROOT / "integrations",
-        ROOT / "docker",
-        ROOT / "scripts",
+        root / "hydrolitagent",
+        root / "integrations",
+        root / "docker",
+        root / "scripts",
     ):
         if not base.exists():
             continue
         for path in base.rglob("*"):
             if not any(
                 "daoyuan" in part.casefold() or "道元" in part
-                for part in path.relative_to(ROOT).parts
+                for part in path.relative_to(root).parts
             ):
                 continue
             if path.is_dir() and _under_retired_cache_only(path):
                 continue
-            if path.is_file() and (path.suffix == ".pyc" or "__pycache__" in path.parts):
+            if _standard_cached_pyc(path):
                 continue
-            violations.append(path.relative_to(ROOT).as_posix())
+            violations.append(path.relative_to(root).as_posix())
     return violations
+
+
+def _retired_surfaces_present(root=ROOT):
+    present = []
+    for name in RETIRED_SURFACES:
+        path = root / name
+        if path.exists() and not (path.is_dir() and _under_retired_cache_only(path)):
+            present.append(name)
+    present.extend(_retired_path_violations(root))
+    return list(dict.fromkeys(present))
 
 
 def test_retirement_scan_catches_case_unicode_slash_and_extensionless_files(
@@ -95,7 +138,7 @@ def test_retirement_scan_catches_case_unicode_slash_and_extensionless_files(
         "legacy = 'daoyuan'\n", encoding="utf-8"
     )
 
-    assert "hydrolitagent/retiredDaoyuan" in _retired_path_violations()
+    assert "hydrolitagent/retiredDaoyuan" in _retired_path_violations(tmp_path)
     checked = {path.relative_to(tmp_path).as_posix(): path.read_text(encoding="utf-8") for path in _neutral_sources()}
     assert "docker/Dockerfile.worker" in checked
     assert "scripts/check.sh" in checked
@@ -119,24 +162,38 @@ def test_retirement_scan_allows_only_bytecode_cache_residue(tmp_path):
     assert not _under_retired_cache_only(empty)
 
 
+def test_retired_path_summary_distinguishes_cache_code_and_empty_packages(tmp_path):
+    cache = tmp_path / "hydrolitagent/daoyuan/worker/__pycache__"
+    cache.mkdir(parents=True)
+    cached_module = cache / "runner.cpython-312.pyc"
+    cached_module.write_bytes(b"synthetic cache")
+    assert _retired_surfaces_present(tmp_path) == []
+
+    source = cache.parent / "runner.py"
+    source.write_text("raise SystemExit(0)\n", encoding="utf-8")
+    assert "hydrolitagent/daoyuan" in _retired_surfaces_present(tmp_path)
+    source.unlink()
+
+    package_init = cache.parent / "__init__.py"
+    package_init.write_text("", encoding="utf-8")
+    assert "hydrolitagent/daoyuan" in _retired_surfaces_present(tmp_path)
+    package_init.unlink()
+
+    arbitrary = cache / "readme.txt"
+    arbitrary.write_text("not a cache artifact\n", encoding="utf-8")
+    assert "hydrolitagent/daoyuan" in _retired_surfaces_present(tmp_path)
+    arbitrary.unlink()
+
+    cached_module.rename(cache / "runner.pyc")
+    assert "hydrolitagent/daoyuan" in _retired_surfaces_present(tmp_path)
+
+    empty = tmp_path / "integrations/daoyuan"
+    empty.mkdir(parents=True)
+    assert "integrations/daoyuan" in _retired_surfaces_present(tmp_path)
+
+
 def test_retired_packages_overlays_and_installers_are_absent():
-    retired = (
-        "hydrolitagent/daoyuan",
-        "integrations/daoyuan",
-        "docker/Dockerfile.daoyuan-worker",
-        "docker/Dockerfile.daoyuan-worker.dockerignore",
-        "docker/compose.daoyuan-mini.yml",
-        "docker/compose.daoyuan-worker.yml",
-        "docker/compose.daoyuan-owner.yml",
-        "docker/compose.hermes-capture.yml",
-        "scripts/daoyuan_library.py",
-        "scripts/hermes_video_preflight.py",
-        "scripts/install_daoyuan_video.py",
-        "scripts/install_hermes_phone.py",
-        "scripts/daoyuan_service.py",
-    )
-    present = [name for name in retired if (ROOT / name).exists()]
-    present.extend(_retired_path_violations())
+    present = _retired_surfaces_present()
     assert not present, present
     spec = importlib.util.find_spec("hydrolitagent.daoyuan")
     if spec is not None and spec.loader is None:
