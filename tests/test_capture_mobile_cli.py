@@ -64,10 +64,13 @@ def test_optional_remote_is_verified_and_never_overwritten(phone, tmp_path):
     env["HERMES_SESSION_MESSAGE_ID"] = "second"
     note = root / call("commit", {"choice": 1})["note"]
     config = tmp_path / "rclone.conf"
-    config.write_text("[testcapture]\ntype = local\n")
+    # Keep Windows drive letters out of the remote subpath, as in production.
+    config.write_text(
+        f"[testcapture]\ntype = alias\nremote = {tmp_path.as_posix()}\n", encoding="utf-8"
+    )
     env["RCLONE_CONFIG"] = str(config)
     remote = tmp_path / "remote"
-    env["HYDROLITAGENT_CAPTURE_REMOTE"] = "testcapture:" + remote.as_posix()
+    env["HYDROLITAGENT_CAPTURE_REMOTE"] = "testcapture:remote"
     result = call("sync", {"url": url})
     assert result["sync"] == "verified" and not result.get("link")
     dest = remote / note.name
