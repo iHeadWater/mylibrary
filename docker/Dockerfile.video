@@ -1,0 +1,34 @@
+# The official binary stage selects the target architecture (amd64 or arm64).
+FROM denoland/deno:bin-2.9.8 AS deno
+FROM python:3.12-slim
+
+COPY --from=deno /deno /usr/local/bin/deno
+# yt-dlp's default extra pins the matching local challenge scripts. Install
+# the cloud pipeline's PyAV and NumPy directly so Whisper is never required.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir \
+      "yt-dlp[default]==2026.10.26" yt-dlp-ejs==0.8.0 \
+      av==19.0.2 numpy==2.4.6 markdown==3.10.3 pillow==13.0.0 \
+      python-dotenv==1.2.2 openai==2.41.1 httpx==0.28.1 \
+      mcp==2.2.0 starlette==1.3.1 uvicorn==0.52.0 \
+ && pip check \
+ && install -d -m 0700 -o 11003 -g 11003 /state
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHON_DOTENV_DISABLED=1 \
+    HOME=/tmp DENO_DIR=/tmp/deno DENO_NO_UPDATE_CHECK=1 \
+    MYLIBRARY_VIDEO_STATE=/state
+COPY hydrolitagent/__init__.py hydrolitagent/_config.py hydrolitagent/
+COPY hydrolitagent/literature/__init__.py hydrolitagent/literature/_paths.py hydrolitagent/literature/
+COPY hydrolitagent/literature/video_notes/*.py hydrolitagent/literature/video_notes/
+COPY hydrolitagent/literature/video_notes/assets/style.md hydrolitagent/literature/video_notes/assets/
+COPY hydrolitagent/video_service/*.py hydrolitagent/video_service/
+RUN chmod -R a+rX /app
+
+USER 11003:11003
+RUN --network=none ffmpeg -version && ffprobe -version && deno --version \
+ && python -c "import yt_dlp, yt_dlp_ejs, av, mcp, uvicorn, hydrolitagent.literature.video_notes.__main__" \
+ && python -m hydrolitagent.video_service --help
+CMD ["python", "-m", "hydrolitagent.video_service", "serve", "--host", "0.0.0.0", "--port", "8767", "--external-worker"]
