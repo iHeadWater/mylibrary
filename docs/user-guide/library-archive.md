@@ -94,10 +94,10 @@ python3 -m scripts.library_service up --pc --publish
 python3 -m scripts.library_service up --pc --publish --worker
 ```
 
-- 同机默认不传 `--worker-client`：publisher 加入 `mylibrary-mini_access` 外部网络并只读加载 `worker.json`。`--worker` 必须和 `--publish` 一起使用；没有独立 Worker 或配置不匹配时启动失败，不会在本机回退处理。
+- 同机默认不传 `--worker-client`：publisher 加入 `mylibrary-mini_access` 外部网络并只读加载 `worker.json`。该文件由 `worker_service.py` 生成，必须是运行用户持有的私有普通文件（权限 `0600` 或 `0400`；不要由 root 持有，也不要把 root 所有的 `0600` 文件挂载给非 root 服务），内容为**三个字段** `origin`、`token`、`ca_pem`；`ca_pem` 用于校验 Mini 服务端证书，证书续期或令牌轮换时须同步更新服务端和客户端 `worker.json` 中的三个字段。`--worker` 必须和 `--publish` 一起使用；没有独立 Worker 或配置不匹配时启动失败，不会在本机回退处理。
 - `--pc` 只增加回环端口映射；不需要本机桌面端口时可省略，但宿主 `upload` 等本机桌面操作需要该回环服务。
 
-**独立 Linux Worker（显式远端）**：先按 `scripts/worker.md` 在另一台 Linux 主机启动 `docker/compose.worker.yml`（健康检查使用 `standalone-runner-health`）。在共享服务宿主准备绝对路径的私有节点客户端文件（普通文件、仅运行用户可读如 `0600`，只含 `origin` 和 `token`；`origin` 必须是标准受信 HTTPS，不含用户名、路径、查询串、片段或内网 Mini 别名，不额外注入自签 CA/ca_pem），然后：
+**独立 Linux Worker（显式远端）**：先按 `scripts/worker.md` 在另一台 Linux 主机启动 `docker/compose.worker.yml`（健康检查使用 `standalone-runner-health`）。在共享服务宿主准备绝对路径的私有节点客户端文件：必须是普通文件、权限 `0600` 或 `0400`，由共享服务宿主提供、由运行发布服务的用户持有（不要由 root 持有，也不要把 root 所有的 `0600` 文件挂载给非 root 服务）；内容**只含** `origin` 和 `token` 两个字段，`origin` 必须是标准受信 HTTPS，不含用户名、路径、查询串、片段或内网 Mini 别名，不含 `ca_pem`。只有同机 Mini 的三字段 `worker.json` 才带 `ca_pem`。然后：
 
 ```sh
 WORKER_CLIENT=/private/worker.json
