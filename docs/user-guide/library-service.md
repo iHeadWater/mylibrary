@@ -4,6 +4,51 @@ P1 提供一个只读容器。PC Agent 通过 MCP 接入，道元通过飞书私
 
 需要写入或处理视频时，按[共享归档与隔离任务](library-archive.md)显式启用发布服务。
 
+## Windows 本机共享只读服务
+
+同一 Windows 用户的多个 Agent 或终端可以共用一个后台进程。只需在源码根目录运行以下 PowerShell 命令，无需 Docker、管理员权限或单独安装 OpenSSL。
+
+```powershell
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics list --json
+uv run python -m scripts.library_windows up
+uv run python -m scripts.library_windows check
+```
+
+启动前确认 `confirmed` 和 `available` 都为 `true`，并核对当前库。若尚未选库，先按[主题说明](topics.md)选择已有主题库。Windows 入口只读取已有的 `topics`，不会创建主题、写入库标记或重建索引。重复运行 `up` 会复用实例。`check` 会完成 TLS 和 MCP 握手、核对四个只读工具并实际查询主题总数。
+
+### 接入其他窗口
+
+服务只监听 `https://127.0.0.1:8766/mcp`。推荐用随附的 stdio 转接程序，各窗口各自启动转接进程，共用同一个 HTTPS 服务。转接程序会验证服务证书并读取当前用户的凭据。
+
+在仓库根目录运行以下命令即可生成含绝对路径的 MCP 客户端 JSON。把其中的 `mylibrary` 项合并进客户端的 `mcpServers`，保留其他服务。配置后重新打开客户端或刷新工具列表。
+
+```powershell
+uv run python -m scripts.library_windows config
+```
+
+使用 Codex CLI 时，也可以在仓库根目录注册一次。已注册同名服务时请先核对其来源。
+
+```powershell
+codex mcp add mylibrary -- (Resolve-Path .venv\Scripts\python.exe).Path (Resolve-Path scripts\library_windows.py).Path stdio
+```
+
+新窗口可让 Agent 调用 `list_topics`，传入 `{"vault":"local"}`。其余三个工具的参数见下方表格，Windows 的库别名也固定为 `local`。仅开放主题列表、详情、学习路线和搜索。归档、视频 Worker、道元和 Zotero 服务使用各自的部署入口。
+
+### 管理后台进程
+
+| 在 `uv run python -m scripts.library_windows` 后追加 | 效果 |
+| --- | --- |
+| `status` | 已停止时返回 `stopped`，运行中执行与 `check` 相同的查询 |
+| `stop` | 停止本用户的 Windows 实例，保留配置和登录设置 |
+| `serve` | 前台运行，适合停止后台实例后排查启动问题 |
+| `enable-login` | 启动并检查服务，成功后为当前用户注册登录自启，默认关闭 |
+| `disable-login` | 移除本仓库注册的登录项，不中断当前服务 |
+
+登录启动会等待云盘挂载，最多两分钟。Windows 用户的私有配置目录为 `%LOCALAPPDATA%\MyLibrary-Read`，包含服务私钥和客户端凭据。不要分享该目录或将其提交到仓库。仅向受信的本机 Agent 提供转接命令。证书有效期一年，临近到期时重启自动换证。
+
+若报 `VAULT_MISMATCH`，请先检查主题配置、盘符及同步状态。服务记录库路径和目录标识，遇到库被替换时会拒绝访问。确认要重新绑定时，先停止服务，将私有配置目录改名备份，核对目标库后再执行 `up`。若端口被 Docker 版或其他程序占用，先选择要保留的实例。两个版本共用端口，各自管理配置和进程。
+
 ## 先用两条样例验证
 
 在 Mac 或 Linux 的 Docker 宿主机上进入 MyLibrary 源码根目录。需要 Python 3.12、OpenSSL、Docker 和 Compose v2.24 或更新版本。使用本机 Docker 引擎和默认构建器。宿主启动器依赖仓库的 `scripts/`，仅安装 Python wheel 无法启动服务。

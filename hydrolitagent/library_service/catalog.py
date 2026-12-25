@@ -63,13 +63,15 @@ class Local:
             else:
                 fd = os.open(path.name, flags, dir_fd=directory)
         with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            if not self._valid_file(path, os.fstat(fd), fd):
                 raise Problem("UNSAFE_PATH")
             data = stream.read(limit + 1)
         if len(data) > limit:
             raise Problem("METADATA_LIMIT")
         return data
+
+    def _valid_file(self, path, info, fd):
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 
     def marker(self):
         if not self.root.is_absolute() or self.root.resolve() != self.root:
@@ -167,6 +169,9 @@ class Library:
         Drive(remote)  # validate the fixed name and relative My Drive path
         return cls(remote, vault, marker)
 
+    def _reader(self):
+        return Local(self.source) if isinstance(self.source, Path) else Drive(self.source)
+
     def read(self, vault, op, args):
         if self.vault != vault:
             raise Problem("VAULT_MISMATCH")
@@ -177,11 +182,7 @@ class Library:
         ):
             raise Problem("INVALID_REQUEST")
         try:
-            reader = (
-                Local(self.source)
-                if isinstance(self.source, Path)
-                else Drive(self.source)
-            )
+            reader = self._reader()
             if reader.marker() != self.marker:
                 raise Problem("VAULT_MISMATCH")
             data = query.run(reader, op, args)
