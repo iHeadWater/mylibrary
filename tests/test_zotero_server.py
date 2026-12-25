@@ -39,20 +39,16 @@ _mcp_server_module.MCPServer = MagicMock(return_value=_mcp_instance)
 # _mcp_instance.tool() returns a decorator that preserves the original function
 _mcp_instance.tool.return_value = lambda f: f
 
-sys.modules["mcp"] = MagicMock()
-sys.modules["mcp.server"] = _mcp_server_module
-
-# pyzotero stub
-_pyzotero_module = MagicMock()
-sys.modules["pyzotero"] = _pyzotero_module
-sys.modules["pyzotero.zotero"] = _pyzotero_module.zotero
-
-# httpx stub
-_httpx_module = MagicMock()
-sys.modules["httpx"] = _httpx_module
-
-# -- Import the module under test --
-from hydrolitagent.zotero import server  # noqa: E402
+# Other MCP tests import the real client lazily, after pytest collection.
+# Restore each dependency as soon as the Zotero module has been imported.
+with pytest.MonkeyPatch.context() as _stubs:
+    _stubs.setitem(sys.modules, "mcp", MagicMock())
+    _stubs.setitem(sys.modules, "mcp.server", _mcp_server_module)
+    _pyzotero_module = MagicMock()
+    _stubs.setitem(sys.modules, "pyzotero", _pyzotero_module)
+    _stubs.setitem(sys.modules, "pyzotero.zotero", _pyzotero_module.zotero)
+    _stubs.setitem(sys.modules, "httpx", MagicMock())
+    from hydrolitagent.zotero import server
 
 
 # =========================================================================

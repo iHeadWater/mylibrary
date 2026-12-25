@@ -75,6 +75,7 @@ def configured_library():
 
 def private_home():
     """Create with a non-inheriting user-only DACL. Never adopt a shared folder."""
+    import ntsecuritycon
     import win32api
     import win32con
     import win32file
@@ -108,10 +109,22 @@ def private_home():
     descriptor = security.GetNamedSecurityInfo(
         str(home), security.SE_FILE_OBJECT, flags
     )
-    actual = security.ConvertSecurityDescriptorToStringSecurityDescriptor(
-        descriptor, 1, flags
-    )
-    if actual != acl:
+    # SDDL can serialize the same SID as an account alias. Compare the
+    # protected DACL and its single allow entry directly, including inheritance.
+    control, _ = descriptor.GetSecurityDescriptorControl()
+    dacl = descriptor.GetSecurityDescriptorDacl()
+    inherit = win32con.CONTAINER_INHERIT_ACE | win32con.OBJECT_INHERIT_ACE
+    if (
+        not control & security.SE_DACL_PROTECTED
+        or dacl is None
+        or dacl.GetAceCount() != 1
+        or dacl.GetAce(0)
+        != (
+            (security.ACCESS_ALLOWED_ACE_TYPE, inherit),
+            ntsecuritycon.FILE_ALL_ACCESS,
+            sid,
+        )
+    ):
         raise Problem("PRIVATE_CONFIG_REQUIRED")
     return home
 
