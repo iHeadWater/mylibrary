@@ -734,7 +734,7 @@ def test_files_endpoint_streams_and_enforces_identity(vault):
         before = len(broker.calls)
         for headers_bad in [
             [("X-MyLibrary-Vault", "other"), ("X-Filename", "a.txt"), ("X-Content-SHA256", digest("abc")), *full_headers()],
-            [("X-MyLibrary-Vault", VAULT), ("X-Filename", "a.txt"), ("X-Content-SHA256", "0" * 64), *full_headers()],
+            [("X-MyLibrary-Vault", VAULT), ("X-Filename", "a.txt"), ("X-Content-SHA256", "z" * 64), *full_headers()],
             [("X-MyLibrary-Vault", VAULT), ("X-Filename", "../a.txt"), ("X-Content-SHA256", digest("abc")), *full_headers()],
             [*common, *full_headers()[:-1]],
         ]:

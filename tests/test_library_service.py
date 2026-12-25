@@ -161,9 +161,165 @@ def test_drive_scoped_to_configured_marker_and_my_drive(monkeypatch):
     assert set(calls) == {"lsjson"}
 
 
+@pytest.mark.parametrize(
+    "relative,op",
+    [("topics", "list"), ("topics/rain", "list"), ("方向/河流/materials", "show")],
+)
+def test_access_failure_must_not_silently_drop_rows(monkeypatch, vault, relative, op):
+    import os
+
+    original = os.scandir
+
+    def blocked(path):
+        if (
+            isinstance(path, int)
+            and os.path.samestat(os.fstat(path), (vault / relative).stat())
+        ) or (not isinstance(path, int) and Path(path) == vault / relative):
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(os, "scandir", blocked)
+    with pytest.raises(Problem, match="VAULT_UNAVAILABLE"):
+        read(
+            Library.local(vault, "demo", "sample-id"),
+            op,
+            **({"slug": "river"} if op == "show" else {}),
+        )
+
+
+def test_swap_and_restore_during_query_cannot_expose_different_vault(
+    vault, monkeypatch
+):
+    import shutil
+
+    from hydrolitagent.storage.local import Local
+
+    other = vault.parent / "other"
+    parked = vault.parent / "original"
+    shutil.copytree(vault, other)
+    (other / ".obsidian/mylibrary.id").write_text("wrong")
+    (other / "方向/河流/index.md").write_text("OTHER")
+    retrieve = Local.retrieve
+
+    def swapped(self, root, files, wanted):
+        if "方向/河流/index.md" not in wanted:
+            return retrieve(self, root, files, wanted)
+        vault.rename(parked)
+        other.rename(vault)
+        try:
+            return retrieve(self, root, files, wanted)
+        finally:
+            vault.rename(other)
+            parked.rename(vault)
+
+    monkeypatch.setattr(Local, "retrieve", swapped)
+    with pytest.raises(Problem, match="VAULT_MISMATCH"):
+        read(Library.local(vault, "demo", "sample-id"), "route", slug="river")
+
+
+def test_real_rclone_local_backend_reads_nonempty_vault_only(vault, monkeypatch):
+    import os
+    import shutil
+
+    from hydrolitagent.storage.drive import Drive
+
+    if not shutil.which("rclone"):
+        pytest.skip("rclone is optional on the PC")
+    for key in list(os.environ):
+        if key.upper().startswith("RCLONE_"):
+            monkeypatch.delenv(key)
+    config = vault.parent / "rclone.conf"
+    config.write_text(
+        "[gdrive]\ntype = local\nroot_folder_id = Zotero_Papers\n", "utf8"
+    )
+    monkeypatch.setenv("RCLONE_CONFIG", str(config))
+    monkeypatch.chdir(vault.parent)
+    original = Drive.call
+    original_marker = Drive.marker
+    fetched = set()
+
+    def guarded(self, *args, **kwargs):
+        assert args[0] in ("lsjson", "copy")
+        if args[0] == "copy":
+            assert args[-2] == "gdrive:Vault"
+            files = (
+                Path(args[args.index("--files-from-raw") + 1])
+                .read_text("utf8")
+                .splitlines()
+            )
+            fetched.update(files)
+            assert all(
+                Path(f).name
+                in ("index.md", "mapping.toml", "refs.toml", "_registry.toml")
+                for f in files
+            )
+        return original(self, *args, **kwargs)
+
+    def local_marker(self, *, require_id=True):
+        original_marker(self, require_id=False)
+        return "sample-id"
+
+    monkeypatch.setattr(Drive, "call", guarded)
+    monkeypatch.setattr(Drive, "marker", local_marker)
+    remote = Library.drive("gdrive:Vault", "demo", "sample-id")
+    local = Library.local(vault, "demo", "sample-id")
+    before = snapshot(vault.parent)
+    for op, args in [
+        ("list", {}),
+        ("show", {"slug": "river"}),
+        ("route", {"slug": "river"}),
+        ("search", {"query": "水土保持"}),
+    ]:
+        assert read(remote, op, **args) == read(local, op, **args)
+    assert "方向/河流/index.md" in fetched and before == snapshot(vault.parent)
+
+
+def test_material_listing_pins_directory_during_root_swap(vault, monkeypatch):
+    import os
+    from contextlib import contextmanager
+
+    if os.name != "posix":
+        pytest.skip("Linux container file descriptor semantics")
+    folder = vault / "方向/河流/materials/资料"
+    other = vault.parent / "other"
+    parked = vault.parent / "parked"
+    (other / "方向/河流/materials/资料").mkdir(parents=True)
+    (other / "方向/河流/materials/资料/OTHER.pdf").touch()
+    original = os.scandir
+
+    identity = folder.stat()
+    swapped_once = False
+
+    @contextmanager
+    def swapped(path):
+        nonlocal swapped_once
+        if (isinstance(path, int) and os.path.samestat(os.fstat(path), identity)) or (
+            not isinstance(path, int) and Path(path) == folder
+        ):
+            swapped_once = True
+            vault.rename(parked)
+            other.rename(vault)
+            try:
+                with original(path) as entries:
+                    yield entries
+            finally:
+                vault.rename(other)
+                parked.rename(vault)
+        else:
+            with original(path) as entries:
+                yield entries
+
+    monkeypatch.setattr(os, "scandir", swapped)
+    assert read(Library.local(vault, "demo", "sample-id"), "show", slug="river")[
+        "materials"
+    ] == ["资料/案例.pdf"]
+    assert swapped_once
+
+
 PC_TOKEN = "a" * 64
 GW_TOKEN = "b" * 64
 GW_GATEWAY = "1" * 64
+DISABLED_TOKEN = "f" * 64
 SUBJECT = "c" * 64
 SESSION = "d" * 64
 MESSAGE = "e" * 64
@@ -201,7 +357,25 @@ def _records():
             "subject_id": SUBJECT,
             "gateway_sha256": _digest(GW_GATEWAY),
         },
+        {
+            "id": "off",
+            "type": "local",
+            "enabled": False,
+            "permissions": ["topics.read"],
+            "token_sha256": _digest(DISABLED_TOKEN),
+        },
     ]
+
+
+def test_registry_refuses_duplicate_credentials():
+    records = _records()
+    for duplicate in (
+        dict(records[0], token_sha256=_digest("9" * 64)),
+        dict(records[0], id="pc-copy"),
+        dict(records[1], id="gw-copy"),
+    ):
+        with pytest.raises(Problem, match="INVALID_AUTH_CONFIG"):
+            auth.Registry([*records, duplicate])
 
 
 def _gateway_headers(message=MESSAGE, session=SESSION):
@@ -304,13 +478,15 @@ def test_mcp_clients_match_queries(client, vault):
     "token,extra",
     [
         ("", []),
-        (PC_TOKEN, []),
+        ("not-a-token", []),
         ("c" * 64, []),
-        (GW_TOKEN, []),
+        (DISABLED_TOKEN, []),
         (GW_TOKEN, [("X-MyLibrary-Subject", SUBJECT)]),
+        (PC_TOKEN, [("X-MyLibrary-Subject", "not-hex")]),
         (GW_TOKEN, _gateway_headers() + [("X-MyLibrary-Message", "0" * 64)]),
         (GW_TOKEN, _gateway_headers()[:-1]),
         (GW_TOKEN, [("X-MyLibrary-Subject", "0" * 64), *_gateway_headers()[1:]]),
+        (GW_TOKEN, [*_gateway_headers()[:-1], ("X-MyLibrary-Gateway", "0" * 64)]),
     ],
 )
 def test_auth_before_catalog_access(client, monkeypatch, token, extra):
@@ -330,6 +506,27 @@ def test_auth_before_catalog_access(client, monkeypatch, token, extra):
     )
     assert response.status_code in (401, 403)
     assert "demo" not in response.text and "owner" not in response.text
+
+
+def test_valid_tokens_without_trusted_headers_keep_permissions(publishing):
+    pc = _mcp(publishing, PC_TOKEN, "tools/list")
+    gw = _mcp(publishing, GW_TOKEN, "tools/list")
+    pc_tools = {tool["name"] for tool in pc["tools"]}
+    gw_tools = {tool["name"] for tool in gw["tools"]}
+    read_tools = {"list_topics", "get_topic", "get_topic_route", "search_topics"}
+    write_or_worker = {
+        "preview_change",
+        "commit_change",
+        "submit_job",
+        "authorize_job",
+    }
+    assert read_tools <= pc_tools and write_or_worker <= pc_tools
+    assert read_tools <= gw_tools
+    assert not write_or_worker & gw_tools
+    assert "upload_file" not in pc_tools and "upload_file" not in gw_tools
+    for token in (PC_TOKEN, GW_TOKEN):
+        result = _tool(publishing, token, "list_topics", {"vault": "demo"})
+        assert not result["isError"], result
 
 
 def test_disallowed_origin_host_and_duplicate_auth_are_refused(client):
