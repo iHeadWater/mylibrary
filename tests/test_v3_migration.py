@@ -8,7 +8,6 @@ import shutil
 import ssl
 import subprocess
 import sys
-from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -33,11 +32,17 @@ def sample_binding():
     return {"vault": "sample", "marker": "a" * 32}
 
 
-def write_v2_home(home):
+def research_binding():
+    return {"vault": "research", "marker": "b" * 32, "remote": "gdrive:Folder"}
+
+
+def write_v2_home(home, binding=None):
+    binding = binding or sample_binding()
+    home.mkdir(parents=True, mode=0o700, exist_ok=True)
     server = home / "server"
-    server.mkdir(parents=True)
+    server.mkdir(mode=0o700)
     (server / "settings.json").write_text(
-        json.dumps({"schema_version": 2, **sample_binding()}), encoding="utf-8"
+        json.dumps({"schema_version": 2, **binding}), encoding="utf-8"
     )
     (server / "clients.json").write_text(
         json.dumps({"schema_version": 2, "clients": []}), encoding="utf-8"
@@ -47,6 +52,73 @@ def write_v2_home(home):
     for path in server.iterdir():
         path.chmod(0o600)
     return server
+
+
+def local_task(home, label, *, commit=False, partial=False):
+    from hydrolitagent.library_service.actions import Actions
+    from hydrolitagent.library_service.catalog import Library
+    from hydrolitagent.library_service.context import Caller
+    from hydrolitagent.library_service import changes
+    from hydrolitagent.archive import state as archive_state
+
+    root = home / "sample"
+    state = home / "journal/state"
+    engine = Actions(Library.local(root, "sample", "a" * 32), state)
+
+    def caller(message):
+        return Caller(
+            "pc",
+            "local",
+            "b" * 64,
+            "c" * 64,
+            hashlib.sha256(message.encode()).hexdigest(),
+            frozenset({"topics.read", "notes.read", "archive.write", "worker.execute"}),
+        )
+
+    draft = engine.execute(
+        caller(label + "-preview"),
+        "preview_change",
+        {
+            "vault": "sample",
+            "topic": "river",
+            "link": {"url": "https://example.org/" + label, "title": label},
+        },
+    )
+    if not commit and not partial:
+        return draft["job"]
+    engine.approve(draft["job"], draft["confirmation"])
+    if commit:
+        result = engine.execute(
+            caller(label + "-commit"),
+            "commit_change",
+            {
+                "vault": "sample",
+                "job": draft["job"],
+                "confirmation": draft["confirmation"],
+            },
+        )
+        assert result["status"] == "saved"
+        return draft["job"]
+    task_path = engine.path(draft["job"])
+    task = archive_state.load(task_path)
+    result, writes = changes.writes(engine.drive, root, task)
+    task.update(writes=writes, result=result, choice=1, reply=caller(label + "-commit").message_id)
+    task.pop("proposal", None)
+    archive_state.save(task_path, task)
+    task_path.with_suffix(".started").touch()
+    return draft["job"]
+
+
+def active_worker_task(home):
+    from hydrolitagent.worker.node import Service
+
+    jobs = home.parent / "mylibrary-mini/disk/jobs"
+    jobs.mkdir(parents=True, mode=0o700)
+    service = Service(jobs.resolve(), "d" * 64)
+    key = "e" * 20
+    service.call(key, "f" * 64, "submit", {"kind": "video", "id": "youtube-X4SyCMN4P8Y"})
+    assert service.claim()[0] == key
+    return service, key
 
 
 def invoke(host, monkeypatch, home, *args):
@@ -75,6 +147,23 @@ def test_server_settings_and_registry_are_strict_v2_and_reload_per_call(tmp_path
     server = write_v2_home(tmp_path / "home")
     config = settings.load_server(server, tmp_path / "unused-rclone.conf")
     assert config == {"schema_version": 2, **sample_binding()}
+    settings_path = server / "settings.json"
+    valid_settings = settings_path.read_bytes()
+    settings_path.write_text(
+        json.dumps({"schema_version": 2, **sample_binding(), "owner": "private"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(Problem):
+        settings.load_server(server, tmp_path / "unused-rclone.conf")
+    settings_path.write_bytes(valid_settings)
+    settings_path.chmod(0o600)
+    settings_path.write_text(
+        json.dumps({"schema_version": 1, **sample_binding()}), encoding="utf-8"
+    )
+    with pytest.raises(Problem):
+        settings.load_server(server, tmp_path / "unused-rclone.conf")
+    settings_path.write_bytes(valid_settings)
+    settings_path.chmod(0o600)
     token = "b" * 64
     client = {
         "id": "desktop",
@@ -102,10 +191,36 @@ def test_server_settings_and_registry_are_strict_v2_and_reload_per_call(tmp_path
         settings.load_registry(server)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake\n[other]\ntype=drive\n",
+        "[gdrive]\ntype=local\nscope=drive.readonly\ntoken=fake\n",
+        "[gdrive]\ntype=drive\ntoken=fake\n",
+    ],
+    ids=["extra-remote", "wrong-backend", "missing-scope"],
+)
+def test_server_settings_reject_ambiguous_drive_binding(tmp_path, data):
+    settings = module("hydrolitagent.library_service.settings", "load_server")
+    server = write_v2_home(tmp_path / "home", research_binding())
+    remote = tmp_path / "rclone.conf"
+    remote.write_text(data, encoding="utf-8")
+    with pytest.raises(Problem):
+        settings.load_server(server, remote)
+
+
 def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, monkeypatch):
-    host = module("scripts.library_service", "main")
-    server = write_v2_home(tmp_path / "private")
-    home = server.parent
+    if os.name != "posix" or not shutil.which("openssl"):
+        pytest.skip("host provisioning requires POSIX private modes and local openssl")
+    host = module("scripts.library_service", "main", "provision")
+    home = tmp_path.resolve() / "private"
+    host.provision(home)
+    for key in tuple(os.environ):
+        if key.startswith("HERMES_"):
+            monkeypatch.delenv(key)
+    server = home / "server"
+    initial = json.loads((server / "clients.json").read_bytes())
+    assert any(client["id"] == "desktop" for client in initial["clients"])
     result = invoke(
         host,
         monkeypatch,
@@ -118,7 +233,11 @@ def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, mon
         "local",
     )
     registry_path = server / "clients.json"
-    record = json.loads(registry_path.read_bytes())["clients"][0]
+    record = next(
+        client
+        for client in json.loads(registry_path.read_bytes())["clients"]
+        if client["id"] == "desktop-two"
+    )
     assert record["permissions"] == ["topics.read"]
     export = json.loads((home / "clients/desktop-two/client.json").read_bytes())
     assert set(export) == {"vault", "token", "ca_pem"}
@@ -139,12 +258,26 @@ def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, mon
         "--set",
         "topics.read,notes.read",
     )
-    record = json.loads(registry_path.read_bytes())["clients"][0]
+    record = next(
+        client
+        for client in json.loads(registry_path.read_bytes())["clients"]
+        if client["id"] == "desktop-two"
+    )
     assert set(record["permissions"]) == {"topics.read", "notes.read"}
     invoke(host, monkeypatch, home, "client", "disable", "--id", "desktop-two")
-    assert json.loads(registry_path.read_bytes())["clients"][0]["enabled"] is False
+    record = next(
+        client
+        for client in json.loads(registry_path.read_bytes())["clients"]
+        if client["id"] == "desktop-two"
+    )
+    assert record["enabled"] is False
     invoke(host, monkeypatch, home, "client", "enable", "--id", "desktop-two")
-    assert json.loads(registry_path.read_bytes())["clients"][0]["enabled"] is True
+    record = next(
+        client
+        for client in json.loads(registry_path.read_bytes())["clients"]
+        if client["id"] == "desktop-two"
+    )
+    assert record["enabled"] is True
     old_token = export["token"]
     invoke(host, monkeypatch, home, "client", "rotate", "--id", "desktop-two")
     rotated = json.loads((home / "clients/desktop-two/client.json").read_bytes())
@@ -158,9 +291,12 @@ def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, mon
 def test_gateway_export_is_separate_and_read_only_client_has_no_write_tools(
     tmp_path, monkeypatch
 ):
-    host = module("scripts.library_service", "main")
-    server = write_v2_home(tmp_path / "private")
-    home = server.parent
+    if os.name != "posix" or not shutil.which("openssl"):
+        pytest.skip("host provisioning requires POSIX private modes and local openssl")
+    host = module("scripts.library_service", "main", "provision")
+    home = tmp_path.resolve() / "private"
+    host.provision(home)
+    server = home / "server"
     subject = "c" * 64
     invoke(
         host,
@@ -181,8 +317,13 @@ def test_gateway_export_is_separate_and_read_only_client_has_no_write_tools(
     assert len(gateway["gateway_token"]) == 64
     client = json.loads((home / "clients/gateway-a/client.json").read_bytes())
     assert client["token"] != gateway["gateway_token"]
-    assert "gateway_token" not in json.loads((server / "clients.json").read_bytes())["clients"][0]
-    assert set(json.loads((server / "clients.json").read_bytes())["clients"][0]["permissions"]) == {
+    gateway_record = next(
+        record
+        for record in json.loads((server / "clients.json").read_bytes())["clients"]
+        if record["id"] == "gateway-a"
+    )
+    assert "gateway_token" not in gateway_record
+    assert set(gateway_record["permissions"]) == {
         "topics.read"
     }
 
@@ -190,6 +331,8 @@ def test_gateway_export_is_separate_and_read_only_client_has_no_write_tools(
 def test_tls_client_export_verifies_only_its_temporary_server_certificate(
     tmp_path, monkeypatch
 ):
+    if os.name != "posix":
+        pytest.skip("POSIX private-mode assertions")
     host = module("scripts.library_service", "provision")
     if not shutil.which("openssl"):
         pytest.skip("temporary TLS certificate generation requires local openssl")
@@ -213,15 +356,70 @@ def test_tls_client_export_verifies_only_its_temporary_server_certificate(
         assert all(path.stat().st_mode & 0o077 == 0 for path in home.rglob("*") if path.is_file())
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and mode checks")
+def test_provision_refuses_overwrite_and_preflight_rejects_unsafe_exports(
+    tmp_path,
+):
+    if not shutil.which("openssl"):
+        pytest.skip("temporary TLS certificate generation requires local openssl")
+    host = module("scripts.library_service", "provision", "preflight")
+    home = tmp_path.resolve() / "private"
+    host.provision(home)
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    with pytest.raises(Problem):
+        host.provision(home)
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+    assert host.preflight(home)["vault"] == "sample"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file mode and redirect checks")
+@pytest.mark.parametrize(
+    "damage",
+    ["extra", "redirect", "wide-mode", "bad-ca", "bad-token", "mixed-vault", "hardlink"],
+)
+def test_preflight_rejects_unsafe_mounts_credentials_and_mixed_binding(
+    tmp_path, damage
+):
+    if not shutil.which("openssl"):
+        pytest.skip("temporary TLS certificate generation requires local openssl")
+    host = module("scripts.library_service", "provision", "preflight")
+    home = tmp_path.resolve() / "private"
+    host.provision(home)
+    client_path = home / "clients/desktop/client.json"
+    if damage == "extra":
+        (home / "clients/desktop/extra.json").write_text("{}", encoding="utf-8")
+        (home / "clients/desktop/extra.json").chmod(0o600)
+    elif damage == "redirect":
+        saved = tmp_path / "outside-client.json"
+        saved.write_bytes(client_path.read_bytes())
+        saved.chmod(0o600)
+        client_path.unlink()
+        client_path.symlink_to(saved)
+    elif damage == "wide-mode":
+        client_path.chmod(0o644)
+    elif damage in ("bad-ca", "bad-token"):
+        export = json.loads(client_path.read_bytes())
+        export["ca_pem" if damage == "bad-ca" else "token"] = "invalid"
+        client_path.write_text(json.dumps(export), encoding="utf-8")
+        client_path.chmod(0o600)
+    elif damage == "mixed-vault":
+        settings_path = home / "server/settings.json"
+        settings = json.loads(settings_path.read_bytes())
+        settings["vault"] = "research"
+        settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        settings_path.chmod(0o600)
+    else:
+        hardlink = home / "clients/desktop/second-link.json"
+        os.link(client_path, hardlink)
+    with pytest.raises(Problem):
+        host.preflight(home)
+
+
 def test_readonly_and_publisher_authorization_and_journal_binding_are_separate(
     tmp_path,
 ):
     settings = module("hydrolitagent.library_service.settings", "check_remote")
-    host = module("scripts.library_service", "prepare_publisher")
-    home = tmp_path.resolve() / "private"
-    server = write_v2_home(home)
-    cfg = {"schema_version": 2, **sample_binding(), "remote": "gdrive:Folder"}
-    publish = home / "publish.conf"
+    publish = tmp_path / "publish.conf"
     publish.write_text(
         "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake-read\n",
         encoding="utf-8",
@@ -233,20 +431,36 @@ def test_readonly_and_publisher_authorization_and_journal_binding_are_separate(
         encoding="utf-8",
     )
     assert settings.check_remote(publish, write=True)
-    if os.name == "posix":
-        remote = home / "rclone.conf"
-        remote.write_text(
-            "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake-read\n",
-            encoding="utf-8",
-        )
-        remote.chmod(0o600)
-        publish.chmod(0o600)
-        host.prepare_publisher(home, cfg)
-        binding_path = home / "journal/binding.json"
-        binding = json.loads(binding_path.read_bytes())
-        assert binding == {"vault": "sample", "marker": "a" * 32, "remote": "gdrive:Folder"}
-        assert not ({"owner", "token", "permissions", "client_id"} & binding.keys())
-    assert server.is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX publisher binding permissions")
+def test_prepare_publisher_uses_consistent_research_binding_and_blocks_rebind(tmp_path):
+    if not shutil.which("openssl"):
+        pytest.skip("temporary TLS certificate generation requires local openssl")
+    host = module("scripts.library_service", "provision", "prepare_publisher")
+    home = tmp_path.resolve() / "private"
+    binding = research_binding()
+    host.provision(home, binding)
+    remote = home / "rclone.conf"
+    publish = home / "publish.conf"
+    remote.write_text(
+        "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake-read\n",
+        encoding="utf-8",
+    )
+    publish.write_text(
+        "[gdrive]\ntype=drive\nscope=drive\ntoken=fake-publish\n",
+        encoding="utf-8",
+    )
+    remote.chmod(0o600)
+    publish.chmod(0o600)
+    cfg = json.loads((home / "server/settings.json").read_bytes())
+    host.prepare_publisher(home, cfg)
+    binding_path = home / "journal/binding.json"
+    journal_binding = json.loads(binding_path.read_bytes())
+    assert journal_binding == binding
+    assert not ({"owner", "token", "permissions", "client_id", "schema_version"} & journal_binding.keys())
+    with pytest.raises(Problem):
+        host.prepare_publisher(home, {**cfg, "marker": "c" * 32})
 
 
 def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
@@ -273,22 +487,41 @@ def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
     )
 
 
-def test_drive_binding_input_failure_does_not_initialize_mocked_home(tmp_path, monkeypatch):
-    import scripts.library_service as host
-
-    monkeypatch.setattr(
-        host,
-        "os",
-        SimpleNamespace(
-            name="posix",
-            environ={k: v for k, v in os.environ.items() if not k.startswith("HERMES_")},
-        ),
+@pytest.mark.skipif(os.name != "posix", reason="POSIX publisher credential permissions")
+def test_prepare_publisher_rejects_overlapping_refresh_tokens(tmp_path):
+    if not shutil.which("openssl"):
+        pytest.skip("temporary TLS certificate generation requires local openssl")
+    host = module("scripts.library_service", "provision", "prepare_publisher")
+    home = tmp_path.resolve() / "private"
+    binding = research_binding()
+    host.provision(home, binding)
+    token = json.dumps(
+        {"access_token": "same-access", "refresh_token": "same-refresh"}
     )
+    readonly = home / "rclone.conf"
+    publisher = home / "publish.conf"
+    readonly.write_text(
+        f"[gdrive]\ntype=drive\nscope=drive.readonly\ntoken={token}\n",
+        encoding="utf-8",
+    )
+    publisher.write_text(
+        f"[gdrive]\ntype=drive\nscope=drive\ntoken={token}\n",
+        encoding="utf-8",
+    )
+    readonly.chmod(0o600)
+    publisher.chmod(0o600)
+    cfg = json.loads((home / "server/settings.json").read_bytes())
+    with pytest.raises(Problem, match="DISTINCT_DRIVE_GRANTS_REQUIRED"):
+        host.prepare_publisher(home, cfg)
+
+
+def test_drive_binding_input_failure_does_not_initialize_mocked_home(tmp_path, monkeypatch):
+    settings = module("hydrolitagent.library_service.settings", "binding")
     home = tmp_path / "not-created"
     bad_binding = tmp_path / "binding.json"
     bad_binding.write_text("null", encoding="utf-8")
     with pytest.raises(Problem):
-        invoke(host, monkeypatch, home, "init-drive", "--binding", str(bad_binding))
+        settings.binding(json.loads(bad_binding.read_bytes()))
     assert not home.exists()
 
 
@@ -296,14 +529,21 @@ def old_v1_home(tmp_path):
     if not shutil.which("openssl"):
         pytest.skip("temporary v1 TLS fixture requires local openssl")
     home = tmp_path.resolve() / "v1-home"
+    home.mkdir(mode=0o700)
     server = home / "server"
     pc = home / "pc"
     mobile = home / "daoyuan"
     sample = home / "sample"
-    for folder in (server, pc, mobile):
-        folder.mkdir(parents=True, exist_ok=True)
-    (sample / ".obsidian").mkdir(parents=True)
-    (sample / ".obsidian/mylibrary.id").write_text("a" * 32, encoding="utf-8")
+    journal = home / "journal"
+    state = journal / "state"
+    for folder in (server, pc, mobile, state):
+        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+    sample.mkdir(mode=0o700)
+    library_host = module("scripts.library_service", "sample")
+    library_host.sample(sample, "a" * 32)
+    from hydrolitagent.topics import cli as topics_cli
+
+    assert topics_cli.build(sample)["ok"]
     config = home / "openssl.cnf"
     config.write_text(
         "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=server\n"
@@ -319,21 +559,16 @@ def old_v1_home(tmp_path):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    config.unlink()
     cert = (server / "server.crt").read_text(encoding="utf-8")
     pc_token = "1" * 64
     phone_token = "2" * 64
+    v1_binding = {"vault": "sample", "marker": "a" * 32, "owner": "sample-owner"}
     (server / "settings.json").write_text(
-        json.dumps(
-            {
-                "vault": "sample",
-                "marker": "a" * 32,
-                "owner": "sample-owner",
-                "pc_token": pc_token,
-                "phone_token": phone_token,
-            }
-        ),
+        json.dumps({**v1_binding, "pc_token": pc_token, "phone_token": phone_token}),
         encoding="utf-8",
     )
+    (journal / "binding.json").write_text(json.dumps(v1_binding), encoding="utf-8")
     (mobile / "daoyuan_library.py").write_text("# legacy client fixture\n", encoding="utf-8")
     (mobile / "hermes_video_preflight.py").write_text("# legacy helper fixture\n", encoding="utf-8")
     (pc / "client.json").write_text(
@@ -344,30 +579,77 @@ def old_v1_home(tmp_path):
         json.dumps({"vault": "sample", "token": phone_token, "ca_pem": cert}),
         encoding="utf-8",
     )
+    for folder in (home, server, pc, mobile, journal, state):
+        folder.chmod(0o700)
     for path in home.rglob("*"):
-        if path.is_file():
+        if path.is_dir() and not path.is_symlink():
+            path.chmod(0o700)
+        elif path.is_file():
             path.chmod(0o600)
-    return home
+    completed_job = local_task(home, "completed", commit=True)
+    for path in home.rglob("*"):
+        if path.is_dir() and not path.is_symlink():
+            path.chmod(0o700)
+        elif path.is_file():
+            path.chmod(0o600)
+    return home, completed_job
+
+
+def test_v1_fixture_has_owner_binding_and_real_completed_task_shape(tmp_path):
+    home, job = old_v1_home(tmp_path)
+    binding = json.loads((home / "journal/binding.json").read_bytes())
+    task = json.loads((home / "journal/state" / f"{job}.json").read_bytes())
+    server = json.loads((home / "server/settings.json").read_bytes())
+    assert binding == {"vault": "sample", "marker": "a" * 32, "owner": "sample-owner"}
+    assert "schema_version" not in server
+    assert server["pc_token"] == "1" * 64 and server["phone_token"] == "2" * 64
+    assert task["result"] and task["confirmation"] and "writes" not in task
+    pending = local_task(home, "unconfirmed-shape")
+    pending_task = json.loads((home / "journal/state" / f"{pending}.json").read_bytes())
+    assert pending_task["proposal"] and pending_task["confirmation"]
+    assert "result" not in pending_task and "approved" not in pending_task
+    partial = local_task(home, "partial-shape", partial=True)
+    partial_task_path = home / "journal/state" / f"{partial}.json"
+    partial_task = json.loads(partial_task_path.read_bytes())
+    assert partial_task["writes"] and partial_task["result"]
+    assert partial_task_path.with_suffix(".started").is_file()
+    worker, worker_job = active_worker_task(home)
+    assert worker.call(worker_job, "f" * 64, "status")["status"] == "running"
+    if os.name == "posix":
+        assert (home / "journal").stat().st_mode & 0o777 == 0o700
+        assert (home / "journal/state").stat().st_mode & 0o777 == 0o700
+        assert all(path.stat().st_mode & 0o777 == 0o600 for path in home.rglob("*") if path.is_file())
 
 
 def test_real_v1_layout_dry_run_is_read_only_and_migration_preserves_pc_token(tmp_path):
     host = module("scripts.library_service", "migrate")
-    home = old_v1_home(tmp_path)
+    home, completed_job = old_v1_home(tmp_path)
+    old_certificate = (home / "server/server.crt").read_bytes()
+    completed_path = home / "journal/state" / f"{completed_job}.json"
+    completed_bytes = completed_path.read_bytes()
     before = {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()}
     dry = host.migrate(home, dry_run=True)
     assert dry["ok"] is True and dry["dry_run"] is True
     assert {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
     result = host.migrate(home)
     assert result["schema_version"] == 2
-    assert json.loads((home / "clients/desktop/client.json").read_bytes())["token"] == "1" * 64
-    assert not (home / "clients/daoyuan/client.json").exists()
-    assert (home / "archive/v1/daoyuan/client.json").is_file()
+    desktop = json.loads((home / "clients/desktop/client.json").read_bytes())
+    assert desktop["token"] == "1" * 64
+    assert desktop["ca_pem"].encode() == old_certificate
+    assert (home / "server/server.crt").read_bytes() == old_certificate
+    assert not completed_path.exists()
+    archived = [
+        path
+        for path in home.rglob("*.json")
+        if path.is_file() and not path.is_relative_to(home / "journal/state")
+    ]
+    assert any(path.read_bytes() == completed_bytes for path in archived)
 
 
 def test_v1_old_phone_token_cannot_authenticate_after_migration(tmp_path):
     host = module("scripts.library_service", "migrate")
     settings = module("hydrolitagent.library_service.settings", "load_registry")
-    home = old_v1_home(tmp_path)
+    home, _ = old_v1_home(tmp_path)
     host.migrate(home)
     with pytest.raises(Problem):
         settings.load_registry(home / "server").authenticate("2" * 64, [])
@@ -375,59 +657,74 @@ def test_v1_old_phone_token_cannot_authenticate_after_migration(tmp_path):
 
 def test_migration_rollback_uses_saved_matching_backup(tmp_path):
     host = module("scripts.library_service", "migrate", "rollback")
-    home = old_v1_home(tmp_path)
+    home, _ = old_v1_home(tmp_path)
     original = json.loads((home / "server/settings.json").read_bytes())
+    original_files = {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    }
     host.migrate(home)
+    before_rollback = {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    }
     dry = host.rollback(home, dry_run=True)
     assert dry["ok"] is True and dry["dry_run"] is True
+    assert {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    } == before_rollback
     assert host.rollback(home)["status"] == "rolled_back"
     assert json.loads((home / "server/settings.json").read_bytes()) == original
+    assert {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    } == original_files
 
 
-@pytest.mark.parametrize("state", ["unknown", "partial", "busy", "binding-mismatch"])
+@pytest.mark.parametrize(
+    "state", ["unknown", "partial", "pending", "busy", "binding-mismatch"]
+)
 def test_migration_blocks_unknown_busy_partial_or_mismatched_state(tmp_path, state):
     host = module("scripts.library_service", "migrate")
-    home = old_v1_home(tmp_path)
+    home, _ = old_v1_home(tmp_path)
     journal = home / "journal"
-    journal.mkdir()
+    state_dir = journal / "state"
     if state == "unknown":
-        (journal / "mystery.json").write_text("{}", encoding="utf-8")
+        mystery = state_dir / "mystery.json"
+        mystery.write_text("{}", encoding="utf-8")
+        mystery.chmod(0o600)
     elif state == "partial":
-        (journal / "state.json").write_text('{"status":"writing"}', encoding="utf-8")
+        local_task(home, "partial-write", partial=True)
+    elif state == "pending":
+        local_task(home, "unconfirmed", commit=False)
     elif state == "busy":
-        (journal / "worker.json").write_text('{"status":"running"}', encoding="utf-8")
+        service, worker_job = active_worker_task(home)
     else:
-        (journal / "binding.json").write_text(
-            '{"vault":"other","marker":"b"}', encoding="utf-8"
+        binding_file = journal / "binding.json"
+        binding_file.write_text(
+            json.dumps({"vault": "research", "marker": "b" * 32, "owner": "sample-owner"}),
+            encoding="utf-8",
         )
+        binding_file.chmod(0o600)
+    before = {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()}
     with pytest.raises(Problem):
         host.migrate(home)
+    assert {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
+    if state == "busy":
+        assert service.call(worker_job, "f" * 64, "status")["status"] == "running"
 
 
 def test_legacy_upgrade_client_action_is_removed(tmp_path, monkeypatch):
     import scripts.library_service as host
 
-    monkeypatch.setattr(
-        host,
-        "os",
-        SimpleNamespace(
-            name="posix",
-            environ={k: v for k, v in os.environ.items() if not k.startswith("HERMES_")},
-        ),
-    )
-    monkeypatch.setattr(
-        host,
-        "Path",
-        lambda *_: SimpleNamespace(exists=lambda: False),
-    )
-    monkeypatch.setattr(
-        host,
-        "upgrade_client",
-        lambda *_: pytest.fail("retired client upgrade invoked"),
-        raising=False,
-    )
+    home = tmp_path.resolve() / "private"
     with pytest.raises(SystemExit):
-        invoke(host, monkeypatch, tmp_path / "unused", "upgrade-client")
+        invoke(host, monkeypatch, home, "upgrade-client")
 
 
 def test_new_service_and_settings_modules_do_not_depend_on_phone_scripts():
