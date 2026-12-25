@@ -248,7 +248,6 @@ def require_stopped(home):
                 source = Path(source)
                 if source.is_relative_to(home) or home.is_relative_to(source):
                     raise Problem("DEPLOYMENT_RUNNING")
-    migration.check_worker_drained(home.parent / mini.PROJECT)
 
 
 @contextlib.contextmanager
