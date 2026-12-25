@@ -367,11 +367,66 @@ def _append_refs(refs_path, old, extra):
     return loaded
 
 
-def _generated_changes(root, before, changes, paths):
-    for rel in paths:
-        raw = (root / rel).read_bytes()
-        if before.get(rel) != digest(raw):
-            changes[rel] = raw
+def _plan_route(prefix, item, markdown):
+    """Assemble the approval display route and redact it as a whole.
+
+    The vault copy in the proposal keeps the original markdown URL;
+    only this display text passes through ``query.redact`` so signed
+    query parameters and credentials never reach the approver view.
+    """
+
+    return query.redact(f"{prefix}\n{item['title']} {item['url']}\n{markdown}")
+
+
+def _ordered_changes(before, raw, *, slug, note_rel, refs_rel):
+    """Filter unchanged files and order a plan's writes canonically.
+
+    A newly added web body comes before the references to it, topic
+    scaffold files precede those references, derived pages follow the
+    source and its references, and the generated catalog JSON is last
+    whenever it changed.  Files whose bytes still match the snapshot
+    are omitted.
+    """
+
+    def rank(rel):
+        if rel == note_rel:
+            return 0
+        if rel == refs_rel:
+            return 2
+        if rel == CATALOG:
+            return 99
+        if rel.startswith("topics/_generated/"):
+            if rel == f"topics/_generated/{slug}.md":
+                return 3
+            if rel == CATALOG_MD:
+                return 4
+            if rel == MANIFEST:
+                return 5
+            return 6
+        return 1
+
+    changed = {
+        rel: data for rel, data in raw.items() if before.get(rel) != digest(data)
+    }
+    return dict(sorted(changed.items(), key=lambda pair: rank(pair[0])))
+
+
+def _finish_plan(
+    before, raw, *, slug, note_rel, refs_rel, result, choices, similar, route
+):
+    """Build the shared plan shape with one key ordering everywhere."""
+
+    changes = _ordered_changes(
+        before, raw, slug=slug, note_rel=note_rel, refs_rel=refs_rel
+    )
+    return {
+        "before": before,
+        "choices": choices,
+        "similar": similar,
+        "route": route,
+        "files": list(changes),
+        "proposal": {"result": result, "files": encode_changes(changes, {})},
+    }
 
 
 def _check_built(root, slug, note_rel):
@@ -471,35 +526,35 @@ def stage_web(drive, root, data):
             if not extra and note_exists:
                 _check_built(root, slug, note_rel)
                 return None
-            changes = {}
+            raw_changes = {}
             if extra:
                 _append_refs(refs_path, old, extra)
-                changes[refs_path.relative_to(root).as_posix()] = refs_path.read_bytes()
+                raw_changes[refs_path.relative_to(root).as_posix()] = (
+                    refs_path.read_bytes()
+                )
             if not note_exists:
                 target = root / note_rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(markdown.encode())
-                changes[note_rel] = markdown.encode()
+                raw_changes[note_rel] = markdown.encode()
             built = cli.build(root, topic=slug)
             if not built["ok"] or built["dirty"]:
                 raise Problem("INDEX_CONFLICT")
             _check_built(root, slug, note_rel)
-            _generated_changes(
-                root, before, changes, (generated, CATALOG, CATALOG_MD, MANIFEST)
-            )
+            for rel in (generated, CATALOG, CATALOG_MD, MANIFEST):
+                raw_changes[rel] = (root / rel).read_bytes()
             result = {"topic": slug, "index": generated, "note": note_rel}
-            route = f"\n{item['title']} {item['url']}\n{query.redact(markdown)}"
-            return {
-                "before": before,
-                "choices": [row],
-                "similar": [],
-                "route": route,
-                "files": list(changes),
-                "proposal": {
-                    "result": result,
-                    "files": encode_changes(changes, {}),
-                },
-            }
+            return _finish_plan(
+                before,
+                raw_changes,
+                slug=slug,
+                note_rel=note_rel,
+                refs_rel=refs_path.relative_to(root).as_posix(),
+                result=result,
+                choices=[row],
+                similar=[],
+                route=_plan_route("", item, markdown),
+            )
 
         # New topic: reuse creation.stage for the topic creation
         # validation, scaffold, catalog checks and write ordering, then
@@ -533,19 +588,16 @@ def stage_web(drive, root, data):
             raise Problem("CATALOG_TOO_LARGE")
         result = {**result, "note": note_rel}
         route_text = (root / spec["path"] / "index.md").read_text(encoding="utf-8")
-        route = (
-            route_text + f"\n{item['title']} {item['url']}\n{query.redact(markdown)}"
+        return _finish_plan(
+            before,
+            changes,
+            slug=slug,
+            note_rel=note_rel,
+            refs_rel=refs_path.relative_to(root).as_posix(),
+            result=result,
+            choices=[spec],
+            similar=similar,
+            route=_plan_route(route_text, item, markdown),
         )
-        return {
-            "before": before,
-            "choices": [spec],
-            "similar": similar,
-            "route": route,
-            "files": list(changes),
-            "proposal": {
-                "result": result,
-                "files": encode_changes(changes, {}),
-            },
-        }
     except TopicsError as exc:
         raise _problem_from_topics(exc) from None
