@@ -27,6 +27,8 @@ class Local:
 
     @contextmanager
     def _directory(self, folder):
+        # Pin each component, including while enumerating attachment names.
+        # Check identity again for each open in case of an intervening remount.
         if os.open not in os.supports_dir_fd:
             self._same_root(self.root.stat())
             if folder.resolve(strict=True) != folder:
@@ -87,6 +89,8 @@ class Local:
         return text
 
     def _entries(self, folder):
+        # glob() and is_file() can silently swallow I/O errors. Only an absent
+        # optional directory may look empty. Never follow a material symlink.
         opened = False
         try:
             with self._directory(folder) as directory:
@@ -114,6 +118,8 @@ class Local:
                 raise Problem("UNSAFE_PATH")
             found[checked(path.relative_to(self.root).as_posix())] = None
 
+        # Only patterns constructed by the storage/query caller are accepted.
+        # Enumerate material trees recursively, but list metadata by exact name.
         for pattern in patterns:
             rel = checked(pattern.removeprefix("/"))
             parent, name = rel.rsplit("/", 1)
@@ -160,44 +166,3 @@ class Local:
             target = root / name
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(data)
-
-
-class WindowsLocal(Local):
-    def marker(self):
-        root = self.root
-        try:
-            if not root.is_absolute() or root.resolve(strict=True) != root:
-                raise Problem("UNSAFE_PATH")
-            info = root.stat()
-            self._same_root(info)
-            if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
-                raise Problem("VAULT_UNAVAILABLE")
-            topics = root / "topics"
-            if not topics.is_dir() or is_redirected(topics):
-                raise Problem("TOPICS_NOT_FOUND")
-            return f"{info.st_dev}:{info.st_ino}:{info.st_birthtime_ns}"
-        except FileNotFoundError:
-            raise Problem("VAULT_UNAVAILABLE") from None
-
-    def _valid_file(self, path, info, fd):
-        try:
-            import msvcrt
-            import win32api
-            import win32con
-            import win32file
-        except ImportError:
-            return super()._valid_file(path, info, fd)
-
-        final = win32file.GetFinalPathNameByHandle(msvcrt.get_osfhandle(fd), 0)
-        if Path(final.removeprefix("\\\\?\\")) != path:
-            return False
-        if super()._valid_file(path, info, fd):
-            return True
-        if info.st_nlink != 0 or not stat.S_ISREG(info.st_mode):
-            return False
-        label, _, _, flags, fs = win32api.GetVolumeInformation(path.anchor)
-        return (
-            label == "Google Drive"
-            and fs == "FAT32"
-            and not flags & win32con.FILE_SUPPORTS_HARD_LINKS
-        )

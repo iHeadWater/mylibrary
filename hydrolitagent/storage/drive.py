@@ -17,10 +17,12 @@ MIB = 1024 * 1024
 
 
 def digest(data):
+    # Interoperate with Google Drive's binary file checksum, not authentication.
     return hashlib.md5(data, usedforsecurity=False).hexdigest()
 
 
 def checked(path):
+    # Hidden and non-vault paths are never acceptable rclone targets.
     if (
         not safe_path(path)
         or any(part.startswith(".") for part in path.split("/"))
@@ -32,6 +34,7 @@ def checked(path):
 
 def topic_folder(path):
     folder = checked(path)
+    # Extra filter components must be literal, never rclone globs.
     if (
         re.search(r"[*?{}\[\]<>|]", folder)
         or folder.split("/")[0].casefold()
@@ -126,6 +129,8 @@ class Drive:
         return True
 
     def upload_original(self, stream, name):
+        # Linux profile: rclone reads the already checked descriptor, not a
+        # user-supplied path. No local copy, temp file or cached upload body.
         fd = stream.fileno()
         self.call(
             "copyto",
@@ -148,6 +153,7 @@ class Drive:
         return json.loads(self.call("lsjson", "--stat", self.remote + "/" + rel))
 
     def marker(self, *, require_id=True):
+        # --stat on a directory can return rclone's synthetic root, without ID.
         rows = json.loads(
             self.call(
                 "lsjson",
@@ -193,6 +199,7 @@ class Drive:
             raise Problem("TOPIC_EXISTS")
 
     def inventory(self, proposed=None):
+        """List just index inputs. Never fetch attachments to enumerate materials."""
         catalog = self.read(CATALOG, 2 * MIB)
         topics = entries(json.loads(catalog))
         patterns = [
@@ -220,6 +227,7 @@ class Drive:
         return files, topics
 
     def list_files(self, patterns, *, names_only=False):
+        """Enumerate only selected paths, rejecting ambiguous Drive names."""
         flags = [v for p in patterns for v in ("--include", p)]
         listing = json.loads(
             self.call(
@@ -349,6 +357,7 @@ class Drive:
         return files, topics
 
     def retrieve(self, root, files, wanted):
+        """Materialize selected metadata in a fresh private staging directory."""
         wanted = sorted(wanted.intersection(files))
         if not wanted:
             return
@@ -376,6 +385,7 @@ class Drive:
                 raise Problem("INCOMPLETE_SNAPSHOT")
 
     def upload_batch(self, root, changes, *, create_only):
+        # Copy a nonempty, explicit set of staged files. Never mirror or delete.
         if not changes:
             raise Problem("INVALID_WRITE_SET")
         root.mkdir()
@@ -395,6 +405,8 @@ class Drive:
         )
 
     def upload(self, path, local, previous):
+        # rclone has no compare-and-swap. Check the old contents in one writer,
+        # then upload and read the remote bytes back to verify the exact result.
         data = local.read_bytes()
         flags = ["--ignore-existing"]
         if previous is not None:
