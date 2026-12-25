@@ -132,6 +132,11 @@ class Local:
                         elif stat.S_ISREG(mode):
                             add(path, mode)
                 continue
+            if name == "*.md" and parent in ("sources/videos", "sources/web"):
+                for path, mode in self._entries(self.root / parent):
+                    if path.suffix == ".md":
+                        add(path, mode)
+                continue
             if name not in (
                 "_registry.toml",
                 "mapping.toml",
@@ -154,6 +159,54 @@ class Local:
                 for path, mode in self._entries(folder):
                     if path.name == name:
                         add(path, mode)
+        return found
+
+    def timed_files(self, parent):
+        """Return modification times for direct Markdown children of ``parent``.
+
+        Args:
+            parent: A vault-relative folder such as ``sources/videos``.
+
+        Returns:
+            A mapping of vault-relative POSIX paths to ``st_mtime_ns``
+            values.  A missing folder maps to an empty dict; symlinks and
+            non-regular Markdown entries are rejected like ``list_files``
+            so callers never follow a redirected path.  Hard-link counts
+            are enforced when a body is later read through a pinned file
+            descriptor (directory entries do not carry a usable count on
+            every platform).
+
+        Raises:
+            Problem: For unsafe parents, non-regular entries or an
+                unbounded folder.
+        """
+
+        rel_parent = checked(parent)
+        folder = self.root / rel_parent
+        found = {}
+        opened = False
+        try:
+            with self._directory(folder) as directory:
+                opened = True
+                with os.scandir(folder if directory is None else directory) as items:
+                    for entry in items:
+                        if entry.name.startswith(".") or not entry.name.endswith(".md"):
+                            continue
+                        if len(found) >= 10000:
+                            raise Problem("METADATA_LIMIT")
+                        path = folder / entry.name
+                        info = entry.stat(follow_symlinks=False)
+                        if directory is None and is_redirected(path):
+                            raise Problem("UNSAFE_PATH")
+                        if not stat.S_ISREG(info.st_mode):
+                            raise Problem("UNSAFE_PATH")
+                        found[checked(path.relative_to(self.root).as_posix())] = (
+                            info.st_mtime_ns
+                        )
+        except FileNotFoundError:
+            if opened:
+                raise Problem("INCOMPLETE_SNAPSHOT") from None
+            return {}
         return found
 
     def retrieve(self, root, files, wanted):

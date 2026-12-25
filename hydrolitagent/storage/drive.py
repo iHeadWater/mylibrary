@@ -6,6 +6,8 @@ import os
 import re
 import subprocess
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 
 from hydrolitagent.common import Problem
 from hydrolitagent.storage.validation import drive_flags, entries, safe_path
@@ -207,6 +209,7 @@ class Drive:
             "/topics/_generated/*",
             "/topics/*/mapping.toml",
             "/sources/videos/*.md",
+            "/sources/web/*.md",
             "/media/videos/BV*/frame-*.jpg",
             "/reading/themes/TH-*.md",
             "/log.md",
@@ -263,6 +266,67 @@ class Drive:
             seen.add(path.casefold())
             files[path] = md5
         return files
+
+    def recent_videos(self):
+        """List video notes by Drive creation metadata, newest first.
+
+        Only ``lsjson`` metadata is read; no note body or media is fetched.
+        The returned rows carry ``title`` (the file stem), ``path`` and the
+        UTC ``created`` timestamp, matching the retired ``query.recent``
+        ``drive_created`` semantics.
+
+        Raises:
+            Problem: For unsafe or ambiguous paths and timestamps without
+                timezone information.
+        """
+
+        listing = json.loads(
+            self.call(
+                "lsjson",
+                "--drive-use-created-date",
+                "-R",
+                "--files-only",
+                "--include",
+                "/sources/videos/*.md",
+                self.remote,
+            )
+        )
+        if not isinstance(listing, list):
+            raise Problem("INVALID_METADATA")
+        seen = set()
+        rows = []
+        for item in listing:
+            if not isinstance(item, dict):
+                raise Problem("INVALID_METADATA")
+            path = checked(item.get("Path"))
+            if Path(path).parent.as_posix() != "sources/videos" or not path.endswith(
+                ".md"
+            ):
+                raise Problem("UNSAFE_PATH")
+            if path.casefold() in seen:
+                raise Problem("AMBIGUOUS_DRIVE_FILE")
+            seen.add(path.casefold())
+            try:
+                created = datetime.fromisoformat(item.get("ModTime"))
+            except (TypeError, ValueError):
+                raise Problem("INVALID_METADATA") from None
+            if created.tzinfo is None:
+                raise Problem("INVALID_METADATA")
+            rows.append(
+                (
+                    created.astimezone(timezone.utc),
+                    path,
+                    dict(
+                        title=Path(path).stem,
+                        path=path,
+                        created=created.astimezone(timezone.utc).isoformat(
+                            timespec="microseconds"
+                        ),
+                    ),
+                )
+            )
+        rows.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        return [row[2] for row in rows]
 
     def creation_inputs(self, rows, proposed=None):
         patterns = [
