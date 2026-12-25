@@ -41,7 +41,15 @@ class _Progress:
         self.stage = 1
 
     def write(self, text):
-        if text.startswith(("[cloud] 视觉调用失败", "[2] 云端转写失败")):
+        # The PC pipeline logs synchronously just before switching providers.
+        if text.startswith(
+            (
+                "[cloud] 视觉调用失败",
+                "[2] 云端转写失败",
+                "[cloud] 未配置或不可用",
+                "[cloud] --cloud off",
+            )
+        ):
             raise VideoError("CLOUD_FALLBACK_BLOCKED")
         if match := re.match(r"\[([2-8])\]", text):
             number = int(match[1])
@@ -100,12 +108,14 @@ def _resume(work: Path):
 def _run_pc(work, key, progress):
     from hydrolitagent.literature.video_notes import __main__ as pc
 
-    args = ["run", online.watch_url(key), "--work-dir", str(work)]
+    args = ["run", online.watch_url(key), "--work-dir", str(work), "--cloud", "on"]
     with contextlib.redirect_stdout(_Progress(progress)):
         try:
             if pc.main(args):
                 raise VideoError("PC_RUN_FAILED")
-        except SystemExit:
+        except SystemExit as exc:
+            if str(exc).startswith("--cloud on"):
+                raise VideoError("CLOUD_UNAVAILABLE") from None
             raise VideoError("PC_RUN_FAILED") from None
 
 

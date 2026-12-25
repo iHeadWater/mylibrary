@@ -2,9 +2,11 @@
 
 import base64
 import json
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -257,14 +259,64 @@ def test_child_rejects_job_without_live_claim(tmp_path):
         executor.execute(service.root, job, 1, lambda: False)
 
 
-def test_progress_drops_diagnostics_and_stops_cloud_fallback():
+def test_state_root_defaults_to_cli_location(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.delenv("MYLIBRARY_VIDEO_STATE", raising=False)
+    assert contract.state_root() == tmp_path / ".mylibrary" / "video"
+    assert not contract.state_root().exists()
+    monkeypatch.setenv("MYLIBRARY_VIDEO_STATE", str(tmp_path / "private"))
+    assert contract.state_root() == (tmp_path / "private").resolve()
+
+
+def test_progress_drops_diagnostics():
     stages = []
     log = pipeline._Progress(stages.append)
     for message in ["[3] secret", "diagnostic", "[5] text", "[4] text", "[6] text"]:
         log.write(message)
     assert stages == ["correction", "body", "vision"]
-    with pytest.raises(VideoError, match="CLOUD_FALLBACK_BLOCKED"):
-        log.write("[cloud] 视觉调用失败")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "[cloud] 视觉调用失败，后续回退本地：private",
+        "[2] 云端转写失败，回退本地：private",
+        "[cloud] 未配置或不可用，使用本地 faster-whisper + DeepSeek",
+        "[cloud] --cloud off，使用本地 faster-whisper + DeepSeek",
+    ],
+)
+def test_service_stops_before_pc_fallback(tmp_path, monkeypatch, message):
+    def main(args):
+        print(message, flush=True)
+        pytest.fail("local fallback was reached")
+
+    monkeypatch.setattr(
+        video_notes, "__main__", SimpleNamespace(main=main), raising=False
+    )
+    with pytest.raises(VideoError, match="^CLOUD_FALLBACK_BLOCKED$"):
+        pipeline._run_pc(tmp_path, KEY, lambda _: None)
+
+
+@pytest.mark.parametrize(
+    ("diagnostic", "code"),
+    [
+        (
+            "--cloud on 需要 DASHSCOPE_BASE_URL / DASHSCOPE_API_KEY，且端点可访问",
+            "CLOUD_UNAVAILABLE",
+        ),
+        ("other private diagnostic", "PC_RUN_FAILED"),
+    ],
+)
+def test_service_maps_pc_exit_to_safe_code(tmp_path, monkeypatch, diagnostic, code):
+    def main(args):
+        raise SystemExit(diagnostic)
+
+    monkeypatch.setattr(
+        video_notes, "__main__", SimpleNamespace(main=main), raising=False
+    )
+    with pytest.raises(VideoError) as error:
+        pipeline._run_pc(tmp_path, KEY, lambda _: None)
+    assert str(error.value) == code
 
 
 def test_pc_entrypoint_isolated_to_work_directory(tmp_path, monkeypatch):
@@ -285,6 +337,8 @@ def test_pc_entrypoint_isolated_to_work_directory(tmp_path, monkeypatch):
             "https://www.youtube.com/watch?v=X4SyCMN4P8Y",
             "--work-dir",
             str(tmp_path),
+            "--cloud",
+            "on",
         ]
     ]
     assert stages == ["layout"]
@@ -370,3 +424,61 @@ def test_process_tree_cancellation(tmp_path, monkeypatch):
         executor._supervise([sys.executable, "-c", parent], tmp_path, started.exists)
     time.sleep(0.9)
     assert started.exists() and not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object lifetime")
+def test_windows_supervisor_death_stops_child_and_grandchild(tmp_path):
+    import _winapi
+
+    # Neither descendant watches stdin after startup. Only the Job Object can
+    # stop them early when the supervisor dies without running its finally.
+    ready = tmp_path / "ready"
+    grandchild = (
+        "import os, time; from pathlib import Path; "
+        f"path = Path({str(ready)!r}); tmp = path.with_suffix('.tmp'); "
+        "tmp.write_text(f'{os.getppid()} {os.getpid()}'); tmp.replace(path); "
+        "time.sleep(20)"
+    )
+    child = (
+        "import subprocess, sys, time; "
+        "sys.stdin.readline().strip() == 'run' or sys.exit(1); "
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(20)"
+    )
+    supervisor = (
+        "import sys; from pathlib import Path; "
+        "from hydrolitagent.video_service.executor import _supervise; "
+        f"_supervise([sys.executable, '-c', {child!r}], Path({str(tmp_path)!r}), lambda: False)"
+    )
+    # Target the interpreter that owns the job handle, bypassing venv launchers.
+    worker = subprocess.Popen(
+        [sys._base_executable, "-c", supervisor],
+        cwd=Path(__file__).resolve().parents[1],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    handles = []
+    try:
+        deadline = time.monotonic() + 8
+        while not ready.exists():
+            assert worker.poll() is None and time.monotonic() < deadline
+            time.sleep(0.02)
+        child_pid, grandchild_pid = map(int, ready.read_text().split())
+        access = _winapi.SYNCHRONIZE | 0x0001  # PROCESS_TERMINATE for cleanup
+        for pid in (child_pid, grandchild_pid):
+            handle = _winapi.OpenProcess(access, False, pid)
+            handles.append(handle)
+            assert _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+        worker.kill()
+        worker.wait(timeout=3)
+        for handle in handles:
+            assert _winapi.WaitForSingleObject(handle, 3000) == _winapi.WAIT_OBJECT_0
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=3)
+        for handle in handles:
+            try:
+                if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT:
+                    _winapi.TerminateProcess(handle, 1)
+                    _winapi.WaitForSingleObject(handle, 2000)
+            finally:
+                _winapi.CloseHandle(handle)

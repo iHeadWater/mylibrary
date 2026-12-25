@@ -29,7 +29,7 @@ STAGES = {
 def state_root() -> Path:
     value = os.getenv("MYLIBRARY_VIDEO_STATE")
     if not value:
-        raise VideoError("STATE_REQUIRED")
+        return Path.home() / ".mylibrary" / "video"
     return Path(value).expanduser().resolve()
 
 
