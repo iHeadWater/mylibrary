@@ -9,7 +9,7 @@ import test_daoyuan_video as drive_tests
 from test_daoyuan_node import KEY, make_work
 from test_daoyuan_video import snapshot
 
-from hydrolitagent.daoyuan import media, remote, workflow
+from hydrolitagent.daoyuan import delivery, media, remote, workflow
 from hydrolitagent.daoyuan.worker import pipeline
 from hydrolitagent.topics.config import load_refs
 from scripts.hermes_video_preflight import Problem
@@ -25,6 +25,19 @@ SPEC = dict(
     steps=["理解分工", "核对趋势"],
 )
 NOTE = dict(summary="内容梳理", limits="对照原始链接核实", reason="对比产业上下游")
+
+
+def test_windows_video_note_matches_lf_without_rclone():
+    info = {"id": KEY, "title": "示例", "files": [], "timeline": []}
+    text = (
+        f"---\nsource_id: video:{KEY}\ntranscript: transcript.json\n---\n"
+        "\n## 全文整理\n正文\n"
+    )
+    expected = delivery.prepare_video({}, info, text)
+    assert delivery.prepare_video({}, info, text.replace("\n", "\r\n")) == expected
+    assert expected[3] + "/transcript.json" in expected[1]
+    with pytest.raises(Problem, match="INVALID_PC_NOTE"):
+        delivery.prepare_video({}, info, text.replace(KEY, "wrong"))
 
 
 @pytest.fixture
