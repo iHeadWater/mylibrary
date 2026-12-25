@@ -299,6 +299,10 @@ def test_standalone_runner_health_accepts_fresh_heartbeat(tmp_path, monkeypatch)
         ),
         encoding="utf-8",
     )
+    # On Windows a just-written mtime can round slightly ahead of time.time().
+    # Keep this positive case inside the 45-second window, away from the edge.
+    stamp = time.time() - 1
+    os.utime(heartbeat, (stamp, stamp))
     service.main("standalone-runner-health")
     assert calls == ["node"]
 
