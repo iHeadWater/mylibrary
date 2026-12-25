@@ -297,6 +297,7 @@ def test_hash_route_is_not_a_section_anchor():
         ("HERMES_HOME", ""),
         ("HERMES_PROFILE", ""),
         ("HERMES_SESSION_ID", ""),
+        ("HERMES_SESSION_UNRELATED", ""),
         ("MYLIBRARY_GATEWAY", "1"),
     ],
 )

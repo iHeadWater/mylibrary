@@ -71,7 +71,7 @@ def test_local_capture_cli_roundtrip_across_fresh_processes(local_cli):
     env, root, state, call = local_cli
     status = call("doctor", {})
     assert status["topics"] == 2
-    assert "platform" not in status and "profile" not in status
+    assert not {"platform", "profile", "hermes", "owner"} & status.keys()
     url = "https://example.org/flood"
     assert call("read", {"url": url})["status"] == "not_found"
     prepared = call("prepare", article(url))
