@@ -11,25 +11,32 @@ all under ``hydrolitagent.library_service`` and built on
 - ``auth.Registry(records)`` — client records ``id``/``type``/``enabled``/
   ``permissions``/``token_sha256``, gateway records additionally
   ``subject_id`` and ``gateway_sha256``. Digests and raw tokens are 64-char
-  lowercase hex. Duplicate ids or credentials, unknown fields/permissions and
-  incomplete records are rejected; ``enabled=False`` records stay valid in the
-  registry but never authenticate. ``registry.authenticate(token, headers)``
-  takes the raw token (no Bearer) and a possibly-duplicated, case-insensitive
-  ``(str, str)`` header sequence; the four ``X-MyLibrary-*`` context headers
-  carry 64-char lowercase hex synthetic identities. A gateway without any
-  trusted headers is capped at ``topics.read``; conflicting, spoofed, disabled
-  or incomplete inputs are rejected.
+  lowercase hex. Duplicate ids or any duplicate credentials (including a
+  ``gateway_sha256`` colliding with another record's ``token_sha256``),
+  unknown fields/permissions, gateway-only fields on local records and
+  incomplete records are rejected; a minimal valid read-only gateway record is
+  still accepted, and ``enabled=False`` records stay valid in the registry but
+  never authenticate. ``registry.authenticate(token, headers)`` takes the raw
+  token (no Bearer) and a case-insensitive ``(str, str)`` header sequence; the
+  four ``X-MyLibrary-*`` context headers carry 64-char lowercase hex synthetic
+  identities. A gateway without any trusted headers is capped at
+  ``topics.read``. ADR 0010: duplicate (same value, in any casing),
+  conflicting or incomplete headers are all rejected.
 - ``auth.require(caller, tool, args)`` — static permission gate (dynamic task
   ownership and deployment switches are batch 2). Combined permissions:
   ``submit_job`` with ``preserved`` and ``preview_change`` with ``job`` need
   ``archive.write`` + ``worker.execute``.
 - ``approvals.ApprovalStore(directory)`` — persistent independent approvals:
   ``record``/``require(caller, *, vault, marker, job, action, confirmation,
-  preview_message, created, now)``. Trusted full-header gateway callers only;
-  the confirmation must come from a different message than the preview; one
-  hour validity; bound to scope, task, action and preview message; records
-  survive restart. ``job`` is 20-char lowercase hex, ``confirmation`` 64-char;
-  actions are ``preserve_file`` / ``authorize_job`` / ``commit_change``.
+  preview_message, created, now)``. Trusted full-header gateway callers with
+  the operation's permission only; the confirmation must come from a different
+  message than the preview; one hour validity; bound to scope, task, action,
+  preview message and created time; one confirmation message can approve one
+  task/stage only — reusing it for another task or stage makes the second
+  ``record`` itself raise Problem, while a brand-new confirmation message
+  approves the next task positively. Records survive restart. ``job`` is
+  20-char lowercase hex, ``confirmation`` 64-char; actions are
+  ``preserve_file`` / ``authorize_job`` / ``commit_change``.
 
 Every test asserts real behavior; missing modules fail loudly per test, never
 at collection. No network, no skips.
@@ -51,8 +58,12 @@ GW_TOKEN = "b" * 64
 GATEWAY_TOKEN = "1" * 64
 SUBJECT = "c" * 64
 SESSION = "d" * 64
-MESSAGE = "e" * 64
-ALT_MESSAGE = "f" * 64
+# 三个互不相同、且与第二次批准的消息都不同的 64 位十六进制消息标识。
+MESSAGE = "e" * 64  # recorder：携带确认事件的批准消息
+PREVIEW_MESSAGE = "7" * 64  # 预览请求的消息，必须与批准消息不同
+ALT_MESSAGE = "f" * 64  # require 阶段的执行请求消息，可与批准消息不同
+OTHER_MESSAGE = "4" * 64  # 第二笔正向批准使用全新批准消息
+OTHER_PREVIEW = "8" * 64  # 第二笔批准对应的预览请求消息
 OTHER_SESSION = "9" * 64
 JOB = "ab" * 10
 JOB2 = "cd" * 10
@@ -133,7 +144,7 @@ def registry(auth):
 
 
 @pytest.fixture
-def approval_setup(tmp_path, registry, context, problem):
+def approval_setup(tmp_path, registry):
     approvals = v2("hydrolitagent.library_service.approvals", "ApprovalStore")
     directory = tmp_path / "approvals"
     directory.mkdir()
@@ -142,7 +153,9 @@ def approval_setup(tmp_path, registry, context, problem):
     executor = registry.authenticate(GW_TOKEN, gateway_headers(message=ALT_MESSAGE))
     static = registry.authenticate(GW_TOKEN, ())
     pc = registry.authenticate(PC_TOKEN, ())
-    return store, approvals, directory, recorder, executor, static, pc
+    # 第二笔正向批准：全新的批准消息与确认值。
+    second = registry.authenticate(GW_TOKEN, gateway_headers(message=OTHER_MESSAGE))
+    return store, approvals, directory, recorder, executor, static, pc, second
 
 
 def caller_with(context, permissions, client_id="app", client_type="local"):
@@ -158,7 +171,7 @@ def approval_kwargs(**over):
         job=JOB,
         action="authorize_job",
         confirmation=CONFIRMATION,
-        preview_message=MESSAGE,
+        preview_message=PREVIEW_MESSAGE,
         created=CREATED,
         now=CREATED + 60,
     )
@@ -206,11 +219,52 @@ def test_registry_accepts_valid_records(auth):
     assert auth.Registry([base_records()[0]]) is not None
 
 
+def test_registry_accepts_minimal_read_only_gateway_record(auth, problem):
+    # 最小有效网关记录（缺省 permissions 仅 topics.read）依旧合法，
+    # 保证负向样例的拒绝只来自其各自改动的那一个条件。
+    minimal = [
+        {
+            "id": "gw-ro",
+            "type": "gateway",
+            "enabled": True,
+            "token_sha256": digest_of("2" * 64),
+            "subject_id": SUBJECT,
+            "gateway_sha256": digest_of(GATEWAY_TOKEN),
+        }
+    ]
+    assert auth.Registry(minimal) is not None
+    caller = auth.Registry(minimal).authenticate(
+        "2" * 64,
+        [
+            ("X-MyLibrary-Subject", SUBJECT),
+            ("X-MyLibrary-Session", SESSION),
+            ("X-MyLibrary-Message", MESSAGE),
+            ("X-MyLibrary-Gateway", GATEWAY_TOKEN),
+        ],
+    )
+    assert caller.permissions == frozenset({"topics.read"})
+    auth.require(caller, "list_topics", {"vault": "demo"})
+
+
 def test_registry_rejects_invalid_records_and_duplicate_credentials(auth, problem):
     pc, gw = base_records()
+    without_subject = {k: v for k, v in gw.items() if k != "subject_id"}
+    without_gateway = {k: v for k, v in gw.items() if k != "gateway_sha256"}
     variants = [
-        # 重复凭据与重复标识
+        # 重复凭据：token 摘要与另一记录相同（ID 不同）
         [pc, dict(gw, token_sha256=digest_of(PC_TOKEN))],
+        # 重复 ID：凭据不同但标识已存在
+        [pc, dict(pc, token_sha256=digest_of("2" * 64))],
+        # 网关凭据与其他记录的 token 摘要碰撞
+        [
+            pc,
+            dict(
+                gw,
+                token_sha256=digest_of("2" * 64),
+                gateway_sha256=digest_of(PC_TOKEN),
+            ),
+        ],
+        # 任意重复网关凭据
         base_records()
         + [
             dict(
@@ -220,7 +274,6 @@ def test_registry_rejects_invalid_records_and_duplicate_credentials(auth, proble
                 gateway_sha256=digest_of(GATEWAY_TOKEN),
             )
         ],
-        [pc, dict(pc, id="pc2")],
         # 摘要格式：64 位小写十六进制
         [dict(pc, token_sha256=digest_of(PC_TOKEN).upper())],
         [dict(pc, token_sha256="a" * 63)],
@@ -236,15 +289,10 @@ def test_registry_rejects_invalid_records_and_duplicate_credentials(auth, proble
         [dict(pc, permissions="topics.read")],
         [dict(pc, permissions=["topics.read", "vault.write"])],
         [dict(pc, permissions=["topics.read", 7])],
-        # gateway 专属字段缺失或不该出现在 local 上
-        [dict(gw, permissions=["topics.read"], subject_id=SUBJECT)],
-        [
-            dict(
-                gw,
-                permissions=["topics.read"],
-                gateway_sha256=digest_of(GATEWAY_TOKEN),
-            )
-        ],
+        # gateway 专属字段真的缺失（删除而非覆盖）
+        [without_subject],
+        [without_gateway],
+        # gateway 专属字段不得出现在 local 记录上
         [dict(pc, subject_id=SUBJECT)],
         [dict(pc, gateway_sha256=digest_of(GATEWAY_TOKEN))],
     ]
@@ -253,7 +301,9 @@ def test_registry_rejects_invalid_records_and_duplicate_credentials(auth, proble
             auth.Registry(records)
 
 
-def test_registry_authenticates_local_client_with_raw_token(registry, context, problem):
+def test_registry_authenticates_local_client_with_raw_token(
+    auth, registry, context, problem
+):
     caller = registry.authenticate(PC_TOKEN, ())
     assert isinstance(caller, context.Caller)
     assert caller.client_id == "pc" and caller.client_type == "local"
@@ -280,27 +330,36 @@ def test_registry_authenticates_gateway_with_trusted_headers(registry):
     assert caller.permissions == frozenset(
         {"topics.read", "notes.read", "archive.write", "worker.execute"}
     )
+    # 大小写不敏感的是单头查找；整组小写且无重复仍然通过。
     lowercase = [(name.lower(), value) for name, value in gateway_headers()]
     same = registry.authenticate(GW_TOKEN, lowercase)
     assert same.session_id == SESSION and same.message_id == MESSAGE
-    duplicated = [*gateway_headers(), ("X-MyLibrary-Message", MESSAGE)]
-    repeated = registry.authenticate(GW_TOKEN, duplicated)
-    assert repeated.message_id == MESSAGE
 
 
 def test_registry_rejects_conflicting_or_incomplete_gateway_headers(
     registry, problem
 ):
     cases = [
-        gateway_headers() + [("X-MyLibrary-Message", ALT_MESSAGE)],  # 同名冲突
+        # 同名冲突（值不同）
+        gateway_headers() + [("X-MyLibrary-Message", ALT_MESSAGE)],
+        # 同名同值重复也按重复拒绝
+        gateway_headers() + [("X-MyLibrary-Message", MESSAGE)],
+        # 大小写变体的重复（同值）
+        gateway_headers() + [("x-mylibrary-subject", SUBJECT)],
+        # 大小写变体的重复（值不同，即冲突）
+        gateway_headers() + [("X-MYLIBRARY-SESSION", OTHER_SESSION)],
+        # 缺失任一上下文头
         [h for h in gateway_headers() if h[0] != "X-MyLibrary-Message"],
         [h for h in gateway_headers() if h[0] != "X-MyLibrary-Gateway"],
         [h for h in gateway_headers() if h[0] != "X-MyLibrary-Subject"],
-        gateway_headers(subject="owner-1"),  # 与绑定的 subject_id 不符
+        # 假冒：与绑定的 subject_id 不符
+        gateway_headers(subject="owner-1"),
         gateway_headers(subject="z" * 64),
+        # 合成标识必须是 64 位小写十六进制
         gateway_headers(session="not-hex"),
         gateway_headers(message="f" * 63),
-        gateway_headers(gateway="2" * 64),  # 网关凭据不符
+        # 网关凭据不符
+        gateway_headers(gateway="2" * 64),
         gateway_headers(gateway=""),
     ]
     for headers in cases:
@@ -416,14 +475,13 @@ def test_require_rejects_unknown_tools_and_host_paths(auth, context, problem):
 # --------------------------------------------------------------- approvals
 @pytest.fixture
 def recorded(approval_setup):
-    store, _approvals, _directory, recorder, executor, static, pc = approval_setup
+    store, _approvals, _directory, recorder, *_rest = approval_setup
     store.record(recorder, **approval_kwargs())
-    return store, approval_setup
+    return approval_setup
 
 
 def test_approval_store_records_and_requires_gateway_confirmation(recorded, problem):
-    store, setup = recorded
-    _store, _approvals, directory, _recorder, executor, _static, _pc = setup
+    store, _approvals, directory, _recorder, executor, _static, _pc, _second = recorded
     # 执行请求来自原会话，消息号可以不同。
     store.require(executor, **approval_kwargs())
     # 同一条记录在组件重启后仍然可验证。
@@ -436,7 +494,9 @@ def test_approval_store_records_and_requires_gateway_confirmation(recorded, prob
 def test_approval_store_rejects_same_message_non_gateway_and_static_gateway(
     approval_setup, problem
 ):
-    store, _approvals, _directory, recorder, _executor, static, pc = approval_setup
+    store, _approvals, _directory, recorder, _executor, static, pc, _second = (
+        approval_setup
+    )
     # 确认事件必须是主人的另一条明确回复，同一消息不得自批准。
     with pytest.raises(problem):
         store.record(
@@ -449,7 +509,9 @@ def test_approval_store_rejects_same_message_non_gateway_and_static_gateway(
 
 
 def test_approval_store_enforces_one_hour_window(approval_setup, problem):
-    store, _approvals, _directory, recorder, executor, _static, _pc = approval_setup
+    store, _approvals, _directory, recorder, executor, _static, _pc, _second = (
+        approval_setup
+    )
     store.record(recorder, **approval_kwargs())
     store.require(executor, **approval_kwargs(now=CREATED + 3500))
     with pytest.raises(problem):
@@ -459,31 +521,48 @@ def test_approval_store_enforces_one_hour_window(approval_setup, problem):
 def test_approval_store_binds_scope_task_action_and_preview(
     approval_setup, context, problem
 ):
-    store, _approvals, _directory, recorder, executor, _static, pc = approval_setup
+    store, _approvals, _directory, recorder, executor, _static, pc, second = (
+        approval_setup
+    )
     store.record(recorder, **approval_kwargs())
+    # 每个负向样例只改一个条件；created 的变体同样落在有效时间窗内。
     for changed in (
         approval_kwargs(vault="other"),
         approval_kwargs(marker="other-id"),
         approval_kwargs(job=JOB2),
         approval_kwargs(action="commit_change"),
-        approval_kwargs(preview_message=ALT_MESSAGE),
+        approval_kwargs(preview_message=OTHER_PREVIEW),
         approval_kwargs(confirmation=OTHER_CONFIRMATION),
-        approval_kwargs(created=CREATED + 500),
+        approval_kwargs(created=CREATED + 500, now=CREATED + 560),
     ):
         with pytest.raises(problem):
             store.require(executor, **changed)
-    # 确认事件不能跨任务或跨阶段复用。
+    # 同一确认消息不能跨任务复用：第二次 store.record 自身必须抛 Problem。
+    with pytest.raises(problem):
+        store.record(recorder, **approval_kwargs(job=JOB2))
+    # 同一确认消息不能跨阶段复用。
+    with pytest.raises(problem):
+        store.record(recorder, **approval_kwargs(action="commit_change"))
+    # 全新的显式批准消息可以做正向第二笔，随后按其自身绑定通过校验。
     store.record(
-        recorder,
+        second,
         **approval_kwargs(
-            job=JOB2, action="commit_change", confirmation=OTHER_CONFIRMATION
+            job=JOB2,
+            confirmation=OTHER_CONFIRMATION,
+            preview_message=OTHER_PREVIEW,
         ),
     )
-    with pytest.raises(problem):
-        store.require(executor, **approval_kwargs(job=JOB2, action="authorize_job"))
-    with pytest.raises(problem):
-        store.require(executor, **approval_kwargs(job=JOB, action="commit_change"))
-    # 归属不同会话或客户端的执行请求不能使用该授权。
+    store.require(
+        executor,
+        **approval_kwargs(
+            job=JOB2,
+            confirmation=OTHER_CONFIRMATION,
+            preview_message=OTHER_PREVIEW,
+        ),
+    )
+    # 原任务的授权不受第二笔影响。
+    store.require(executor, **approval_kwargs())
+    # 归属隔离：同 client 不同 session、不同 client 同 subject/session。
     other_session = context.Caller(
         "gw",
         "gateway",
@@ -494,14 +573,54 @@ def test_approval_store_binds_scope_task_action_and_preview(
     )
     with pytest.raises(problem):
         store.require(other_session, **approval_kwargs())
+    other_client = context.Caller(
+        "gw2",
+        "gateway",
+        SUBJECT,
+        SESSION,
+        ALT_MESSAGE,
+        frozenset({"topics.read", "notes.read", "archive.write", "worker.execute"}),
+    )
+    with pytest.raises(problem):
+        store.require(other_client, **approval_kwargs())
     with pytest.raises(problem):
         store.require(pc, **approval_kwargs())
+
+
+def test_approval_store_refuses_gateway_without_required_permission(
+    auth, approval_setup, problem
+):
+    store, _approvals, _directory, _recorder, _executor, _static, _pc, _second = (
+        approval_setup
+    )
+    # 完整可信头、但只有只读权限的网关不能批准计算授权。
+    readonly = auth.Registry(
+        [
+            {
+                "id": "gw-ro",
+                "type": "gateway",
+                "enabled": True,
+                "token_sha256": digest_of("2" * 64),
+                "subject_id": SUBJECT,
+                "gateway_sha256": digest_of(GATEWAY_TOKEN),
+            }
+        ]
+    )
+    caller = readonly.authenticate(
+        "2" * 64,
+        gateway_headers(subject=SUBJECT, session=SESSION, message=MESSAGE),
+    )
+    assert caller.session_id == SESSION and caller.message_id == MESSAGE
+    with pytest.raises(problem):
+        store.record(caller, **approval_kwargs())
 
 
 def test_approval_store_validates_job_action_confirmation_formats(
     approval_setup, problem
 ):
-    store, _approvals, _directory, recorder, executor, _static, _pc = approval_setup
+    store, _approvals, _directory, recorder, executor, _static, _pc, _second = (
+        approval_setup
+    )
     for bad in (
         approval_kwargs(job="xyz"),
         approval_kwargs(job="ab" * 9),
