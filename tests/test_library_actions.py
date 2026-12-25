@@ -321,6 +321,15 @@ def test_archive_writer_reads_all_pages_of_its_redacted_preview_without_worker(l
             job=first["job"],
             offset=0,
         )
+    with pytest.raises(Problem):
+        call(
+            "read_preview",
+            "long-evidence-no-task-permission",
+            client_id="archive-writer",
+            permissions=frozenset({"topics.read"}),
+            job=first["job"],
+            offset=0,
+        )
 
 
 def test_only_link_does_not_rewrite_comments_or_duplicate(library):
