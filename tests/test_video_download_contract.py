@@ -141,7 +141,9 @@ class FakeYtDlp:
         return [c for c in self.calls if self._output(c) is not None]
 
     def __call__(self, args, *pargs, **kwargs):
-        argv = [str(x) for x in args] if isinstance(args, (list, tuple)) else [str(args)]
+        argv = (
+            [str(x) for x in args] if isinstance(args, (list, tuple)) else [str(args)]
+        )
         if not self._is_ytdlp(argv):
             return REAL_RUN(args, *pargs, **kwargs)
 
@@ -172,11 +174,23 @@ class FakeYtDlp:
         dest = self._output(argv)
         assert dest is not None, f"unexpected yt-dlp command: {argv}"
         make_clip(dest)
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            argv, 0, stdout=json.dumps(self.meta), stderr=""
+        )
 
 
 @pytest.fixture
 def ytdlp(monkeypatch):
+    monkeypatch.setattr(download, "youtube_runtime", lambda: "node")
+    monkeypatch.setattr(download, "ejs_version", lambda: "0.8.0")
+    monkeypatch.delenv("MYLIBRARY_YOUTUBE_COOKIES_FILE", raising=False)
+    monkeypatch.delenv("MYLIBRARY_YOUTUBE_PROXY", raising=False)
+
+    def trial(cmd, folder, config):
+        assert "--max-filesize" in cmd
+        return subprocess.run(cmd, check=False)
+
+    monkeypatch.setattr(download._media, "trial_download", trial)
     fake = types.ModuleType("yt_dlp")
     fake.__spec__ = importlib.machinery.ModuleSpec("yt_dlp", loader=None)
     monkeypatch.setitem(sys.modules, "yt_dlp", fake)
@@ -270,7 +284,11 @@ def test_prepare_rejects_bad_duration_before_download(tmp_path, ytdlp, duration)
     with pytest.raises(online.SourceError) as caught:
         download.prepare(work, KEY, max_seconds=online.MAX_DURATION)
 
-    assert safe_code(caught.value) == "UNSUPPORTED_DURATION"
+    assert safe_code(caught.value) == (
+        "UNSUPPORTED_DURATION"
+        if duration in (7201, 100000)
+        else "METADATA_DURATION_UNKNOWN"
+    )
     assert yt.download_calls == []
     assert not (work / "media.mp4").exists()
 
@@ -287,9 +305,7 @@ def test_prepare_rechecks_measured_duration_after_download(tmp_path, ytdlp):
     assert len(yt.download_calls) == 1
 
 
-def test_prepare_recovers_missing_duration_locally_and_strips_secrets(
-    tmp_path, ytdlp
-):
+def test_prepare_recovers_missing_duration_locally_and_strips_secrets(tmp_path, ytdlp):
     require_media_tools()
     meta = raw_meta()
     meta.pop("duration")
@@ -345,16 +361,14 @@ def test_prepare_rejects_invalid_cached_metadata(tmp_path, ytdlp, payload):
     (work / "meta.json").write_text(text, encoding="utf-8")
 
     with pytest.raises(online.SourceError) as caught:
-        download.prepare(work, KEY)
+        download.prepare(work, KEY, max_seconds=7200)
 
     safe_code(caught.value)
     assert yt.calls == []
     assert not (work / "media.mp4").exists()
 
 
-def test_cli_run_reuses_downloaded_media_and_stage_caches(
-    tmp_path, monkeypatch, ytdlp
-):
+def test_cli_run_reuses_downloaded_media_and_stage_caches(tmp_path, monkeypatch, ytdlp):
     require_media_tools()
     from hydrolitagent.literature.video_notes import __main__ as vn_cli
 
@@ -384,9 +398,7 @@ def test_cli_run_reuses_downloaded_media_and_stage_caches(
         ],
     }
     for name, data in caches.items():
-        (work / name).write_text(
-            json.dumps(data, ensure_ascii=False), encoding="utf-8"
-        )
+        (work / name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     jpeg = b"\xff\xd8\xff\xe0clireuse\xff\xd9"
     (work / "frames" / "f0002.jpg").write_bytes(jpeg)
     yt.calls.clear()

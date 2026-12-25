@@ -76,7 +76,8 @@ def page(work, result, offset):
     data = read_asset(work, "note.md")
     if _digest(data) != result["markdown"]:
         raise VideoError("INVALID_ARTIFACT")
-    text = data.decode("utf-8")
+    # Offsets refer to normalized Markdown characters on all platforms.
+    text = data.decode("utf-8").replace("\r\n", "\n")
     if offset > len(text):
         raise VideoError("INVALID_OFFSET")
     end = offset + PAGE
