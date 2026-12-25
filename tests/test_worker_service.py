@@ -270,13 +270,23 @@ def test_stale_clock_does_not_hide_stopped_runner(tmp_path):
     assert svc.health()["status"] == "offline"
 
 
-def test_standalone_runner_health_accepts_fresh_and_rejects_expired_heartbeat(
-    tmp_path, monkeypatch
-):
+def standalone_health_fixture(tmp_path, monkeypatch):
     from hydrolitagent.worker import service
+    from hydrolitagent.worker import pipeline
 
     monkeypatch.setattr(service, "JOBS", tmp_path)
-    monkeypatch.setattr(service, "validate_host", lambda: None)
+    calls = []
+    monkeypatch.setattr(pipeline, "assert_node", lambda: calls.append("node"))
+    monkeypatch.setattr(
+        service,
+        "validate_host",
+        lambda: pytest.fail("standalone health entered the Mini host validator"),
+    )
+    return service, calls
+
+
+def test_standalone_runner_health_accepts_fresh_heartbeat(tmp_path, monkeypatch):
+    service, calls = standalone_health_fixture(tmp_path, monkeypatch)
     heartbeat = tmp_path / "heartbeat.json"
     heartbeat.write_text(
         json.dumps(
@@ -290,9 +300,33 @@ def test_standalone_runner_health_accepts_fresh_and_rejects_expired_heartbeat(
         encoding="utf-8",
     )
     service.main("standalone-runner-health")
-    os.utime(heartbeat, (time.time() - 46, time.time() - 46))
+    assert calls == ["node"]
+
+
+@pytest.mark.parametrize("state", ["expired", "future", "missing"])
+def test_standalone_runner_health_rejects_expired_future_or_missing_heartbeat(
+    tmp_path, monkeypatch, state
+):
+    service, calls = standalone_health_fixture(tmp_path, monkeypatch)
+    heartbeat = tmp_path / "heartbeat.json"
+    if state != "missing":
+        heartbeat.write_text(
+            json.dumps(
+                {
+                    "status": "online",
+                    "version": "old-compatible-version",
+                    "video_configured": False,
+                    "endpoints_called": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        delta = 46 if state == "future" else -46
+        stamp = time.time() + delta
+        os.utime(heartbeat, (stamp, stamp))
     with pytest.raises(Problem, match="NODE_OFFLINE"):
         service.main("standalone-runner-health")
+    assert calls == ["node"]
 
 
 def test_worker_compose_uses_standalone_runner_health_without_smoke_or_mini_volume():

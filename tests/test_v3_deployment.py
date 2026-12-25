@@ -48,9 +48,76 @@ def test_host_parser_accepts_explicit_remote_worker_client_without_starting_comp
         ["up", "--publish", "--worker", "--worker-client", "/private/worker.json"]
     )
     assert config.worker_client == Path("/private/worker.json")
+    with pytest.raises(SystemExit):
+        host._parser().parse_args(
+            ["up", "--publish", "--worker-client", "/private/worker.json"]
+        )
 
 
-def test_remote_worker_client_overlay_binds_only_publisher_to_external_worker_network():
+def _require_worker_client_stack_keyword(host):
+    signature = inspect.signature(host.stack)
+    if "worker_client" not in signature.parameters:
+        pytest.fail("R2 RED: host.stack lacks the worker_client keyword")
+    assert list(signature.parameters)[:7] == [
+        "home", "action", "pc", "build", "publish", "worker", "multi_client"
+    ]
+    parameter = signature.parameters["worker_client"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY and parameter.default is None
+
+
+def test_stack_uses_remote_worker_overlay_and_passes_only_private_client_path(
+    tmp_path, monkeypatch
+):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home, monkeypatch, {"ok": True, "api_version": 1, "total": 2}
+    )
+    _require_worker_client_stack_keyword(host)
+    monkeypatch.setattr(host, "prepare_publisher", lambda _home, _cfg: None)
+    worker_client = tmp_path.resolve() / "worker-client.json"
+    worker_client.write_text(
+        json.dumps({"origin": "https://worker.example.org:8765", "token": "a" * 64}),
+        encoding="utf-8",
+    )
+    worker_client.chmod(0o600)
+
+    result = host.stack(
+        home, "check", False, False, True, None, worker_client=worker_client
+    )
+    assert result["total"] == 2
+    args, env = next((args, env) for args, env in calls if "run" in args)
+    assert any("compose.library-worker-remote.yml" in arg for arg in args)
+    assert env["LIBRARY_WORKER_CLIENT"] == str(worker_client)
+    assert "LIBRARY_WORKER_NETWORK" not in env
+    assert "a" * 64 not in str(args) + str(env)
+    assert "worker-mini" not in str(args)
+
+
+@pytest.mark.parametrize("config", ["missing", "http"])
+def test_stack_rejects_missing_or_non_https_remote_worker_client_before_compose(
+    tmp_path, monkeypatch, config
+):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home, monkeypatch, {"ok": True, "api_version": 1, "total": 2}
+    )
+    _require_worker_client_stack_keyword(host)
+    monkeypatch.setattr(host, "prepare_publisher", lambda _home, _cfg: None)
+    worker_client = tmp_path.resolve() / "worker-client.json"
+    if config == "http":
+        worker_client.write_text(
+            json.dumps({"origin": "http://worker.example.org:8765", "token": "a" * 64}),
+            encoding="utf-8",
+        )
+        worker_client.chmod(0o600)
+    with pytest.raises(Problem):
+        host.stack(
+            home, "check", False, False, True, None, worker_client=worker_client
+        )
+    assert calls == []
+
+
+def test_remote_worker_client_overlay_uses_a_project_owned_egress_network():
     cfg = compose("compose.library-worker-remote.yml")
     services = cfg["services"]
     assert set(services) == {"mylibrary", "publisher"}
@@ -58,14 +125,14 @@ def test_remote_worker_client_overlay_binds_only_publisher_to_external_worker_ne
     publisher = services["publisher"]
     assert api.get("environment", {}).get("MYLIBRARY_WORKER") == "1"
     assert "LIBRARY_WORKER_CLIENT" not in api.get("environment", {})
-    assert publisher["networks"] == ["worker"]
+    assert "worker_remote" in publisher["networks"]
     mounts = {mount["target"]: mount for mount in publisher["volumes"]}
     assert set(mounts) == {"/publish/worker.json"}
     assert mounts["/publish/worker.json"]["read_only"] is True
     assert mounts["/publish/worker.json"]["bind"]["create_host_path"] is False
-    assert cfg["networks"]["worker"]["external"] is True
-    assert cfg["networks"]["worker"]["name"] == "${LIBRARY_WORKER_NETWORK:?}"
-    assert "mylibrary-mini" not in str(cfg).lower()
+    assert cfg["networks"]["worker_remote"] == {}
+    assert "LIBRARY_WORKER_NETWORK" not in str(cfg)
+    assert "mylibrary-mini_access" not in str(cfg["networks"]).lower()
     assert all("ports" not in service for service in services.values())
     assert "worker" not in api.get("networks", [])
 
