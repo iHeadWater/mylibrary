@@ -66,6 +66,8 @@ def test_metadata_probe_is_simulation_only_and_pc_matches_shared_captions(
     tmp_path, capsys, monkeypatch
 ):
     calls = []
+    monkeypatch.setattr(download, "youtube_runtime", lambda: "node")
+    monkeypatch.setattr(download, "ejs_version", lambda: "0.8.0")
     monkeypatch.setattr(download, "_ytdlp", lambda: ["yt-dlp"])
     monkeypatch.setattr(
         download.subprocess,

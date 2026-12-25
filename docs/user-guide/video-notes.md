@@ -6,7 +6,7 @@
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。
 
-## 两种使用方式
+## 选择视频处理方式
 
 **本机 CLI（保留）**：在个人电脑或受管终端按本页后续章节直接生成并人工确认入库；生成不等于入库，适合本地批量或离线工作流。
 
@@ -21,6 +21,19 @@
 
 部署、独立审批、迁移与回退见[共享归档、Worker 与迁移切换](library-archive.md)；通用 MCP 契约与技能见[通用 MCP 接入](library-mcp.md)和 `integrations/mcp/skills/mylibrary-video/SKILL.md`。切换后手机工作流需等 MyOpenClaw 等宿主项目单独接入受信网关，本仓库不提供旧手机直连或热升级路径。
 
+## 只下载，或启动独立服务
+
+安装 FFmpeg（含 ffprobe）。YouTube 还需要 PATH 中有 Node.js 22+ 或 Deno 2.3+。仓库锁定的 `video-notes` 依赖包含 yt-dlp 及匹配的 EJS 组件。下面两条命令无需模型密钥或知识库，第一条仅检查本机，第二条实际下载媒体。
+
+```sh
+uv run --locked --extra video-notes hydrolitagent video setup --json
+uv run --locked --extra video-notes hydrolitagent video download "https://youtu.be/X4SyCMN4P8Y" --json
+```
+
+`download` 默认最高 720p，支持 `--max-height` 和 `--work-dir`。返回 `media.mp4` 的位置和经 ffprobe 核实的元数据。之后用原链接执行 `video run` 复用缓存。如果指定过工作目录，两条命令都传入相同的 `--work-dir`。运行完整笔记前确认可向已配置的模型发送相应数据。导入是单独操作。
+
+需要给 AI 调用或容器化运行时，参见[独立视频服务](video-service.md)。
+
 ## YouTube 链接和字幕
 
 本机 CLI 和共享服务 Worker 将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面本机 `fetch` 命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
@@ -30,7 +43,7 @@ uv run --locked --extra video-notes python -m hydrolitagent.literature.video_not
 uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
 ```
 
-`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题；也可按服务边界在预览中明确只保存链接。确认归档前可以同时预览新主题。
+`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题，也可在归档预览中选择只保存链接。确认归档前可以同时预览新主题。完整图文模式可在获得媒体后进行语音转写。
 
 共享服务 Worker 也会复用同一套图文笔记和快读卡生成程序；是否允许云端转写/画面理解由 Worker 配置与独立计算批准决定。下文的完整 `run` 流程在**本机 PC** 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免重复建档。
 
@@ -148,4 +161,4 @@ uv run --extra video-notes python -m hydrolitagent.literature.video_notes migrat
 - **纯音频文件暂不支持**：没有视频轨的文件会直接报错（配图排版依赖画面）。
 - 付费/登录内容、地区限制由 `yt-dlp` 决定，失败时先看它的报错。
 - 模型输出始终是机器生成，入库前必须人工过一遍。
-- 共享服务 Worker 的资源限额、任务盘和迁移边界见[共享归档、Worker 与迁移切换](library-archive.md#worker-deployment)；本地 CLI 不访问云端凭据或真实库。
+- 共享服务 Worker 的资源限额、任务盘和迁移边界见[共享归档、Worker 与迁移切换](library-archive.md#worker-deployment)。

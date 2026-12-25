@@ -1,0 +1,9 @@
+**
+!hydrolitagent/__init__.py
+!hydrolitagent/_config.py
+!hydrolitagent/literature/__init__.py
+!hydrolitagent/literature/_paths.py
+!hydrolitagent/literature/video_notes/*.py
+!hydrolitagent/literature/video_notes/assets/style.md
+!hydrolitagent/video_service/*.py
+**/.env*
