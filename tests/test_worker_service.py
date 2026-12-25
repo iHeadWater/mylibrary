@@ -337,6 +337,27 @@ def test_worker_compose_uses_standalone_runner_health_without_smoke_or_mini_volu
     assert "MINI_VOLUME_ID" not in str(runner)
 
 
+def test_linux_worker_guide_waits_for_start_before_manual_health_check():
+    lines = (ROOT / "scripts/worker.md").read_text(encoding="utf-8").splitlines()
+    up_index = next(
+        index
+        for index, line in enumerate(lines)
+        if "docker compose -f docker/compose.worker.yml up" in line
+    )
+    health_index = next(
+        index
+        for index, line in enumerate(lines)
+        if "docker compose -f docker/compose.worker.yml exec -T runner python -m "
+        "hydrolitagent.worker.service standalone-runner-health" in line
+    )
+    up_args = lines[up_index].split()
+    assert "--wait" in up_args
+    assert "--wait-timeout" in up_args
+    timeout = int(up_args[up_args.index("--wait-timeout") + 1])
+    assert 30 <= timeout <= 300
+    assert up_index < health_index
+
+
 @pytest.mark.parametrize(
     "mode,error", [("true", "SMOKE_ONLY"), ("false", "NODE_VIDEO_UNAVAILABLE")]
 )

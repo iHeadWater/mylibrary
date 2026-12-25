@@ -332,6 +332,205 @@ def test_archive_writer_reads_all_pages_of_its_redacted_preview_without_worker(l
         )
 
 
+def test_ipv6_web_preview_pages_use_the_full_redacted_character_offsets(
+    library, tmp_path
+):
+    call = library
+    archive_only = frozenset({"archive.write"})
+    payload = {
+        "schema_version": 1,
+        "source": {
+            "url": "https://[::1]/item?id=private",
+            "title": "IPv6 source",
+            "coverage": "full",
+            "passages": [{"id": "p1", "text": "Synthetic cited evidence."}],
+        },
+        "note": {"summary": "A validated conclusion.", "citations": ["p1"]},
+    }
+    prefix_steps = ["A" * 400 for _ in range(11)]
+    initial_steps = [*prefix_steps, "B", "C", "D"]
+    new_topic = {
+        "slug": "ipv6-page-boundary",
+        "title": "IPv6 Page Boundary",
+        "goal": "Check the rendered preview boundary",
+        "steps": initial_steps,
+    }
+
+    from hydrolitagent.archive.content import stage_web
+
+    def staged_route(name, spec):
+        staging = tmp_path / name
+        staging.mkdir()
+        plan = stage_web(
+            call.engine.drive,
+            staging,
+            {"web_note": payload, "new_topic": spec},
+        )
+        return plan["route"]
+
+    initial_route = staged_route("initial-stage", new_topic)
+    target_url_start = 5488
+    initial_url_start = initial_route.index("https://[::1]/item")
+    extra = target_url_start - initial_url_start
+    assert 0 <= extra <= 3 * 399
+    lengths = [1, 1, 1]
+    for index in range(len(lengths)):
+        amount = min(extra, 399)
+        lengths[index] += amount
+        extra -= amount
+    assert extra == 0
+    new_topic = {
+        **new_topic,
+        "steps": [*prefix_steps, *(letter * size for letter, size in zip("BCD", lengths))],
+    }
+    planned_route = staged_route("boundary-stage", new_topic)
+    url_start = planned_route.index("https://[::1]/item")
+    assert url_start == target_url_start
+    assert url_start + 8 < 5500 <= url_start + 13  # Cut before the IPv6 closing bracket.
+
+    first = call(
+        "preview_change",
+        "ipv6-boundary-preview",
+        client_id="archive-ipv6",
+        permissions=archive_only,
+        web_note=payload,
+        new_topic=new_topic,
+    )
+    owner = call.caller(
+        "ipv6-boundary-preview",
+        client_id="archive-ipv6",
+        permissions=archive_only,
+    )
+    task = call.engine.load(
+        first["job"], owner.scope(call.lib.vault, call.lib.marker)
+    )
+    from hydrolitagent.archive.query import redact
+
+    expected = redact(task["route"])
+    assert task["route"] == planned_route
+    assert first["next"] == 5500
+    assert len(first["markdown"]) == 5500
+    second = call(
+        "read_preview",
+        "ipv6-boundary-page-2",
+        client_id="archive-ipv6",
+        permissions=archive_only,
+        job=first["job"],
+        offset=first["next"],
+    )
+    assert second["next"] is None
+    assert first["markdown"] + second["markdown"] == expected
+    assert "https://[::1]/item" in expected
+    assert "[链接]" not in first["markdown"] + second["markdown"]
+    assert "id=private" not in first["markdown"] + second["markdown"]
+
+
+def test_worker_preview_paginates_only_after_full_document_redaction(library, monkeypatch):
+    from hydrolitagent.worker import client as worker_client
+    from hydrolitagent.worker import contract as worker_contract
+
+    call = library
+    raw_note = (
+        "A" * 5480
+        + "https://user:private@example.org/item?token=SECRET"
+        + "B" * 200
+    )
+    assert raw_note.index("https://") < 5500 < raw_note.index("token=SECRET")
+    note_bytes = raw_note.encode("utf-8")
+    transcript_bytes = b'{"segments":[]}'
+    frame_bytes = b"synthetic-frame"
+
+    def file_row(name, data):
+        return {
+            "name": name,
+            "bytes": len(data),
+            "sha256": worker_contract.fingerprint(data),
+            "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
+        }
+
+    job = "a" * 20
+    remote_id = "youtube-X4SyCMN4P8Y"
+    manifest = {
+        "version": worker_contract.VERSION,
+        "id": remote_id,
+        "kind": "video",
+        "title": "Synthetic Worker preview",
+        "files": [
+            file_row("note.md", note_bytes),
+            file_row("transcript.json", transcript_bytes),
+            file_row("f0001.jpg", frame_bytes),
+        ],
+        "timeline": [{"second": 1, "title": "Opening"}],
+    }
+
+    class SyntheticWorker:
+        origin = "https://worker.example.org:8765"
+
+        def call(self, action, _data=None):
+            if action == "manifest":
+                return manifest
+            if action == "reader":
+                return {"code": "reader-code", "expires_in": 1800}
+            pytest.fail(f"unexpected synthetic Worker action {action}")
+
+        def asset(self, index):
+            assert index == 0
+            return note_bytes
+
+    remote = SyntheticWorker()
+    monkeypatch.setattr(
+        worker_client,
+        "connection",
+        lambda _state, _job, _task: remote,
+    )
+    owner = call.caller(
+        "worker-preview-owner",
+        client_type="gateway",
+        client_id="worker-reader",
+        permissions=frozenset({"worker.execute"}),
+    )
+    scope = owner.scope(call.lib.vault, call.lib.marker)
+    archive_state = importlib.import_module("hydrolitagent.archive.state")
+    archive_state.save(
+        call.engine.path(job),
+        {
+            "scope": scope,
+            "remote": {"kind": "video", "id": remote_id},
+            "origin": remote.origin,
+            "granted": "synthetic-consent",
+            "required": ["worker.execute"],
+        },
+    )
+
+    from hydrolitagent.archive.query import redact
+
+    expected = redact(raw_note)
+    first = call(
+        "read_preview",
+        "worker-preview-page-1",
+        client_type="gateway",
+        client_id="worker-reader",
+        permissions=frozenset({"worker.execute"}),
+        job=job,
+        offset=0,
+    )
+    assert first["next"] == len(first["markdown"]) == 5500
+    second = call(
+        "read_preview",
+        "worker-preview-page-2",
+        client_type="gateway",
+        client_id="worker-reader",
+        permissions=frozenset({"worker.execute"}),
+        job=job,
+        offset=first["next"],
+    )
+    assert second["next"] is None
+    pages = first["markdown"] + second["markdown"]
+    assert pages == expected
+    assert "https://example.org/item" in pages
+    assert "user:private" not in pages and "token=SECRET" not in pages
+
+
 def test_only_link_does_not_rewrite_comments_or_duplicate(library):
     call = library
     draft = call("preview_change", topic="river", link=LINK)
