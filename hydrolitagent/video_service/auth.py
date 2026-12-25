@@ -31,6 +31,16 @@ def unique_object(pairs):
 
 def _private(path: Path, info) -> bool:
     if os.name != "nt":
+        # Docker Desktop projects Windows ACLs as 0777. Only trust the explicit
+        # read-only single-file secret mount, never a permissive host directory.
+        if (
+            path == Path("/run/secrets/video-clients.json")
+            and info.st_uid == 0
+            and stat.S_IMODE(info.st_mode) == 0o777
+            and path.is_mount()
+            and os.statvfs(path).f_flag & os.ST_RDONLY
+        ):
+            return True
         return info.st_uid in (0, os.getuid()) and not info.st_mode & 0o077
 
     # Windows st_mode does not reflect access granted to other users.

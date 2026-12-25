@@ -24,4 +24,3 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
 6. 在用户看到草稿之后单独确认目标库、主题和入库范围。视频服务不写库。获批后使用已有导入和主题命令，完成后回查。未经确认保留私有草稿。
 
 接口映射、容器部署和错误码见 [视频服务使用指南](../../docs/user-guide/video-service.md)。
-

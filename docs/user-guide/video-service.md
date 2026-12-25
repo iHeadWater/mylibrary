@@ -102,4 +102,3 @@ docker compose -f docker/compose.video.yml down
 | DOWNLOAD_TIMEOUT / DOWNLOAD_SIZE_EXCEEDED | 本机未知时长试下载上限 30 分钟、2 GiB、720p，并保留 1 GiB 剩余空间 |
 | MEDIA_INVALID | 保留原件，检查音视频轨、文件完整性和对应 meta.json，必要时换空目录重新下载 |
 | INVALID_AUTH_CONFIG | 核对配置路径、文件权限、令牌唯一性和客户端名。local 保留给 stdio |
-
