@@ -4,9 +4,10 @@ import re
 
 from mcp import types
 
-from scripts.hermes_video_preflight import Problem
+from hydrolitagent.common import Problem
 
 ID = "^[a-f0-9]{20}$"
+REQUEST_ID = "^[a-zA-Z0-9_-]{1,96}$"
 TEXT = {"type": "string", "minLength": 1}
 JOB = {"type": "string", "pattern": ID}
 
@@ -25,7 +26,7 @@ FIELDS = {
     "offset": {"type": "integer", "minimum": 0},
     "request_id": {
         "type": "string",
-        "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+        "pattern": REQUEST_ID,
         "description": "每个新请求用不同的 ID。重发使用原 ID。",
     },
     "new_topic": obj(
@@ -36,6 +37,11 @@ FIELDS = {
     "url": TEXT,
     "video_id": TEXT,
     "brief": obj(paper={"type": "object"}, body=TEXT),
+    "web_note": obj(
+        schema_version={"const": 1},
+        source={"type": "object"},
+        note={"type": "object"},
+    ),
 }
 # Description, mandatory fields and optional fields. The service checks combinations.
 OPERATIONS = {
@@ -46,9 +52,11 @@ OPERATIONS = {
     ),
     "check_worker": ("检查隔离 Worker 心跳与视频配置，不调用付费模型。", (), ()),
     "preview_change": (
-        "预览新建主题、添加链接或附件、提交 Worker 成果。选 topic 或 new_topic，视频另附 note。快读卡只需 job。",
+        "预览新建主题、添加链接、附件或网页笔记，或归档 Worker 成果。通常选 topic 或 new_topic，视频另附 note。快读卡只需 job。",
         (),
-        ("topic", "new_topic", "link", "attachment", "job", "note", "video_id", "url"),
+        (
+            "topic", "new_topic", "link", "attachment", "job", "note", "video_id", "url", "web_note",
+        ),
     ),
     "commit_change": (
         "仅在用户独立批准本次预览后发布。中断可用原参数继续。",
@@ -82,11 +90,15 @@ OPERATIONS = {
     "release_job": ("仅在已归档回执提示清理失败时释放 Worker 保留标志。", ("job",), ()),
 }
 CREATE = {"submit_job", "preview_change"}
+WORKER_TOOLS = {
+    "check_worker", "submit_job", "authorize_job", "read_preview", "read_image", "release_job",
+}
 
 
-def definitions(vault):
-    for name, (description, required, optional) in OPERATIONS.items():
-        if name in CREATE:
+def definitions(vault, names, *, local):
+    for name in names:
+        description, required, optional = OPERATIONS[name]
+        if local and name in CREATE:
             required = (*required, "request_id")
         props = {k: FIELDS[k] for k in required + optional}
         yield types.Tool(
@@ -109,14 +121,16 @@ def definitions(vault):
         )
 
 
-def validate(name, args, *, pc):
+def valid_request_id(value):
+    return isinstance(value, str) and re.fullmatch(REQUEST_ID, value) is not None
+
+
+def validate(name, args, *, local):
     _, required, optional = OPERATIONS[name]
     message = None
-    if pc and name in CREATE:
+    if local and name in CREATE:
         message = args.pop("request_id", None)
-        if not isinstance(message, str) or not re.fullmatch(
-            FIELDS["request_id"]["pattern"], message
-        ):
+        if not valid_request_id(message):
             raise Problem("INVALID_REQUEST")
     if not set(required) <= args.keys() or args.keys() - {
         "vault",
@@ -125,3 +139,23 @@ def validate(name, args, *, pc):
     }:
         raise Problem("INVALID_REQUEST")
     return message
+
+
+def strip_ready_pdf_path(args):
+    """Project a desktop paper_input record before it crosses the API boundary."""
+    brief = args.get("brief")
+    paper = brief.get("paper") if isinstance(brief, dict) else None
+    if (
+        not isinstance(paper, dict)
+        or paper.get("status") != "READY"
+        or paper.get("operation") != "paper_input"
+        or type(paper.get("schema_version")) is not int
+        or paper["schema_version"] != 1
+        or paper.get("ok") is not True
+    ):
+        return args
+    pdf = paper.get("pdf")
+    if not isinstance(pdf, dict) or not isinstance(pdf.get("local_path"), str):
+        return args
+    public_pdf = {key: value for key, value in pdf.items() if key != "local_path"}
+    return {**args, "brief": {**brief, "paper": {**paper, "pdf": public_pdf}}}
