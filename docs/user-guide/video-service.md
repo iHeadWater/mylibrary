@@ -4,7 +4,7 @@
 
 ## 本机启动
 
-在仓库根目录运行。使用 Python 3.12 到 3.14、ffmpeg、ffprobe 和 Node.js 22+ 或 Deno 2.3+。下载不要求模型配置。完整笔记需要 DeepSeek 文本处理，云端转写和视觉处理使用与[视频笔记](video-notes.md)相同的配置。
+在仓库根目录运行。使用 Python 3.12 到 3.14、ffmpeg、ffprobe 和 Node.js 22+ 或 Deno 2.3+。下载不要求模型配置。服务生成完整笔记需要 DeepSeek 文本处理和百炼云端转写、视觉处理。配置方法见[视频笔记](video-notes.md)。即使本机安装了 Whisper，服务任务也不会回退到本地转写。直接执行 `video run` 时仍可按需选择 `--cloud` 模式。
 
 ```sh
 uv run --locked --extra video-notes hydrolitagent video setup --json
@@ -101,4 +101,5 @@ docker compose -f docker/compose.video.yml down
 | COOKIES_INVALID / PROXY_UNAVAILABLE | 检查本机配置是否可用，勿将凭据贴入日志或会话 |
 | DOWNLOAD_TIMEOUT / DOWNLOAD_SIZE_EXCEEDED | 本机未知时长试下载上限 30 分钟、2 GiB、720p，并保留 1 GiB 剩余空间 |
 | MEDIA_INVALID | 保留原件，检查音视频轨、文件完整性和对应 meta.json，必要时换空目录重新下载 |
+| CLOUD_UNAVAILABLE / CLOUD_FALLBACK_BLOCKED | 核对 Worker 的百炼配置、端点和权限。服务不会自行切换模型，重新计算需再次批准 |
 | INVALID_AUTH_CONFIG | 核对配置路径、文件权限、令牌唯一性和客户端名。local 保留给 stdio |

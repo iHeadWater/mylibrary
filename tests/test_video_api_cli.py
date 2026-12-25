@@ -70,6 +70,7 @@ def test_local_confirmation_only_from_tty(monkeypatch, capsys, status):
         "source": "BV1REx46NEc4",
         "url": "https://example.invalid",
         "may_incur_cost": True,
+        "max_seconds": 7200,
         "confirmation": "fresh-abc123",
     }
     jobs.approve.return_value = {"approved": True}
@@ -87,7 +88,14 @@ def test_local_confirmation_only_from_tty(monkeypatch, capsys, status):
     display = capsys.readouterr().err
     assert all(
         field in display
-        for field in ("first", "BV1REx46NEc4", "may_incur_cost", "fresh-abc123")
+        for field in (
+            "first",
+            "BV1REx46NEc4",
+            "may_incur_cost",
+            "max_seconds",
+            "7200",
+            "fresh-abc123",
+        )
     )
     monkeypatch.setattr("builtins.input", lambda: "abc123")
     assert cli.main(argv) == 0

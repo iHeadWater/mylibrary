@@ -2,10 +2,8 @@
 
 import argparse
 import json
-import os
 import secrets
 import sys
-from pathlib import Path
 
 from hydrolitagent.literature.video_notes import download, online
 
@@ -63,9 +61,6 @@ def _jobs():
     from .contract import state_root
     from .jobs import VideoJobs
 
-    os.environ.setdefault(
-        "MYLIBRARY_VIDEO_STATE", str(Path.home() / ".mylibrary" / "video")
-    )
     return VideoJobs(state_root())
 
 
@@ -101,7 +96,14 @@ def _approve(jobs, client, job):
         return error("CONSENT_NOT_REQUIRED")
     summary = {
         key: data[key]
-        for key in ("source", "url", "job", "may_incur_cost", "confirmation")
+        for key in (
+            "source",
+            "url",
+            "job",
+            "may_incur_cost",
+            "max_seconds",
+            "confirmation",
+        )
     }
     summary.update(client=client, status=data["status"], attempt=data.get("attempt", 1))
     print(json.dumps(summary, ensure_ascii=True, indent=2), file=sys.stderr)
