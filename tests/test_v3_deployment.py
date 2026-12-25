@@ -90,6 +90,11 @@ def _fake_host_stack(home, monkeypatch, response):
             path.chmod(0o700)
         elif path.is_file():
             path.chmod(0o600)
+    home_info = home.lstat()
+    assert not home.is_symlink() and home.resolve(strict=True) == home
+    if os.name == "posix":
+        assert home_info.st_mode & 0o077 == 0
+        assert home_info.st_uid == os.getuid()
     mini = SimpleNamespace(
         PROJECT="mylibrary-mini",
         compose_env=lambda _home, smoke: {"LIBRARY_PROBE_ID": "untrusted-env"},
