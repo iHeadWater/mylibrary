@@ -99,6 +99,46 @@ def active_worker_task(home):
     return worker_home, service, key
 
 
+def drained_worker_home(tmp_path, monkeypatch=None, *, heartbeat=True):
+    from hydrolitagent.worker import runner
+    from hydrolitagent.worker.node import Service
+
+    worker_home = tmp_path.resolve() / "mylibrary-mini"
+    jobs = worker_home / "disk/jobs"
+    jobs.mkdir(parents=True, mode=0o700)
+    volume = "a" * 32
+    for path, content in (
+        (worker_home / "volume-id", volume),
+        (jobs / ".volume", volume),
+    ):
+        path.write_text(content, encoding="ascii")
+        path.chmod(0o600)
+    for directory in (worker_home, worker_home / "disk", jobs):
+        directory.chmod(0o700)
+    service = Service(jobs.resolve(), "b" * 64)
+    (jobs / "jobs.sqlite").chmod(0o600)
+    lock = jobs / "runner.lock"
+    if heartbeat:
+        lock.touch(mode=0o600)
+        def offline_preflight():
+            raise Problem("MODEL_NOT_CONFIGURED")
+
+        if monkeypatch is not None:
+            monkeypatch.setattr(runner.pipeline, "preflight", offline_preflight)
+        runner.heartbeat(service, force=True)
+        path = jobs / "heartbeat.json"
+        data = json.loads(path.read_bytes())
+        data["version"] = "3d791f3.1"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        path.chmod(0o600)
+        os.utime(path, (1, 1))  # Migration accepts a stopped worker's stale heartbeat.
+    with sqlite3.connect(jobs / "jobs.sqlite") as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone() == (0,)
+    if lock.exists():
+        assert lock.read_bytes() == b""
+    return worker_home, service
+
+
 def invoke(host, monkeypatch, home, *args):
     monkeypatch.setattr(host, "HOME", home)
     monkeypatch.setattr(sys, "argv", ["library_service", *args])
@@ -662,6 +702,126 @@ def test_real_v1_layout_dry_run_is_read_only_and_migration_preserves_pc_token(tm
     assert any(path.read_bytes() == completed_bytes for path in archived)
 
 
+def test_completed_v1_receipt_with_empty_marker_previews_archives_and_rolls_back(
+    tmp_path,
+):
+    host = module("scripts.library_service", "migrate", "rollback")
+    home, completed_job = old_v1_home(tmp_path)
+    task_path = home / "journal/state" / f"{completed_job}.json"
+    task = json.loads(task_path.read_bytes())
+    assert "result" in task and "writes" not in task
+    original_task = task_path.read_bytes()
+    marker = task_path.with_suffix(".started")
+    marker.touch(mode=0o600)
+    before = {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    }
+
+    dry = host.migrate(home, dry_run=True)
+    assert dry["ok"] is True and dry["dry_run"] is True
+    assert marker.is_file() and marker.read_bytes() == b""
+    assert {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    } == before
+
+    host.migrate(home)
+    archived_marker = home / "archive/v1/journal/state" / marker.name
+    assert archived_marker.is_file() and archived_marker.read_bytes() == b""
+    rollback_dry = host.rollback(home, dry_run=True)
+    assert rollback_dry["ok"] is True and rollback_dry["dry_run"] is True
+    assert archived_marker.is_file() and archived_marker.read_bytes() == b""
+    assert host.rollback(home)["status"] == "rolled_back"
+    restored_marker = home / "journal/state" / marker.name
+    assert restored_marker.is_file() and restored_marker.read_bytes() == b""
+    assert (home / "journal/state" / f"{completed_job}.json").read_bytes() == original_task
+
+
+@pytest.mark.parametrize("marker_state", ["orphan-empty", "nonempty"])
+def test_orphan_or_nonempty_started_marker_still_blocks_migration(tmp_path, marker_state):
+    host = module("scripts.library_service", "migrate")
+    home, completed_job = old_v1_home(tmp_path)
+    job = "9" * 20 if marker_state == "orphan-empty" else completed_job
+    marker = home / "journal/state" / f"{job}.started"
+    marker.write_bytes(b"active" if marker_state == "nonempty" else b"")
+    marker.chmod(0o600)
+    before = {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    }
+    with pytest.raises(Problem):
+        host.migrate(home)
+    assert {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    } == before
+
+
+def test_completed_v2_publish_receipt_with_empty_marker_rolls_back(tmp_path):
+    if not shutil.which("rclone"):
+        pytest.skip("local-only V2 receipt fixture requires rclone")
+    host = module("scripts.library_service", "migrate", "rollback")
+    home, _completed_v1 = old_v1_home(tmp_path)
+    host.migrate(home)
+
+    from hydrolitagent.library_service.actions import Actions
+    from hydrolitagent.library_service.catalog import Library
+    from hydrolitagent.library_service.context import Caller
+
+    server = json.loads((home / "server/settings.json").read_bytes())
+    library = Library.local(home / "sample", "sample", server["marker"])
+    engine = Actions(library, home / "journal/state")
+    permissions = frozenset({"archive.write"})
+    preview_caller = Caller(
+        "desktop", "local", None, "r2-session", "r2-preview", permissions
+    )
+    preview = engine.execute(
+        preview_caller,
+        "preview_change",
+        {
+            "vault": "sample",
+            "topic": "river",
+            "link": {"url": "https://example.org/r2-completed"},
+        },
+    )
+    engine.approve(preview["job"], preview["confirmation"])
+    commit_caller = Caller(
+        "desktop", "local", None, "r2-session", "r2-commit", permissions
+    )
+    result = engine.execute(
+        commit_caller,
+        "commit_change",
+        {
+            "vault": "sample",
+            "job": preview["job"],
+            "confirmation": preview["confirmation"],
+        },
+    )
+    assert result["status"] == "saved" and len(result["publish_version"]) == 64
+    task_path = engine.path(preview["job"])
+    task = json.loads(task_path.read_bytes())
+    assert "writes" not in task and len(task["result"]["publish_version"]) == 64
+    marker = task_path.with_suffix(".started")
+    marker.touch(mode=0o600)
+
+    dry = host.rollback(home, dry_run=True)
+    assert dry["ok"] is True and dry["dry_run"] is True
+    assert marker.is_file() and marker.read_bytes() == b""
+    assert host.rollback(home)["status"] == "rolled_back"
+    archived_marker = home / "archive/v2/journal/state" / marker.name
+    assert archived_marker.is_file() and archived_marker.read_bytes() == b""
+    archived_receipt = json.loads(
+        (home / "archive/v2/journal/state" / task_path.name).read_bytes()
+    )
+    assert "writes" not in archived_receipt
+    assert len(archived_receipt["result"]["publish_version"]) == 64
+
+
 def test_v1_old_phone_token_cannot_authenticate_after_migration(tmp_path):
     host = module("scripts.library_service", "migrate")
     settings = module("hydrolitagent.library_service.settings", "load_registry")
@@ -787,100 +947,50 @@ def test_worker_drain_check_rejects_real_active_synthetic_job_without_docker(tmp
     assert service.call(job, "f" * 64, "status")["status"] == "running"
 
 
-def test_worker_drain_accepts_clean_database_and_valid_old_heartbeat(tmp_path, monkeypatch):
+def test_worker_drain_accepts_empty_database_without_heartbeat(tmp_path):
     from scripts.library_migration import check_worker_drained
-    from hydrolitagent.worker import runner
-
-    worker_home = tmp_path.resolve() / "mylibrary-mini"
-    jobs = worker_home / "disk/jobs"
-    jobs.mkdir(parents=True, mode=0o700)
-    volume = "a" * 32
-    for path, content in (
-        (worker_home / "volume-id", volume),
-        (jobs / ".volume", volume),
-    ):
-        path.write_text(content, encoding="ascii")
-        path.chmod(0o600)
-    for directory in (worker_home, worker_home / "disk", jobs):
-        directory.chmod(0o700)
-
-    from hydrolitagent.worker.node import Service
-
-    service = Service(jobs.resolve(), "b" * 64)
-    assert (jobs / "jobs.sqlite").is_file()
-    (jobs / "jobs.sqlite").chmod(0o600)
-    lock = worker_home / "runner.lock"
-    lock.touch(mode=0o600)
-
-    def offline_preflight():
-        raise Problem("MODEL_NOT_CONFIGURED")
-
-    monkeypatch.setattr(runner.pipeline, "preflight", offline_preflight)
-    runner.heartbeat(service, force=True)
-    heartbeat = json.loads((jobs / "heartbeat.json").read_bytes())
-    heartbeat["version"] = "3d791f3.1"
-    (jobs / "heartbeat.json").write_text(json.dumps(heartbeat), encoding="utf-8")
-    (jobs / "heartbeat.json").chmod(0o600)
-    assert lock.read_bytes() == b""
-    with sqlite3.connect(jobs / "jobs.sqlite") as db:
-        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone() == (0,)
+    worker_home, _service = drained_worker_home(tmp_path, heartbeat=False)
     check_worker_drained(worker_home)
 
 
-@pytest.mark.parametrize("damage", ["missing", "malformed", "stale"])
-def test_worker_drain_rejects_missing_or_invalid_heartbeat(tmp_path, damage):
+def test_worker_drain_accepts_stale_heartbeat_from_stopped_worker(tmp_path, monkeypatch):
     from scripts.library_migration import check_worker_drained
 
-    worker_home = tmp_path.resolve() / "mylibrary-mini"
-    jobs = worker_home / "disk/jobs"
-    jobs.mkdir(parents=True, mode=0o700)
-    volume = "a" * 32
-    for path, content in (
-        (worker_home / "volume-id", volume),
-        (jobs / ".volume", volume),
-    ):
-        path.write_text(content, encoding="ascii")
-        path.chmod(0o600)
-    from hydrolitagent.worker.node import Service
+    worker_home, _service = drained_worker_home(tmp_path, monkeypatch)
+    check_worker_drained(worker_home)
 
-    Service(jobs.resolve(), "b" * 64)
-    (jobs / "jobs.sqlite").chmod(0o600)
-    for directory in (worker_home, worker_home / "disk", jobs):
-        directory.chmod(0o700)
-    heartbeat = jobs / "heartbeat.json"
-    if damage == "malformed":
-        heartbeat.write_text("not json", encoding="ascii")
-        heartbeat.chmod(0o600)
-    elif damage == "stale":
-        heartbeat.write_text(
-            json.dumps(
-                {
-                    "status": "online",
-                    "version": "old",
-                    "video_configured": False,
-                    "reason": "MODEL_NOT_CONFIGURED",
-                    "endpoints_called": False,
-                }
-            ),
-            encoding="utf-8",
-        )
-        heartbeat.chmod(0o600)
-        os.utime(heartbeat, (1, 1))
+
+@pytest.mark.parametrize("damage", ["malformed_heartbeat", "nonempty_lock", "unknown_file"])
+def test_worker_drain_rejects_damaged_or_unknown_metadata(tmp_path, damage):
+    from scripts.library_migration import check_worker_drained
+
+    worker_home, _service = drained_worker_home(tmp_path, heartbeat=False)
+    jobs = worker_home / "disk/jobs"
+    if damage == "malformed_heartbeat":
+        path = jobs / "heartbeat.json"
+        path.write_text("not json", encoding="ascii")
+        path.chmod(0o600)
+    elif damage == "nonempty_lock":
+        path = jobs / "runner.lock"
+        path.write_text("unrecognized lock data", encoding="ascii")
+        path.chmod(0o600)
+    else:
+        path = jobs / "unexpected.txt"
+        path.write_text("synthetic unknown file", encoding="ascii")
+        path.chmod(0o600)
     with pytest.raises(Problem):
         check_worker_drained(worker_home)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX exclusive runner lock")
-def test_worker_drain_rejects_active_runner_lock(tmp_path):
+def test_worker_drain_rejects_active_runner_lock(tmp_path, monkeypatch):
     import fcntl
 
     from scripts.library_migration import check_worker_drained
 
-    worker_home = tmp_path.resolve() / "mylibrary-mini"
-    worker_home.mkdir(mode=0o700)
-    lock = (worker_home / "runner.lock").open("a+")
-    lock_path = Path(lock.name)
-    lock_path.chmod(0o600)
+    worker_home, _service = drained_worker_home(tmp_path, monkeypatch, heartbeat=True)
+    lock_path = worker_home / "disk/jobs/runner.lock"
+    lock = lock_path.open("a+")
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
         with pytest.raises(Problem):
@@ -888,6 +998,7 @@ def test_worker_drain_rejects_active_runner_lock(tmp_path):
     finally:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         lock.close()
+    check_worker_drained(worker_home)
 
 
 def test_legacy_upgrade_client_action_is_removed(tmp_path, monkeypatch):
