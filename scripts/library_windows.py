@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import json
-import secrets
 import ssl
 import subprocess
 import sys
@@ -16,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
+from hydrolitagent.common import Problem
 from hydrolitagent.library_service import windows
 from hydrolitagent.topics.config import TopicsError
-from scripts.hermes_video_preflight import Problem
 
 URL = "https://127.0.0.1:8766/mcp"
 
@@ -125,8 +124,8 @@ async def serve(home, library, config):
 
     from hydrolitagent.library_service.server import create_app
 
-    # No publisher. The independent phone secret is never persisted or exported.
-    app = create_app(library, config["token"], secrets.token_hex(32), "pc-only")
+    windows.local_registry(config, library)
+    app = create_app(library, lambda: windows.local_registry(credentials(home), library))
     server = uvicorn.Server(
         uvicorn.Config(
             app,

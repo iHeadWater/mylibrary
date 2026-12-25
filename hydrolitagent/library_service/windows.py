@@ -6,14 +6,18 @@ import os
 import secrets
 import stat
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 from hydrolitagent._config import resolve_literature_root
+from hydrolitagent.common import Problem
+from hydrolitagent.storage.local import Local
 from hydrolitagent.topics import vault
 from hydrolitagent.topics.config import is_redirected
-from scripts.hermes_video_preflight import Problem
 
-from .catalog import Library, Local
+from .auth import Registry
+from .catalog import Library
+from .context import is_hex
 
 
 class WindowsLocal(Local):
@@ -71,6 +75,21 @@ def configured_library():
     return WindowsLibrary.local(
         choice.root, "local", WindowsLocal(choice.root).marker()
     )
+
+
+def local_registry(config, library):
+    if not isinstance(config, dict) or not is_hex(config.get("token"), 64):
+        raise Problem("INVALID_AUTH_CONFIG")
+    if config.get("binding") != library.binding() or config.get("vault") != library.vault:
+        raise Problem("VAULT_MISMATCH")
+    return Registry([
+        {
+            "id": "windows-desktop",
+            "type": "local",
+            "enabled": True,
+            "token_sha256": sha256(config["token"].encode()).hexdigest(),
+        }
+    ])
 
 
 def private_home():

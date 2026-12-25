@@ -5,16 +5,75 @@ import json
 import os
 import socketserver
 from contextlib import suppress
-from dataclasses import asdict
 from pathlib import Path
 
-from scripts.hermes_video_preflight import Problem
+from hydrolitagent.common import Problem
 
-from .actions import Caller
+from . import auth
+from .context import Caller
 
 SOCKET = "/ipc/publish.sock"
-MAX_MESSAGE = 160 * 1024
+MAX_BUSINESS = 1024 * 1024
+MAX_ENVELOPE = 64 * 1024
+MAX_MESSAGE = MAX_BUSINESS + MAX_ENVELOPE
 MAX_RESULT = 6 * 2**20
+
+
+def encode_caller(caller):
+    """Serialize the server-owned Caller without losing the permission set."""
+    if not isinstance(caller, Caller):
+        raise Problem("INVALID_CALLER")
+    return {
+        "client_id": caller.client_id,
+        "client_type": caller.client_type,
+        "subject_id": caller.subject_id,
+        "session_id": caller.session_id,
+        "message_id": caller.message_id,
+        "permissions": sorted(caller.permissions),
+    }
+
+
+def decode_caller(data):
+    """Rebuild a frozen Caller from the trusted broker header only."""
+    if not isinstance(data, dict) or set(data) != {
+        "client_id",
+        "client_type",
+        "subject_id",
+        "session_id",
+        "message_id",
+        "permissions",
+    }:
+        raise Problem("INVALID_CALLER")
+    permissions = data["permissions"]
+    if (
+        not isinstance(permissions, (list, tuple))
+        or not all(
+            isinstance(permission, str) and permission in auth.PERMISSIONS
+            for permission in permissions
+        )
+        or len(set(permissions)) != len(permissions)
+    ):
+        raise Problem("INVALID_CALLER")
+    return Caller(
+        data["client_id"],
+        data["client_type"],
+        data["subject_id"],
+        data["session_id"],
+        data["message_id"],
+        frozenset(permissions),
+    )
+
+
+def _business_size(data):
+    try:
+        encoded = json.dumps(
+            data, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        raise Problem("INVALID_REQUEST") from None
+    if len(encoded) > MAX_BUSINESS:
+        raise Problem("REQUEST_TOO_LARGE")
+    return len(encoded)
 
 
 class Broker:
@@ -22,8 +81,12 @@ class Broker:
         self.path = path
 
     async def call(self, caller, tool, data, stream=None):
+        payload = encode_caller(caller)
+        _business_size(data)
         header = (
-            json.dumps([asdict(caller), tool, data], ensure_ascii=False).encode()
+            json.dumps(
+                [payload, tool, data], ensure_ascii=False, separators=(",", ":")
+            ).encode()
             + b"\n"
         )
         if len(header) > MAX_MESSAGE:
@@ -75,10 +138,13 @@ class Request(socketserver.StreamRequestHandler):
             if not line.endswith(b"\n") or len(line) > MAX_MESSAGE:
                 raise Problem("INVALID_REQUEST")
             identity, tool, data = json.loads(line)
+            if not isinstance(tool, str):
+                raise Problem("INVALID_REQUEST")
+            _business_size(data)
             if tool == "upload_file":
                 stream = Incoming(self)
             result = self.server.engine.execute(
-                Caller(**identity), tool, data, stream=stream
+                decode_caller(identity), tool, data, stream=stream
             )
             answer = json.dumps(result, ensure_ascii=False).encode()
             if len(answer) >= MAX_RESULT:
