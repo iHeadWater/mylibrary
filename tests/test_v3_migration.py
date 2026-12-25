@@ -61,10 +61,24 @@ def v1_saved_receipt():
         "scope": "a" * 64,
         "confirmation": "b" * 64,
         "choice": 1,
-        "result": {"status": "saved", "topic": "river", "source": "sources/demo.md"},
+        "result": {
+            "status": "saved",
+            "topic": "river",
+            "source": "sources/demo.md",
+            "publish_version": "d" * 64,
+        },
         "created": 1_700_000_000,
         "reply": "c" * 64,
     }
+
+
+@pytest.fixture
+def _private_umask():
+    previous = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 def write_v1_record(home, key, task):
@@ -740,6 +754,34 @@ def test_completed_v1_receipt_with_empty_marker_previews_archives_and_rolls_back
     assert (home / "journal/state" / f"{completed_job}.json").read_bytes() == original_task
 
 
+def test_empty_started_marker_does_not_accept_completed_receipt_without_publish_version(
+    tmp_path,
+):
+    host = module("scripts.library_service", "migrate")
+    home, completed_job = old_v1_home(tmp_path)
+    task_path = home / "journal/state" / f"{completed_job}.json"
+    task = json.loads(task_path.read_bytes())
+    task["result"].pop("publish_version")
+    task_path.write_text(json.dumps(task), encoding="utf-8")
+    task_path.chmod(0o600)
+    marker = task_path.with_suffix(".started")
+    marker.touch(mode=0o600)
+    before = {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    }
+
+    with pytest.raises(Problem, match="UNFINISHED_PUBLICATION"):
+        host.migrate(home, dry_run=True)
+    assert marker.is_file() and marker.read_bytes() == b""
+    assert {
+        path.relative_to(home): path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file()
+    } == before
+
+
 @pytest.mark.parametrize("marker_state", ["orphan-empty", "nonempty"])
 def test_orphan_or_nonempty_started_marker_still_blocks_migration(tmp_path, marker_state):
     host = module("scripts.library_service", "migrate")
@@ -762,7 +804,9 @@ def test_orphan_or_nonempty_started_marker_still_blocks_migration(tmp_path, mark
     } == before
 
 
-def test_completed_v2_publish_receipt_with_empty_marker_rolls_back(tmp_path):
+def test_completed_v2_publish_receipt_with_empty_marker_rolls_back(
+    tmp_path, _private_umask
+):
     if not shutil.which("rclone"):
         pytest.skip("local-only V2 receipt fixture requires rclone")
     host = module("scripts.library_service", "migrate", "rollback")
@@ -809,6 +853,28 @@ def test_completed_v2_publish_receipt_with_empty_marker_rolls_back(tmp_path):
     marker = task_path.with_suffix(".started")
     marker.touch(mode=0o600)
 
+    def assert_owner_private_tree():
+        if os.name != "posix":
+            return
+        for path in (home, *home.rglob("*")):
+            info = path.lstat()
+            assert not path.is_symlink()
+            assert info.st_uid == os.getuid()
+            assert info.st_mode & 0o077 == 0
+
+    assert_owner_private_tree()
+    if os.name == "posix":
+        approvals = home / "journal/state/approvals.sqlite3"
+        mode = approvals.stat().st_mode & 0o777
+        approvals.chmod(0o644)
+        try:
+            with pytest.raises(Problem, match="UNKNOWN_JOURNAL_STATE"):
+                host.rollback(home, dry_run=True)
+        finally:
+            approvals.chmod(mode)
+        assert marker.is_file() and marker.read_bytes() == b""
+        assert_owner_private_tree()
+
     dry = host.rollback(home, dry_run=True)
     assert dry["ok"] is True and dry["dry_run"] is True
     assert marker.is_file() and marker.read_bytes() == b""
@@ -820,6 +886,7 @@ def test_completed_v2_publish_receipt_with_empty_marker_rolls_back(tmp_path):
     )
     assert "writes" not in archived_receipt
     assert len(archived_receipt["result"]["publish_version"]) == 64
+    assert_owner_private_tree()
 
 
 def test_v1_old_phone_token_cannot_authenticate_after_migration(tmp_path):
