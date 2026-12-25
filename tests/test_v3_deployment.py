@@ -132,18 +132,17 @@ def _synthetic_probe_clients(host, home, *, next_client=False):
         if record["id"] == "desktop":
             record["enabled"] = False
     if next_client:
-        token = "a" * 64
-        record = host.clients.record(
-            "local-next", "local", token, [host.auth.TOPICS_READ]
-        )
-        registry["clients"].append(record)
-        folder = home / "clients/local-next"
-        folder.mkdir(mode=0o700)
         desktop = json.loads((home / "clients/desktop/client.json").read_bytes())
-        host.clients.write_json(
-            folder / "client.json",
-            host.clients.client_doc(desktop["vault"], token, desktop["ca_pem"]),
-        )
+        for client_id, token in (("local-next", "a" * 64), ("local-alpha", "b" * 64)):
+            registry["clients"].append(
+                host.clients.record(client_id, "local", token, [host.auth.TOPICS_READ])
+            )
+            folder = home / "clients" / client_id
+            folder.mkdir(mode=0o700)
+            host.clients.write_json(
+                folder / "client.json",
+                host.clients.client_doc(desktop["vault"], token, desktop["ca_pem"]),
+            )
     host.clients.write_json(
         server / "clients.json", host.clients.registry_doc(registry["clients"])
     )
@@ -161,7 +160,7 @@ def test_host_probe_selects_first_enabled_local_reader_not_external_env(
     result = host.stack(home, "check", False, False, False, None)
     assert result["total"] == 2
     run = next((args, env) for args, env in calls if "run" in args)
-    assert run[1]["LIBRARY_PROBE_ID"] == "local-next"
+    assert run[1]["LIBRARY_PROBE_ID"] == "local-alpha"
 
 
 def test_host_without_local_reader_reports_health_only(tmp_path, monkeypatch):
