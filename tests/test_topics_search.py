@@ -13,9 +13,9 @@ def test_search_ranks_explains_and_never_builds(tmp_path, capsys):
     run("new", "flood", "--title", "山洪预警", "--no-build")
     run("add", "flood", "https://example.org", "--title", "雷达降水", "--no-build")
     topic = tmp_path / "topics/flood"
-    with (topic / "mapping.toml").open("a") as stream:
+    with (topic / "mapping.toml").open("a", encoding="utf-8") as stream:
         stream.write('\n[subtopics.nowcast]\ntitle = "临近预报"\n')
-    with (topic / "index.md").open("a") as stream:
+    with (topic / "index.md").open("a", encoding="utf-8") as stream:
         stream.write("\n## Flood Forecasting\n")
     before = {f: f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()}
     matches = run("search", "雷达降水")["candidates"]

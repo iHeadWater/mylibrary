@@ -348,7 +348,6 @@ def test_isolated_child_real_brief(service, monkeypatch, tmp_path):
     assert service.asset(JOB, SCOPE, 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="runner requires POSIX process groups")
 def test_runner_checks_platform_before_claim_and_timeout_before_launch(
     service, monkeypatch
 ):
@@ -361,6 +360,8 @@ def test_runner_checks_platform_before_claim_and_timeout_before_launch(
     )
     service.call(JOB, SCOPE, "submit", REQUEST)
     if pipeline.sys.platform != "linux":
+        with pytest.raises(Problem, match="DEDICATED_NODE_REQUIRED"):
+            runner.main()
         with pytest.raises(Problem, match="DEDICATED_NODE_REQUIRED"):
             runner.run_one(service)
         assert service.call(JOB, SCOPE, "status")["status"] == "queued"

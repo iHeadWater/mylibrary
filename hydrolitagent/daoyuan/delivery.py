@@ -18,6 +18,9 @@ from .drive import checked
 
 
 def prepare_video(task, info, text):
+    # The manifest covers the original bytes. Normalize only the verified
+    # Markdown for line-based parsing and rewriting (Windows exports CRLF).
+    text = text.replace("\r\n", "\n")
     video = dict(task.get("original", {}), id=info["id"], title=info["title"])
     meta = parse_frontmatter(text)
     if (
