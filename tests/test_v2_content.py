@@ -476,8 +476,17 @@ def test_content_stage_web_plans_note_refs_and_rehearsal(
     note_rel = "sources/web/" + item["source_id"] + ".md"
     assert note_rel in plan["files"]  # 来源 ID 位置
     assert "topics/flood/refs.toml" in plan["files"]
+    assert list(plan["files"]) == list(plan["proposal"]["files"])
+    ordered = list(plan["files"])
+    assert ordered.index(note_rel) < ordered.index("topics/flood/refs.toml")
+    generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
+    assert ordered.index("topics/flood/refs.toml") < generated < len(ordered) - 1
+    assert ordered[-1].endswith(".json")
+    assert "缁撹瑕佺偣" in plan["route"] and "闆疯揪浼拌鏆撮洦寮哄害" in plan["route"]
+    assert "?id=7" not in plan["route"]
     note_bytes = base64.b64decode(plan["proposal"]["files"][note_rel])
     assert note_bytes == item["markdown"].encode()  # 网页证据
+    assert URL in note_bytes.decode()
     assert snapshot(vault) == before  # 调用前后原库不变
     # 在临时副本演练 proposal：笔记、link+file 引用与索引一致。
     copy = rclone_env / "Copy"
@@ -534,6 +543,15 @@ def test_content_stage_web_new_topic_plan(vault, staged_drive, rclone_env):
     note_rel = "sources/web/" + item["source_id"] + ".md"
     assert note_rel in plan["files"]
     assert any(p.startswith("topics/research/") for p in plan["files"])
+    ordered = list(plan["files"])
+    refs_rel = "topics/research/refs.toml"
+    generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
+    assert ordered.index(note_rel) < ordered.index(refs_rel) < generated < len(ordered) - 1
+    assert ordered[-1].endswith(".json")
+    assert ordered == list(plan["proposal"]["files"])
+    assert "缁撹瑕佺偣" in plan["route"] and "闆疯揪浼拌鏆撮洦寮哄害" in plan["route"]
+    assert "?id=7" not in plan["route"]
+    assert URL in base64.b64decode(plan["proposal"]["files"][note_rel]).decode()
     assert snapshot(vault) == before
 
 
