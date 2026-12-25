@@ -1,8 +1,6 @@
-# Mac mini 任务盘与隔离 Worker 部署（历史文件名）
+# Mac mini 任务盘与隔离 Worker 部署
 
-> **迁移说明**：本文件名来自旧部署入口，为兼容旧链接保留。第 3 批切换后，宿主入口改为中性的 `scripts/worker_service.py`，Compose 目标文件为 `docker/compose.worker-mini.yml`、`docker/compose.worker.yml`、`docker/Dockerfile.worker`（旧 `scripts/daoyuan_service.py` / `docker/compose.daoyuan-*.yml` / `Dockerfile.daoyuan-worker` 属旧名称，第 4 批移除）。实际命令参数以合并后 `python3 scripts/worker_service.py --help` 为准。通用接入和迁移见 `integrations/mcp/README.md` 与[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md#worker-deployment)。
-
-适合运行多客户端宿主的 Mac mini。MyLibrary 使用独立 Linux 容器：发布/查询服务通过受信内网接收任务，Worker 串行执行视频与快读卡程序。模型凭据只给 Worker；客户端、查询服务和 API 容器都不运行视频处理进程。
+适合运行多客户端宿主的 Mac mini。MyLibrary 使用独立 Linux 容器：查询/发布服务通过受信内网接收任务，Worker 串行执行视频与快读卡程序。模型凭据只给 Worker；客户端、查询服务和 API 容器都不运行视频处理进程。宿主入口为 `scripts/worker_service.py`，Compose 文件为 `docker/compose.worker-mini.yml`、`docker/compose.worker.yml` 与 `docker/Dockerfile.worker`；实际子命令以当前检出的 `python3 scripts/worker_service.py --help` 为准。通用接入和迁移见 `integrations/mcp/README.md` 与[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md#worker-deployment)。真实宿主与受信网关接入尚未完成，不要把示例或模拟网关当作已上线服务。
 
 ## 先验证能否启动
 
@@ -46,7 +44,7 @@ python3 scripts/worker_service.py stop
 1. 在宿主部署配置中，只给受信客户端/网关增加该外部网络，保留其已有网络；不要把 Worker 加入客户端网络，也不要把 Docker socket 授予聊天机器人。
 2. 宿主私有 `worker.json` 或客户端导出文件由部署端只读提供，权限 `0600` 或 `0400`，归运行用户或 root 所有且可读。**每个客户端独享自己的凭据**；不要写入所有 profile 共享的目录，不要输出内容、发到聊天、提交到仓库或挂载整个 `server/`。不要修改系统证书库。证书有效期一年，到期前安排宿主与客户端同步换证。
 3. 客户端通过通用 MCP 接口工作（见 `integrations/mcp/README.md` 和[通用 MCP 接入](../docs/user-guide/library-mcp.md)）：先只读检查，再申请任务、分别取得原片备份/计算/归档同意、看稿和提交。模型不能自行批准，也不能从工具参数指定路径、身份或凭据。
-4. 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；不要安装旧手机直连客户端或使用旧 `--hermes` 路径。
+4. 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；不要安装旧手机直连客户端或使用旧的私有会话入口。
 
 ## 故障检查
 

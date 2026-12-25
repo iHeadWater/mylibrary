@@ -132,7 +132,7 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 - 通用接入契约、示例、配置占位和技能：`integrations/mcp/`（`README.md`、`gateway-contract.md`、`permissions.md`、`skills/`、`examples/`）。
 - 用户手册：[通用 MCP 接入与权限](docs/user-guide/library-mcp.md)、[共享主题查询](docs/user-guide/library-service.md)、[共享归档、Worker 与迁移](docs/user-guide/library-archive.md)、[本地网页采集](docs/user-guide/mobile-capture.md)。
 - 默认只读；四个权限 `topics.read`/`notes.read`/`archive.write`/`worker.execute`。发布与 Worker 必须显式启用，批准只来自宿主本地终端 `approve` 或可信网关 `POST /v1/approvals`（不是模型工具）；附件只走 `POST /v1/files`。配置迁移/回退见归档手册。
-- 本地 CLI `uv run hydrolitagent capture ... --json` 保留；旧手机直连、独立安装器、热升级和 `--hermes` 路径已退役。切换后手机工作流需等 MyOpenClaw 等宿主单独接入。第 3 批候选尚未发布/上线，命令以实际 `--help` 为准。
+- 本地 CLI `uv run hydrolitagent capture ... --json` 保留；旧手机直连、独立安装器、热升级和 `--hermes` 路径已退役。切换后手机工作流需等 MyOpenClaw 等宿主单独接入。当前候选尚未发布/上线，真实网关接入尚未完成，命令以当前检出 `--help` 为准。
 
 ### Docs
 - Serve docs: `uv run mkdocs serve`
@@ -147,8 +147,11 @@ mylibrary 承担**情报汇集之后的深度处理**:读 Zotero → 论文入�
 
 ```
 hydrolitagent/       # Knowledge graph toolkit + shared library/worker services
+├── cli.py           # CLI entry point (argparse subcommands)
+├── _config.py       # Shared TOML loader + 精读产物根解析(resolve_literature_root)
 ├── library_service/ # 通用 MCP、认证/注册表、审批、发布/上传/迁移与 Windows 只读入口
 ├── archive/         # 查询、创建、笔记、附件、发布状态与网页/视频内容
+├── storage/         # 共享只读/可写 Drive 与本地存储、路径/目录清单校验
 ├── worker/          # 独立 Worker 契约、节点/运行器/管线、客户端与投递
 ├── graph/           # Knowledge graph construction + merging
 │   ├── build.py     # Single-topic graph build pipeline

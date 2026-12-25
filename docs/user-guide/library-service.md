@@ -2,7 +2,7 @@
 
 MyLibrary 用一个共享服务向不同客户端提供同一份知识库：**默认只读**，写入和计算必须显式开启并经过独立批准。一个实例只绑定一个库别名、一个库标记和一个串行发布服务。服务不读取机器人名称、聊天平台配置或宿主私有目录。
 
-> **状态**：本文描述第 3 批切换候选的部署与接入口径；相关入口**尚未发布或上线**。首次启用请先只读验证，再显式开启发布/Worker。旧手机直连入口和旧上传路径在切换时关闭；手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。迁移与回退步骤见[共享归档、Worker 与迁移切换](library-archive.md)。
+> **状态**：本文描述当前切换候选的部署与接入口径；相关入口**尚未发布或上线**，真实宿主与受信网关接入尚未完成。首次启用请先只读验证，再显式开启发布/Worker。旧手机直连入口和旧上传路径在切换时关闭；手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。迁移与回退步骤见[共享归档、Worker 与迁移切换](library-archive.md)。
 
 通用客户端的工具、权限、请求头和返回格式见[通用 MCP 接入](library-mcp.md)；仓库内的接入契约、示例与技能见 `integrations/mcp/`。
 
@@ -60,7 +60,7 @@ uv run python -m scripts.library_windows config
 
 需要 Python 3.12、OpenSSL、Docker 和 Compose v2.24 或更新版本。使用本机 Docker 引擎和默认构建器。宿主启动器依赖仓库的 `scripts/`，仅安装 Python wheel 无法启动服务。
 
-下面的命令是第 3 批目标入口；实际参数以当前检出的 `python3 -m scripts.library_service --help` 为准，切换前不要操作真实部署。
+下面的命令适用于当前候选入口；若当前检出的宿主脚本尚未提供某个子命令，请先核对 `--help` 与升级说明。切换前不要操作真实部署。
 
 ```sh
 # 用临时库验证只读查询（不改真实库）
@@ -79,24 +79,44 @@ python3 -m scripts.library_service stop
 - `GET /healthz` 只返回 `{"ok":true,"api_version":1}`。`check` 使用只读客户端实际查库。
 - 新目录布局：`server/settings.json`（`schema_version=2` + 库绑定）、`server/clients.json`（客户端摘要注册表）、`server/{server.crt,server.key}`、`clients/<id>/client.json`，以及需要发布时的 `journal/`。服务端不保存明文令牌；`server/clients.json` 可按请求重载。
 
-### 客户端注册与权限
+### 客户端注册、授权与轮换 {#clients}
 
-宿主管理命令（POSIX 宿主；详细规则见 `integrations/mcp/permissions.md`）：
+部署初始化（`init-sample` / `init-drive`）和迁移已经创建 `desktop` 客户端并导出 `clients/desktop/client.json`。**不要重复新增同名 `desktop` 客户端**。先查看现有客户端，再按需显式授权（默认只有 `topics.read`）：
 
 ```sh
-python3 -m scripts.library_service client add --id desktop --type local
+# 查看已登记的客户端（初始化或迁移后应能看到 desktop）
 python3 -m scripts.library_service client list
+
+# 按需给已有 desktop 增加权限；不运行则保持默认只读
 python3 -m scripts.library_service client permissions --id desktop --set topics.read,notes.read
-python3 -m scripts.library_service client rotate --id desktop
-python3 -m scripts.library_service client disable --id desktop
-python3 -m scripts.library_service client enable --id desktop
 ```
 
-- 新客户端默认只有 `topics.read`。四个权限为 `topics.read`、`notes.read`、`archive.write`、`worker.execute`。
+如需额外客户端，使用未占用的 ID（例如 `reader-2`）；网关主体标识由宿主私有配置提供，通过变量安全引用，不要在可执行命令里直接粘贴占位符：
+
+```sh
+python3 -m scripts.library_service client add --id reader-2 --type local
+
+# 64 位小写十六进制，必须与网关绑定的主人标识一致
+SUBJECT_ID="$MYLIBRARY_GATEWAY_SUBJECT_ID"
+python3 -m scripts.library_service client add --id gateway-example --type gateway --subject-id "$SUBJECT_ID"
+```
+
+规则与边界：
+
+- 四个权限为 `topics.read`、`notes.read`、`archive.write`、`worker.execute`。**归档权限与读取权限是不同授权**：`archive.write` 不包含读取主题/笔记权限，需要读取时另行授予 `topics.read` 或 `notes.read`；`worker.execute` 也不授予归档权限。
 - 客户端 ID 只能小写字母数字开头，其余为小写字母数字、下划线或短横线，最多 64 位；重复 ID、重复凭据摘要、未知字段或未知权限拒绝配置。
-- 凭据轮换/禁用立即生效，客户端 ID 不变。列表、错误和日志不输出明文令牌。
+- 服务端只保存摘要，列表、错误和日志不输出明文令牌；只有配置了有效注册表且 `schema_version=2` 时才提供服务，无效配置拒绝服务，不回落到旧版权限。
 - 可信网关除 `clients/<id>/client.json` 外另有独立的 `gateway/<id>/gateway.json`；没有完整可信会话头的静态网关最多只能使用四个主题只读工具。
-- 只有配置了有效注册表且 `schema_version=2` 时才提供服务；无效配置拒绝服务，不回落到旧版权限。
+- 模型只接收业务参数，**不能输入服务路径、主机路径、库位置、身份、权限或凭据**；工具参数中出现这些字段会被拒绝，路径只能由宿主配置。
+
+#### 可选管理操作：轮换、禁用与重新启用
+
+以下操作会立刻改变现有客户端状态，**仅在明确需要时单独执行**，不要和上面的上手/授权步骤一起批量复制执行：
+
+- 轮换 `desktop` 凭据：`python3 -m scripts.library_service client rotate --id desktop`。旧令牌**立即失效**；执行后把新生成的 `clients/desktop/client.json` 交给对应客户端并刷新连接，未更新配置的客户端会立刻被拒绝。
+- 禁用客户端：`python3 -m scripts.library_service client disable --id desktop`。旧配置**立即被拒绝**，客户端 ID、数据和注册记录保留。
+- 重新启用：`python3 -m scripts.library_service client enable --id desktop`。沿用原客户端 ID，但不恢复已轮换的旧令牌；客户端需使用最新导出配置。
+- 轮换、禁用/启用均立即生效，客户端 ID 不变；可随时用 `client list` 复核当前状态。
 
 ### 只读工具与分页
 
@@ -112,8 +132,8 @@ python3 -m scripts.library_service client enable --id desktop
 | `read_video_note` | `{"vault":"sample","video_id":"BV..."}` 或 `url` | 已登记视频笔记、关联主题、`next` | `notes.read` |
 | `list_recent_videos` | `{"vault":"sample","limit":5}` | 最近视频、`total`、`next`、`time_basis` | `notes.read` |
 
-- 列表和详情 `limit` 为 1–50，默认 20；搜索默认 3 条；最近视频默认 5 条、最多 50 条。分页用 `next` 作为下一次 `offset`，为空表示结束。
-- 路线、网页笔记与视频笔记每页最多 4000 字符，先脱敏再分页。
+- 列表和详情 `limit` 为 1–50，默认 20；搜索默认 3 条；最近视频默认 5 条、最多 50 条。分页用 `next` 作为下一次 `offset`，为空表示结束。最近视频的 `time_basis` 标明依据：本地为文件修改时间 `mtime`，Drive 为文件创建时间 `drive_created`，仅近似归档时间。
+- 路线、网页笔记与视频笔记每页最多 4000 字符，先脱敏再分页。只读查询从源文件解析，允许派生生成索引尚未刷新，也不会写盘或重建索引。
 - 素材查询只读文件名和引用，不检索附件全文；笔记按已登记 URL/视频 ID 定位，不提供任意文件读取。
 - 结果带 `ok`、`vault`、`api_version`、`result_sha256`（仅页级摘要）和业务字段；失败返回稳定错误码，见[通用 MCP 接入](library-mcp.md)。
 - `UNAUTHORIZED` / `FORBIDDEN` / `VAULT_MISMATCH` / `VAULT_UNAVAILABLE` 等表示未获得结果，不能解释成零个主题。`TOPIC_INDEX_MISSING` 表示主题自身缺 `index.md`；缺少派生清单不影响主题发现。

@@ -2,7 +2,7 @@
 
 所有客户端可以向同一个 MyLibrary 发布服务申请归档。**初始部署仍是只读查询**；写入、原片备份、计算和最终发布都必须显式启用并由主人独立批准。服务不实现聊天平台、机器人或宿主私有网关逻辑。
 
-> **状态**：本文描述第 3 批切换候选的目标契约；尚未发布或上线。真实部署切换前先执行 `migrate --dry-run` 并核实宿主已停旧服务；切换后手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。通用客户端契约见 `integrations/mcp/gateway-contract.md` 与 `integrations/mcp/permissions.md`。
+> **状态**：本文描述当前切换候选的目标契约；尚未发布或上线，真实宿主与受信网关接入尚未完成。真实部署切换前先执行 `migrate --dry-run` 并核实宿主已停旧服务；切换后手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。通用客户端契约见 `integrations/mcp/gateway-contract.md` 与 `integrations/mcp/permissions.md`。
 
 ## 从只读到写入
 
@@ -107,7 +107,7 @@ python3 -m scripts.library_service stop
 - `get_job` 查询状态；`ready` 后用 `read_preview` 分页读文稿、`read_image` 按序号读经哈希校验的配图；失败或中断时核对费用与尝试次数，重新授权后再重试。
 - `preview_change` 传 `job`、`topic`/`new_topic` 与 `note`（摘要、关系、局限）；快读卡预览只传 `job`。已有完整笔记追加另一主题时用原 `url` 或 `video_id`，复用正文、逐字稿和图片，只新增解读。
 - Worker 任务盘、资源限额、隔离网络和 Mac mini 任务盘说明见[Worker 部署与任务盘](#worker-deployment)。
-- 手机视频工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入受信网关；本仓库不提供旧手机直连或热升级路径。
+- 手机视频工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入受信网关；本仓库不提供旧手机直连或热升级路径。仅保存 YouTube 链接只在用户明确要求时预览，不创建空笔记；取消任务不删除已备份原片。
 
 ## 失败恢复与存储
 
@@ -150,11 +150,11 @@ python3 -m scripts.library_service stop
 
 ## Worker 部署与任务盘 {#worker-deployment}
 
-独立 Worker 和同机 Mac mini 部署继续使用隔离容器与限额任务盘；旧的专属手机 overlay 在第 4 批移除，新入口使用中性的 `scripts/worker_service.py`、`docker/Dockerfile.worker`、`docker/compose.worker.yml` 与 `docker/compose.worker-mini.yml`（第 3 批契约；以实际合并后的 `--help` 为准）。
+独立 Worker 和同机 Mac mini 部署继续使用隔离容器与限额任务盘；部署入口为 `scripts/worker_service.py`、`docker/Dockerfile.worker`、`docker/compose.worker.yml` 与 `docker/compose.worker-mini.yml`（命令与 Compose 服务名以当前检出的 `--help` 和 Compose 文件为准）。
 
 - **同机 Mac mini**：首次启动在私有宿主目录下创建最大 8 GiB 的 APFS 稀疏磁盘映像作为任务盘，队列、媒体工作副本和待确认结果共用该容量；镜像层、Docker 日志和 Drive 原件不在任务盘内。启动前核对宿主剩余空间、挂载点、卷标识以及容器实际看到的容量和 cgroup v2 限制；任务盘缺失或超限时拒绝处理。不要改为无限额共享文件夹。
 - **macOS Docker Desktop（VirtioFS）**：容器内 `statvfs` 可能报告宿主卷容量而不是 APFS 镜像大小，因此由宿主先校验挂载点、卷标识、总容量与可用空间，再把 `MINI_HOST_CHECKED_VOLUME=1` 传入；容器仍强制校验 cgroup 上限与卷标识，并逐字节统计常规文件配额（不跟随符号链接）。Linux/Docker 部署由容器内 `statvfs` 强制执行。
-- **隔离**：API 与 Worker 只通过专用内网和受信 HTTPS 通信，无宿主端口、无 Docker socket；Worker 单独获模型凭据，API/客户端/探针看不到模型密钥。资源上限（CPU、内存、进程、任务盘、磁盘剩余）由 cgroup v2 与任务盘共同执行。
-- **重启与清理**：容器 `unless-stopped`；Mac 重启后若任务盘未挂载需重新执行启动入口，不会自动创建替代目录。中断任务需重新授权/确认，避免重复计费。停服保留私有配置、任务盘和历史记录。
+- **隔离**：API 与 Worker 只通过专用内网和受信 HTTPS 通信，无宿主端口、无 Docker socket；Worker 单独获模型凭据，API/客户端/探针看不到模型密钥。资源上限（CPU、内存、进程、任务盘、磁盘剩余）由 cgroup v2 与任务盘共同执行。心跳与配置检查不调用付费模型、不输出密钥；配置可见不证明平台可达或模型已开通付费权限。
+- **重启与清理**：容器 `unless-stopped`；Mac 重启后若任务盘未挂载需重新执行启动入口，不会自动创建替代目录。中断任务需重新授权/确认，避免重复计费。停服保留私有配置、任务盘和历史记录；取消任务不删除已备份原片。
 
-更细的同机任务盘说明保留在仓库 `scripts/daoyuan_mini.md`（已改为指向新部署契约的历史入口说明）和 `scripts/daoyuan_worker.md`。
+更细的同机任务盘说明见仓库 `scripts/worker_mini.md`（Mac mini 任务盘与隔离 Worker 部署），独立 Linux 主机部署见 `scripts/worker.md`。

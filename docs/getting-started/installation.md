@@ -56,7 +56,7 @@ uv sync --locked
 | **论文动画课** | `uv sync --locked --extra paper-video`，另装 Node.js 20+（含 npm）和 FFmpeg（含 FFprobe），再按[论文动画课指南](../user-guide/paper-video.md)运行配置命令 | 默认 Edge 配音无需 API key |
 | **视频笔记** | `uv sync --locked --extra video-notes`，并安装 FFmpeg；可选配置 DashScope 云端 ASR/视觉，否则回退本地 | 见 [视频笔记](../user-guide/video-notes.md) |
 | **扫描件 OCR / 复杂版面** | `uv sync --locked --extra ocr --extra layout`（可选） | 见 [文献卡与主题卡](../user-guide/cards/index.md) |
-| **网页笔记与本地采集** | 本地 CLI `hydrolitagent capture` 保留；共享库可通过通用 MCP `web_note` 归档（第 3 批候选，未上线） | 本地采集不要求 Zotero、Drive 或模型密钥；共享服务凭据由宿主私有提供 |
+| **网页笔记与本地采集** | 本地 CLI `hydrolitagent capture` 保留；共享库可通过通用 MCP `web_note` 归档（未发布候选，真实网关接入尚未完成） | 本地采集不要求 Zotero、Drive 或模型密钥；共享服务凭据由宿主私有提供 |
 | **共享主题/归档 MCP 服务** | 可选：Windows 本机只读服务或 Linux/Docker 只读+显式发布容器；独立 Worker 可选 | 见 [共享主题查询与通用 MCP 接入](../user-guide/library-service.md) · [共享归档与迁移](../user-guide/library-archive.md) |
 | **只做离线校验** | **以上额外项都不需要** | — |
 

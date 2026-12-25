@@ -1,12 +1,12 @@
-# 独立 Linux Worker 部署（历史文件名）
+# 独立 Linux Worker 部署
 
-> **迁移说明**：本文件名来自旧部署入口，为兼容旧链接保留。新架构使用中性入口 `scripts/worker_service.py`、`docker/compose.worker.yml`、`docker/Dockerfile.worker`（旧 `docker/compose.daoyuan-worker.yml`、`Dockerfile.daoyuan-worker`、`scripts/daoyuan_service.py` 属旧名称，第 4 批移除）。第 3 批命令参数以合并后的 `python3 scripts/worker_service.py --help` 为准；接入契约见 `integrations/mcp/README.md`，用户手册见[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md)。
+手机或远程客户端提交单条 YouTube/B 站视频、本地视频或快读卡时，发布服务把任务交给独立 Linux Worker；Worker 运行仓库的同一套 PC 处理程序，返回经哈希校验的图文草稿与配图。主人在独立渠道分别批准原片备份、计算和最终归档后，发布服务才写入已绑定的库。本地视频/附件只使用发布服务私有暂存目录，不读取手机 Profile 或附件缓存。
 
-手机或远程客户端提交单条 YouTube/B 站视频、本地视频或快读卡时，发布服务把任务交给独立 Linux Worker；Worker 运行仓库的同一套 PC 处理程序，返回经哈希校验的图文草稿与配图。主人在独立渠道分别批准原片备份、计算和最终归档后，发布服务才写入已绑定的库。本地视频/附件只使用发布服务私有暂存目录，不再读取旧手机 Profile 或附件缓存。
+宿主入口为 `scripts/worker_service.py`、`docker/compose.worker.yml` 与 `docker/Dockerfile.worker`；命令参数以当前检出的 `--help` 和 Compose 文件为准。接入契约见 `integrations/mcp/README.md`，用户手册见[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md)。真实宿主与受信网关接入尚未完成，不要把示例或模拟网关当作已上线服务。
 
 ## 选择部署方式
 
-只有一台 Mac mini 时，使用[同机任务盘说明](daoyuan_mini.md)（第 3 批入口为 `scripts/worker_service.py` 与 `docker/compose.worker-mini.yml`）。下图/下文介绍另一台 Linux 主机上的独立 Worker 部署，适用于需要专用机器或独立任务盘的场景。
+只有一台 Mac mini 时，使用[同机任务盘说明](worker_mini.md)（`scripts/worker_service.py` 与 `docker/compose.worker-mini.yml`）。下文介绍另一台 Linux 主机上的独立 Worker 部署，适用于需要专用机器或独立任务盘的场景。
 
 ## 在另一台 Linux 主机部署
 
@@ -22,7 +22,7 @@ docker compose -f docker/compose.worker.yml up -d --build
 docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitagent.worker.service runner-health
 ```
 
-（`compose.worker.yml`、`scripts/worker_service.py` 与上述健康检查为第 3 批目标入口；若当前检出尚未合并 T09/T10，请按实际 `--help`、Compose 服务名和容器健康检查输出核对。）
+（Compose 服务名、上述健康检查和 `scripts/worker_service.py` 子命令以当前检出的 Compose 文件与 `--help` 为准。）
 
 4. 用独立主机的 HTTPS 反向代理将该域名的 `/v1/` 和 `/read/` 原样转给回环地址 `127.0.0.1:8765`。只向受信发布服务网络开放 `/v1/`，允许授权预览访问 `/read/`。禁用请求体/响应缓存、请求体落盘、访问日志中的授权头及 Cookie；允许流式上传与长超时，文件最大 2 GiB。不要开放明文公网端口。仅限单主人；API 令牌持有者属于受信客户端，不能发给第三方。
 5. 管理员将以下内容作为只读文件提供，必须是普通文件、归运行用户或 root 所有且仅该用户可读（例如 `0600`）。用真实 HTTPS 源站和同一个节点令牌替换示意值；域名后不带路径、查询参数或末尾斜线。它与设置文件和所有模型凭据分开存放。
@@ -51,7 +51,7 @@ docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitage
 | `hydrolitagent.worker.pipeline` | 复用 PC 处理程序，校验章节覆盖、全文、布局、截图与逐字稿 |
 | `hydrolitagent.worker.delivery` / `hydrolitagent.archive.publication` | 发布目标由写入端推导；图片分批传输，远端不能指定库或任意路径 |
 
-手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；旧手机直连安装、热升级和 `--hermes` 入口已退役，接口说明见 `integrations/mcp/skills/mylibrary-video/SKILL.md`。
+手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；本仓库不提供旧手机直连或热升级路径，接口说明见 `integrations/mcp/skills/mylibrary-video/SKILL.md`。
 
 ## 隔离回归
 

@@ -5,7 +5,7 @@
 
 > **状态与边界**
 >
-> - 这是第 3 批切换候选的接入契约，**尚未发布或上线**。真实宿主与消息网关仍需各自接入、联调和验收。
+> - 这是当前切换候选的接入契约，**尚未发布或上线**。真实宿主与消息网关仍需各自接入、联调和验收。
 > - 仓库里的自动测试使用合成库、临时证书和两个模拟网关；模拟网关不证明真实消息平台中的主人身份、私聊范围或确认事件。
 > - 示例只使用合成数据，**不包含真实凭据，不连接任何网关或模型，也不会启动服务**。
 
@@ -28,6 +28,7 @@
 ## 角色与边界
 
 - **一个库实例**：服务绑定 `vault` 别名、`.obsidian` 库标记和可选的专用 rclone 远端。调用方不能指定主机路径、实际库位置、网络地址、身份或权限。
+- **权限分离**：归档权限（`archive.write`）与读取权限（`topics.read` / `notes.read`）是不同授权，需要读取时另行授予；`worker.execute` 也不授予归档。模型只能提交业务参数，**不能输入服务路径、主机路径或库位置**。
 - **客户端注册表**：服务端只保存 `token_sha256` 等摘要，不保存明文令牌。每个请求重新读取注册表并核对当前授权；禁用或轮换后旧凭据立即失效。
 - **查询与发布分离**：只读查询容器只读挂载元数据；发布容器独占可写库和日志；计算节点独占模型凭据和任务盘。Windows 本机查询服务仍只暴露四个只读主题工具。
 - **接口分工**：
@@ -41,15 +42,18 @@
 以下命令是部署端在受支持宿主上的目标入口；实际参数以当前检出的
 `python3 -m scripts.library_service --help` 和 `python3 scripts/worker_service.py --help` 为准。
 
-1. 准备私有部署目录和库绑定，确认初始为只读。首次样例用 `init-sample`；已有 My Drive 库用 `init-drive --binding`。
-2. 只给需要的客户端登记权限。默认只有 `topics.read`：
+1. 准备私有部署目录和库绑定，确认初始为只读。首次样例用 `init-sample`；已有 My Drive 库用 `init-drive --binding`。初始化与迁移已经创建 `desktop` 客户端，先查看现有客户端，再按需给 `desktop` 显式授权；完整管理命令（含轮换、禁用/启用及旧配置立即失效说明）统一见[客户端注册、授权与轮换](../../docs/user-guide/library-service.md#clients)。
+2. 仅当确实需要额外客户端时使用未占用的 ID（例如 `reader-2`）；可信网关另需独立导出，并用宿主变量安全引用主体标识：
 
    ```sh
-   python3 -m scripts.library_service client add --id desktop --type local
    python3 -m scripts.library_service client list
+   python3 -m scripts.library_service client add --id reader-2 --type local
+   SUBJECT_ID="$MYLIBRARY_GATEWAY_SUBJECT_ID"
+   python3 -m scripts.library_service client add --id gateway-example --type gateway --subject-id "$SUBJECT_ID"
    ```
 
-3. 客户端导出文件位于 `clients/<id>/client.json`，形状见 [`client.example.json`](client.example.json)。可信网关另有 `gateway/<id>/gateway.json`，两份凭据必须独立。
+   不要重复新增同名 `desktop` 客户端；不要把占位符直接粘进可执行 shell 命令。
+3. 客户端导出文件位于 `clients/<id>/client.json`，形状见 [`client.example.json`](client.example.json)。可信网关另有 `gateway/<id>/gateway.json`，两份凭据必须独立。凭据轮换或禁用是独立的可选管理操作，会使旧配置立即失效，不要在首次上手中顺手执行。
 4. 先验证只读，再显式启用发布；需要视频或快读卡时再显式启用 Worker。不要同时运行旧写入端和新发布端。
 5. 把 `gateway/<id>/gateway.json` 交给受信网关宿主；把 `clients/<id>/client.json` 交给对应客户端宿主。两者都不能放进仓库、聊天或模型上下文。
 
@@ -105,4 +109,4 @@ uv run python integrations/mcp/examples/upload.py
 - 记录独立主人确认事件，并在确认后调用 `/v1/approvals`。
 - 为桌面客户端提供 `request_id` 之外的宿主身份和 TLS 信任配置。
 - 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入受信网关；本仓库不实现宿主私有接入。
-- 部署入口的最终命令和 Compose 文件以第 3 批合并后的 `scripts/library_service.py`、`scripts/worker_service.py`、`docker/` 为准；本目录只描述接入契约。
+- 部署入口与 Compose 文件名以当前检出仓库的 `--help` 和 `docker/` 为准；真实宿主接入尚未完成前，本目录只作为接入契约和离线示例，不代表生产可用服务。

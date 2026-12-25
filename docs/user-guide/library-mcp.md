@@ -46,28 +46,17 @@
 
 组合与动态权限：
 
+- **归档权限与读取权限是不同授权**：`archive.write` 不包含 `topics.read` / `notes.read`，需要读取时另行授予；`worker.execute` 也不授予归档。
 - `submit_job` 带 `preserved`、`preview_change` 使用已备份原片或 Worker 结果时，需要 `archive.write` + `worker.execute`。
 - 复用已存视频笔记（`url` / `video_id`）需要 `archive.write` + `notes.read`。
 - 任务记录保存服务端计算出的最低权限；后续执行、重启查询、取消、回执和续传都重新核对当前权限。权限撤销后旧任务不能继续执行，也不删除用户数据。
 - 未启用发布/Worker 的部署不发现或执行对应工具。
 
-宿主管理入口（POSIX 宿主；以实际合并后的 `--help` 为准）：
-
-```sh
-python3 -m scripts.library_service client add --id desktop --type local
-python3 -m scripts.library_service client add --id gateway-a --type gateway --subject-id <64hex>
-python3 -m scripts.library_service client list
-python3 -m scripts.library_service client permissions --id desktop --set topics.read,notes.read
-python3 -m scripts.library_service client rotate --id desktop
-python3 -m scripts.library_service client disable --id desktop
-python3 -m scripts.library_service client enable --id desktop
-```
-
-默认权限仅 `topics.read`；重复 ID、重复凭据摘要、未知字段/权限或格式错误拒绝整份注册表；无效注册表拒绝服务，不回落旧权限。
+客户端注册、查看、显式授权、轮换和禁用的命令与安全边界统一见[共享主题查询：客户端注册、授权与轮换](library-service.md#clients)。初始化与迁移已创建 `desktop`，不要再次新增同 ID；额外示例客户端使用不同 ID（如 `reader-2`），网关主体标识通过宿主变量安全引用。默认权限仅 `topics.read`；重复 ID、重复凭据摘要、未知字段/权限或格式错误拒绝整份注册表；无效注册表拒绝服务，不回落旧权限。
 
 ## 独立批准与防重
 
-模型**不能批准**：`approve` / `record_approval` 不出现在 MCP 工具列表；`POST /v1/approvals` 不是模型工具。模型也不能在工具字段中填写 `role`、`permissions`、`subject`、`session`、路径或凭据来宣称身份。
+模型**不能批准**：`approve` / `record_approval` 不出现在 MCP 工具列表；`POST /v1/approvals` 不是模型工具。模型**不能输入服务路径、主机路径或库位置**（也不能填写 `role`、`permissions`、`subject`、`session`、凭据来宣称身份）；这类字段由服务直接拒绝，路径与配置只由宿主管理。
 
 - **本地宿主**：主人在交互终端核对预览后执行 `approve --job <任务号>`，输入确认串末 8 位。该命令不通过 MCP 暴露。
 - **可信网关**：网关验证主人的另一条明确回复后提交 `POST /v1/approvals`，正文只含 `vault`、`job`、`action`、`confirmation`；`action` 限 `preserve_file`、`authorize_job`、`commit_change`。错误动作、缺少权限、静态只读网关或本地客户端都会拒绝。

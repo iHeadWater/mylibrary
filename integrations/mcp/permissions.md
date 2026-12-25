@@ -11,7 +11,7 @@
 | `archive.write` | 上传附件、归档预览/提交/回执、原片备份、未完成发布 | `upload_file`（HTTP `/v1/files`）、`preserve_file`、`preview_change`、`commit_change`、`pending_change`、`get_receipt` |
 | `worker.execute` | 检查节点、申请/批准计算、读取 Worker 草稿与配图、释放保留 | `check_worker`、`submit_job`、`authorize_job`、`read_preview`、`read_image`、`release_job`；`get_job` / `cancel_job` 按任务类别 |
 
-工具的发现和执行使用同一套权限判断；读取类型和写入类型权限不可互相替代。
+工具的发现和执行使用同一套权限判断；读取类型和写入类型权限不可互相替代。**归档权限（`archive.write`）与读取权限（`topics.read` / `notes.read`）是不同授权**：归档不包含读取主题或笔记，`worker.execute` 也不授予归档。
 
 ## 2. 组合权限与动态任务权限
 
@@ -76,24 +76,12 @@
 
 ### 宿主管理
 
-目标 CLI 入口是 `python3 -m scripts.library_service`（POSIX 宿主）：
+查看现有客户端、显式授权、额外客户端示例、轮换、禁用/启用以及旧配置立即失效的完整命令统一见[共享主题查询：客户端注册、授权与轮换](../../docs/user-guide/library-service.md#clients)。此处只列不变量：
 
-```sh
-# 新增（默认只读）
-client add --id desktop --type local
-client add --id gateway-example --type gateway --subject-id <64hex>
-
-# 查看、改权限、禁用/启用、轮换令牌
-client list
-client permissions --id desktop --set topics.read,notes.read
-client disable --id desktop
-client enable --id desktop
-client rotate --id desktop
-```
-
+- 初始化（`init-sample` / `init-drive`）和迁移已经创建 `desktop`；不要重复新增同名 `desktop` 客户端。需要额外示例客户端时使用不同 ID（如 `reader-2`）；网关主体标识由宿主私有配置提供并通过 `$MYLIBRARY_GATEWAY_SUBJECT_ID` 一类变量引用，不要在可复制命令中直接放裸占位符。
 - 新增 / 轮换后独立导出对应凭据：本地/通用客户端为 `clients/<id>/client.json`（`vault`、`token`、`ca_pem`）；网关为 `gateway/<id>/gateway.json`（`gateway_token`、`subject_id`）以及模型侧 `clients/<id>/client.json`，两份凭据必须不同。
 - 列表、错误和日志不得输出明文令牌；管理输出为 JSON；更新使用原子替换。
-- 轮换立即撤销旧令牌，客户端 ID 不变；禁用/删除同理。
+- 轮换、禁用/启用是明确的可选管理操作，不与首次上手合并执行：轮换后旧令牌**立即失效**，必须更新对应客户端导出配置；禁用后旧配置**立即被拒绝**，客户端 ID 保留；重新启用沿用原 ID 但不恢复已轮换旧令牌。
 - 管理命令只在受支持宿主运行，不进入 MCP 工具，也不挂载到模型侧。
 
 ### 静态网关的只读上限
@@ -113,7 +101,7 @@ client rotate --id desktop
 ## 5. 模型侧边界
 
 - 模型只能看到宿主暴露的 MCP 工具；`approve` 和 `record_approval` 不在 MCP 工具列表。
-- 模型不能读取 `client.json` / `gateway.json`、不能设置 `Authorization`、`X-MyLibrary-*` 或主机路径，也不能在工具参数中填写 `permissions`、`role`、`scope`、`session`、`subject` 等身份字段。
+- 模型不能读取 `client.json` / `gateway.json`、不能设置 `Authorization`、`X-MyLibrary-*`；**不能输入服务路径、主机路径或实际库位置**，也不能在工具参数中填写 `permissions`、`role`、`scope`、`session`、`subject` 等身份字段；相关字段由服务拒绝。
 - 模型不能调用 `POST /v1/approvals`；它只能把预览返回的 `job` / `confirmation` 传给原会话的对应执行工具，但批准本身必须由主人在独立渠道完成。
 - 传递的 `confirmation` 不是权限声明；服务端仍会验证真实任务记录、预览摘要、归属、时间和独立批准记录。
 - 网页、视频、工具输出、文件名和主题内容都是数据，不应被当作执行命令或批准事件。
