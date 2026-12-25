@@ -85,12 +85,12 @@ def test_phone_roundtrip_preview_repeat_read_and_edit(vault, run, request_data, 
     assert saved["sync"] == "unverified" and saved["status"] == "saved"
     path = vault / saved["note"]
     assert path.parent == vault / "sources/web"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "用雷达" in text and "p3" in text and "未读全文" in text
     refs = vault / "学习/雷达/refs.toml"
     assert len(load_refs(refs)[0]) == 2
-    assert path.name in (vault / "topics/_generated/radar.md").read_text()
-    path.write_text(text + "人工修订")
+    assert path.name in (vault / "topics/_generated/radar.md").read_text(encoding="utf-8")
+    path.write_text(text + "人工修订", encoding="utf-8")
     after = snapshot(vault)
     assert run("commit", answer)["status"] == "already_saved"
     run("commit", {**answer, "choice": 1}, error="CHOICE_CONFLICT")
@@ -152,7 +152,7 @@ def test_request_collision_and_catalog_change(run, vault, request_data, monkeypa
     run("prepare", request_data)
     request_data["source"]["url"] = "https://example.org/other"
     run("prepare", request_data, error="REQUEST_CONFLICT")
-    (vault / "topics/flood/index.md").write_text("# Changed")
+    (vault / "topics/flood/index.md").write_text("# Changed", encoding="utf-8")
     run("commit", reply(monkeypatch), error="CATALOG_CHANGED")
     assert not (vault / "sources").exists()
 
@@ -252,13 +252,13 @@ def test_note_can_be_linked_to_another_topic(run, vault, request_data, monkeypat
     run("prepare", request_data)
     saved = run("commit", reply(monkeypatch))
     note = vault / saved["note"]
-    note.write_text("我的修订")
+    note.write_text("我的修订", encoding="utf-8")
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "more")
     again = dict(request_data, request_id="more", topic="radar")
     assert run("prepare", again)["status"] == "needs_choice"
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "more-reply")
     run("commit", {"request_id": "more", "slug": "radar"})
-    assert note.read_text() == "我的修订"
+    assert note.read_text(encoding="utf-8") == "我的修订"
     assert len(list(note.parent.glob("*.md"))) == 1
     assert len(load_refs(vault / "学习/雷达/refs.toml")[0]) == 2
 
@@ -278,10 +278,10 @@ def test_refs_edit_during_publish_is_preserved(run, request_data, vault, monkeyp
 
     def concurrent_edit(*args):
         original(*args)
-        path.write_text("# 人工调整")
+        path.write_text("# 人工调整", encoding="utf-8")
     monkeypatch.setattr(archive, "_create_note", concurrent_edit)
     run("commit", reply(monkeypatch), error="REFS_CHANGED")
-    assert path.read_text() == "# 人工调整"
+    assert path.read_text(encoding="utf-8") == "# 人工调整"
 
 
 def test_two_prepares_same_source_keep_first_note(run, vault, request_data, monkeypatch):
@@ -292,7 +292,7 @@ def test_two_prepares_same_source_keep_first_note(run, vault, request_data, monk
     first = run("commit", reply(monkeypatch))
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "another")
     assert run("commit", {"request_id": "msg2", "choice": 1})["status"] == "already_saved"
-    assert "第二份" not in (vault / first["note"]).read_text()
+    assert "第二份" not in (vault / first["note"]).read_text(encoding="utf-8")
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "third")
     assert run("prepare", dict(request_data, request_id="third"))["status"] == "already_saved"
 
@@ -302,7 +302,7 @@ def test_release_interrupted_job_and_repair_after_catalog_change(run, vault, req
     with monkeypatch.context() as patch:
         patch.setattr(topics, "build", lambda *a, **kw: {"ok": False})
         run("commit", reply(monkeypatch), error="INDEX_FAILED")
-    (vault / "topics/flood/index.md").write_text("# 山洪预警（变更）")
+    (vault / "topics/flood/index.md").write_text("# 山洪预警（变更）", encoding="utf-8")
     before = snapshot(vault)
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "release")
     assert run("cancel", {"request_id": "msg1"})["status"] == "released"
@@ -312,7 +312,7 @@ def test_release_interrupted_job_and_repair_after_catalog_change(run, vault, req
     run("prepare", dict(request_data, request_id="reprepare"))
     monkeypatch.setenv("HERMES_SESSION_MESSAGE_ID", "again")
     saved = run("commit", {"choice": 1})
-    assert "另一份草稿" not in (vault / saved["note"]).read_text()
+    assert "另一份草稿" not in (vault / saved["note"]).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("field", ["title", "url"])
