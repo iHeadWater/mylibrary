@@ -252,7 +252,7 @@ def _send(cfg, context, host, headers, body):
 def transfer(cfg, context, path, headers=None, *, request_id=None, inbox=None):
     """Stream one attachment to ``POST /v1/files`` after pinning its bytes.
 
-    The desktop form sends only to loopback and may carry ``request_id``.
+    The desktop form sends only to loopback and requires ``request_id``.
     The gateway form requires all four trusted headers and ``inbox``; the
     server path is never taken from tool arguments.
 
@@ -293,12 +293,11 @@ def transfer(cfg, context, path, headers=None, *, request_id=None, inbox=None):
         root = None
         host = LOCAL_HOST
         out = {}
-        if request_id is not None:
-            if not isinstance(request_id, str) or not re.fullmatch(
-                "[A-Za-z0-9_-]{1,96}", request_id
-            ):
-                raise Problem("INVALID_REQUEST")
-            out["X-MyLibrary-Request"] = request_id
+        if not isinstance(request_id, str) or not re.fullmatch(
+            "[A-Za-z0-9_-]{1,96}", request_id
+        ):
+            raise Problem("INVALID_REQUEST")
+        out["X-MyLibrary-Request"] = request_id
     else:
         if inbox is None:
             raise Problem("INVALID_ATTACHMENT")
