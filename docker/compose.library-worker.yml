@@ -1,5 +1,10 @@
 # The existing mini stack owns its API, runner, model credentials and disk limits.
+# This overlay only enables Worker tools on the API; the publisher reuses the
+# existing external Worker network and its read-only client export.
 services:
+  mylibrary:
+    environment:
+      MYLIBRARY_WORKER: "1"
   publisher:
     networks: [worker]
     volumes:

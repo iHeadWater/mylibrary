@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-COMPOSE = Path(__file__).resolve().parents[1] / "docker/compose.daoyuan-mini.yml"
+COMPOSE = Path(__file__).resolve().parents[1] / "docker/compose.worker-mini.yml"
 GIB = 1024**3
 NAME = "mylibrary-api"
 PROJECT = "mylibrary-mini"
@@ -332,7 +332,7 @@ def main():
     try:
         if (
             any(name.startswith("HERMES_") for name in os.environ)
-            or Path("/opt/data/profiles/daoyuan").exists()
+            or Path("/opt/data/profiles").exists()
         ):
             raise Error("RUN_ON_DOCKER_HOST")
         if opts.action == "smoke":
@@ -355,9 +355,9 @@ def main():
             json.dumps(
                 dict(
                     ok=False,
-                    error=str(exc)
-                    if isinstance(exc, Error)
-                    else "SERVICE_COMMAND_FAILED",
+                    error=(
+                        str(exc) if isinstance(exc, Error) else "SERVICE_COMMAND_FAILED"
+                    ),
                 )
             )
         )
