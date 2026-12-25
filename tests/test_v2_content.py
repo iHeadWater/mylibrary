@@ -295,7 +295,7 @@ def test_content_read_video_note_url_or_video_id_exclusive(vault, common):
 def test_content_read_video_note_transfers_only_registered_note(
     vault, monkeypatch, common
 ):
-    from hydrolitagent.topics import cli
+    from hydrolitagent.topics import cli, search
     from hydrolitagent.topics.config import Ref, render_refs
 
     content = v2("hydrolitagent.archive.content", "read")
@@ -308,7 +308,8 @@ def test_content_read_video_note_transfers_only_registered_note(
     assert cli.main(
         ["add", "flood", "https://youtu.be/Ab_cd-0123Z", "--vault", str(vault), "--json"]
     ) == 0
-    (vault / "topics/radar/refs.toml").write_text(
+    radar = next(e for e in search.catalog(vault) if e.mapping.slug == "radar")
+    (radar.mapping.path.parent / "refs.toml").write_text(
         render_refs([Ref("video", "BV1REx46NEc4", "Unrelated")]), encoding="utf-8"
     )
     assert cli.build(vault, topic="radar")["ok"]
