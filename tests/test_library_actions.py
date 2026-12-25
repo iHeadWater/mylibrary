@@ -231,6 +231,98 @@ def test_preview_commit_and_receipt_survive_restart(library):
     assert snapshot(call.vault) == after
 
 
+def test_completed_commit_replay_clears_only_its_empty_started_marker(library, monkeypatch):
+    call = library
+    preview = call("preview_change", "completed-marker-preview", topic="river", link=LINK)
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "completed-marker-commit", **choice(preview))
+    assert receipt["status"] == "saved"
+
+    own_marker = call.state / (preview["job"] + ".started")
+    other_marker = call.state / ("f" * 20 + ".started")
+    own_marker.touch()
+    other_marker.touch()
+    before = snapshot(call.vault)
+    publication = v2("hydrolitagent.archive.publication", "publish")
+    monkeypatch.setattr(
+        publication,
+        "publish",
+        lambda *args, **kwargs: pytest.fail("completed replay republished content"),
+    )
+
+    replay = call("commit_change", "completed-marker-commit", **choice(preview))
+    assert replay == receipt
+    assert not own_marker.exists()
+    assert other_marker.is_file()
+    assert snapshot(call.vault) == before
+
+
+def test_archive_writer_reads_all_pages_of_its_redacted_preview_without_worker(library):
+    call = library
+    archive_only = frozenset({"archive.write"})
+    payload = {
+        "schema_version": 1,
+        "source": {
+            "url": "https://example.org/long?utm_source=private&id=7",
+            "title": "Long evidence",
+            "coverage": "full",
+            "passages": [
+                {"id": f"p{index}", "text": f"evidence-{index}:" + chr(65 + index) * 1900}
+                for index in range(3)
+            ],
+        },
+        "note": {"summary": "Conclusion from the cited evidence.", "citations": ["p0", "p1", "p2"]},
+    }
+    first = call(
+        "preview_change",
+        "long-evidence-preview",
+        client_id="archive-writer",
+        permissions=archive_only,
+        web_note=payload,
+        topic="river",
+    )
+    assert first["next"] == 5500
+    owner = call.caller(
+        "long-evidence-preview", client_id="archive-writer", permissions=archive_only
+    )
+    scope = owner.scope(call.lib.vault, call.lib.marker)
+    task = call.engine.load(first["job"], scope)
+    assert len(task["route"]) > 5500
+    second = call(
+        "read_preview",
+        "long-evidence-page-2",
+        client_id="archive-writer",
+        permissions=archive_only,
+        job=first["job"],
+        offset=first["next"],
+    )
+    pages = first["markdown"] + second["markdown"]
+    assert pages == task["route"]
+    assert second["next"] is None
+    assert "https://example.org/long" in pages
+    assert "utm_source=private" not in pages and "id=7" not in pages
+
+    with pytest.raises(Problem):
+        call(
+            "read_preview",
+            "long-evidence-other-session",
+            client_id="archive-writer",
+            session="other-session",
+            permissions=archive_only,
+            job=first["job"],
+            offset=0,
+        )
+    with pytest.raises(Problem):
+        call(
+            "read_preview",
+            "long-evidence-wrong-permission",
+            client_id="archive-writer",
+            permissions=frozenset({"worker.execute"}),
+            job=first["job"],
+            offset=0,
+        )
+
+
 def test_only_link_does_not_rewrite_comments_or_duplicate(library):
     call = library
     draft = call("preview_change", topic="river", link=LINK)

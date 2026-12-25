@@ -5,7 +5,9 @@ import importlib
 import inspect
 import json
 import os
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -30,7 +32,7 @@ def test_public_library_compose_keeps_desktop_read_only_and_gateway_separate():
     assert pc["profiles"] == ["tools"]
     assert len(pc["volumes"]) == 1
     mount = pc["volumes"][0]
-    assert mount["source"].endswith("/clients/desktop")
+    assert mount["source"] == "${LIBRARY_HOME:?}/clients/${LIBRARY_PROBE_ID:-desktop}"
     assert mount["target"] == "/client" and mount["read_only"] is True
     assert "gateway" not in str(cfg).lower()
     for service in services.values():
@@ -38,6 +40,109 @@ def test_public_library_compose_keeps_desktop_read_only_and_gateway_separate():
         assert service["cap_drop"] == ["ALL"]
         assert "ports" not in service and "docker.sock" not in str(service)
     assert cfg["networks"]["access"]["internal"] is True
+
+
+def test_host_parser_accepts_explicit_remote_worker_client_without_starting_compose():
+    host = importlib.import_module("scripts.library_service")
+    config = host._parser().parse_args(
+        ["up", "--publish", "--worker", "--worker-client", "/private/worker.json"]
+    )
+    assert config.worker_client == Path("/private/worker.json")
+
+
+def test_remote_worker_client_overlay_binds_only_publisher_to_external_worker_network():
+    cfg = compose("compose.library-worker-remote.yml")
+    services = cfg["services"]
+    assert set(services) == {"mylibrary", "publisher"}
+    api = services["mylibrary"]
+    publisher = services["publisher"]
+    assert api.get("environment", {}).get("MYLIBRARY_WORKER") == "1"
+    assert "LIBRARY_WORKER_CLIENT" not in api.get("environment", {})
+    assert publisher["networks"] == ["worker"]
+    mounts = {mount["target"]: mount for mount in publisher["volumes"]}
+    assert set(mounts) == {"/publish/worker.json"}
+    assert mounts["/publish/worker.json"]["read_only"] is True
+    assert mounts["/publish/worker.json"]["bind"]["create_host_path"] is False
+    assert cfg["networks"]["worker"]["external"] is True
+    assert cfg["networks"]["worker"]["name"] == "${LIBRARY_WORKER_NETWORK:?}"
+    assert "mylibrary-mini" not in str(cfg).lower()
+    assert all("ports" not in service for service in services.values())
+    assert "worker" not in api.get("networks", [])
+
+
+def test_worker_mini_guide_keeps_remote_client_and_gateway_boundaries_explicit():
+    guide = (ROOT / "scripts/worker_mini.md").read_text(encoding="utf-8").lower()
+    assert "worker.json" in guide
+    assert "mylibrary-mini_access" in guide
+    assert "publisher" in guide
+    assert "mcp" in guide
+
+
+def _fake_host_stack(home, monkeypatch, response):
+    host = importlib.import_module("scripts.library_service")
+    if not shutil.which("openssl"):
+        pytest.skip("temporary host TLS setup requires local openssl")
+    host.provision(home)
+    mini = SimpleNamespace(
+        PROJECT="mylibrary-mini",
+        compose_env=lambda _home, smoke: {"LIBRARY_PROBE_ID": "untrusted-env"},
+        local_endpoint=lambda: "unix:///synthetic/docker.sock",
+    )
+    monkeypatch.setattr(host, "_worker_service", lambda: mini)
+    monkeypatch.setattr(host, "preflight", lambda _home: {"vault": "sample"})
+    monkeypatch.setattr(host.os, "getuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(host.os, "getgid", lambda: 1000, raising=False)
+    calls = []
+
+    def fake_compose(args, *, env, check, stdout=None):
+        calls.append((list(args), dict(env)))
+        return SimpleNamespace(stdout=json.dumps(response).encode("utf-8"))
+
+    monkeypatch.setattr(host.subprocess, "run", fake_compose)
+    return host, calls
+
+
+def test_host_probe_selects_first_enabled_local_reader_not_external_env(
+    tmp_path, monkeypatch
+):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home, monkeypatch, {"ok": True, "api_version": 1, "total": 2}
+    )
+    host.clients.manage(home, "disable", client="desktop")
+    host.clients.manage(
+        home, "add", client="local-next", kind="local", permissions="topics.read"
+    )
+    result = host.stack(home, "check", False, False, False, None)
+    assert result["total"] == 2
+    run = next((args, env) for args, env in calls if "run" in args)
+    assert run[1]["LIBRARY_PROBE_ID"] == "local-next"
+
+
+def test_host_without_local_reader_reports_health_only(tmp_path, monkeypatch):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home,
+        monkeypatch,
+        {"ok": True, "api_version": 1, "check": "health_only"},
+    )
+    host.clients.manage(home, "disable", client="desktop")
+    result = host.stack(home, "check", False, False, False, None)
+    assert result == {"ok": True, "api_version": 1, "check": "health_only"}
+    assert any("health" in args for args, _env in calls)
+
+
+def test_host_query_failure_does_not_fall_back_to_health_only(tmp_path, monkeypatch):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home,
+        monkeypatch,
+        {"ok": False, "error": "FORBIDDEN"},
+    )
+    with pytest.raises(Problem):
+        host.stack(home, "check", False, False, False, None)
+    assert len(calls) == 1
+    assert "health" not in calls[0][0]
 
 
 def test_pc_port_is_explicit_loopback_only():

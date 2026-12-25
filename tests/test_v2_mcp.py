@@ -1017,14 +1017,19 @@ def test_fast_card_local_path_is_dropped_before_validation(vault):
 def test_worker_flag_controls_compute_tools(vault):
     broker = FakeBroker()
     reg = auth.Registry(records())
+    archive_shared = {"read_preview"}
     with running_client(vault, reg, broker=broker, worker=False) as client:
         pc = tools(client, PC_TOKEN)
         gw = tools(client, GW_TOKEN, full_headers())
-        assert not (COMPUTE_TOOLS & pc.keys())
-        assert not (COMPUTE_TOOLS & gw.keys())
+        assert not ((COMPUTE_TOOLS - archive_shared) & pc.keys())
+        assert not ((COMPUTE_TOOLS - archive_shared) & gw.keys())
+        assert archive_shared <= pc.keys() and archive_shared <= gw.keys()
+        assert "read_preview" not in tools(client, GW2_TOKEN, headers(
+            subject=SUBJECT2, session=SESSION2, message=MESSAGE2, gateway=GW2_GATEWAY
+        ))
         assert TOPIC_TOOLS | NOTE_TOOLS <= pc.keys()
         assert WRITE_TOOLS <= pc.keys()
-        for name in COMPUTE_TOOLS:
+        for name in COMPUTE_TOOLS - archive_shared:
             result = tool_result(client, PC_TOKEN, name, {"vault": VAULT})
             assert result["isError"], (name, result)
         assert broker.calls == []

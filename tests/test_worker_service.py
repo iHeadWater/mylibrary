@@ -96,6 +96,19 @@ def test_bad_private_cert_never_falls_back_to_global_trust(tmp_path, origin, ext
         transport.Client(config.parent / "state", "a" * 20, "b" * 64)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX private worker-client export")
+def test_remote_worker_client_uses_system_tls_without_custom_ca(tmp_path):
+    config = tmp_path.resolve() / "worker.json"
+    config.write_text(
+        json.dumps({"origin": "https://worker.example.org:8765", "token": "T" * 64}),
+        encoding="utf-8",
+    )
+    config.chmod(0o600)
+    client = transport.Client(config.parent / "state", "a" * 20, "b" * 64)
+    assert client.origin == "https://worker.example.org:8765"
+    assert client.context is None
+
+
 def test_unmounted_oversize_or_low_space_disk_refused(tmp_path, monkeypatch):
     from scripts import worker_service as ctl
 
@@ -255,6 +268,39 @@ def test_stale_clock_does_not_hide_stopped_runner(tmp_path):
     future = time.time() + 86400
     os.utime(hb, (future, future))
     assert svc.health()["status"] == "offline"
+
+
+def test_standalone_runner_health_accepts_fresh_and_rejects_expired_heartbeat(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.worker import service
+
+    monkeypatch.setattr(service, "JOBS", tmp_path)
+    monkeypatch.setattr(service, "validate_host", lambda: None)
+    heartbeat = tmp_path / "heartbeat.json"
+    heartbeat.write_text(
+        json.dumps(
+            {
+                "status": "online",
+                "version": "old-compatible-version",
+                "video_configured": False,
+                "endpoints_called": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    service.main("standalone-runner-health")
+    os.utime(heartbeat, (time.time() - 46, time.time() - 46))
+    with pytest.raises(Problem, match="NODE_OFFLINE"):
+        service.main("standalone-runner-health")
+
+
+def test_worker_compose_uses_standalone_runner_health_without_smoke_or_mini_volume():
+    cfg = yaml.safe_load((ROOT / "docker/compose.worker.yml").read_text(encoding="utf-8"))
+    runner = cfg["services"]["runner"]
+    assert "standalone-runner-health" in str(runner.get("healthcheck", {}).get("test", []))
+    assert "MYLIBRARY_SMOKE" not in str(runner)
+    assert "MINI_VOLUME_ID" not in str(runner)
 
 
 @pytest.mark.parametrize(

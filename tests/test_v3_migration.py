@@ -5,6 +5,7 @@ import importlib
 import json
 import os
 import shutil
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -784,6 +785,133 @@ def test_worker_drain_check_rejects_real_active_synthetic_job_without_docker(tmp
     with pytest.raises(Problem, match="TASKS_NOT_DRAINED"):
         check_worker_drained(worker_home)
     assert service.call(job, "f" * 64, "status")["status"] == "running"
+
+
+def test_worker_drain_accepts_clean_database_and_valid_old_heartbeat(tmp_path, monkeypatch):
+    from scripts.library_migration import check_worker_drained
+    from hydrolitagent.worker import runner
+
+    worker_home = tmp_path.resolve() / "mylibrary-mini"
+    jobs = worker_home / "disk/jobs"
+    jobs.mkdir(parents=True, mode=0o700)
+    volume = "a" * 32
+    for path, content in (
+        (worker_home / "volume-id", volume),
+        (jobs / ".volume", volume),
+    ):
+        path.write_text(content, encoding="ascii")
+        path.chmod(0o600)
+    for directory in (worker_home, worker_home / "disk", jobs):
+        directory.chmod(0o700)
+
+    from hydrolitagent.worker.node import Service
+
+    service = Service(jobs.resolve(), "b" * 64)
+    assert (jobs / "jobs.sqlite").is_file()
+    lock = worker_home / "runner.lock"
+    lock.touch(mode=0o600)
+
+    def offline_preflight():
+        raise Problem("MODEL_NOT_CONFIGURED")
+
+    monkeypatch.setattr(runner.pipeline, "preflight", offline_preflight)
+    runner.heartbeat(service, force=True)
+    heartbeat = json.loads((jobs / "heartbeat.json").read_bytes())
+    heartbeat["version"] = "3d791f3.1"
+    (jobs / "heartbeat.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+    (jobs / "heartbeat.json").chmod(0o600)
+    assert lock.read_bytes() == b""
+    with sqlite3.connect(jobs / "jobs.sqlite") as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone() == (0,)
+    check_worker_drained(worker_home)
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed", "stale"])
+def test_worker_drain_rejects_missing_or_invalid_heartbeat(tmp_path, damage):
+    from scripts.library_migration import check_worker_drained
+
+    worker_home = tmp_path.resolve() / "mylibrary-mini"
+    jobs = worker_home / "disk/jobs"
+    jobs.mkdir(parents=True, mode=0o700)
+    volume = "a" * 32
+    for path, content in (
+        (worker_home / "volume-id", volume),
+        (jobs / ".volume", volume),
+    ):
+        path.write_text(content, encoding="ascii")
+        path.chmod(0o600)
+    from hydrolitagent.worker.node import Service
+
+    Service(jobs.resolve(), "b" * 64)
+    for directory in (worker_home, worker_home / "disk", jobs):
+        directory.chmod(0o700)
+    heartbeat = jobs / "heartbeat.json"
+    if damage == "malformed":
+        heartbeat.write_text("not json", encoding="ascii")
+        heartbeat.chmod(0o600)
+    elif damage == "stale":
+        heartbeat.write_text(
+            json.dumps(
+                {
+                    "status": "online",
+                    "version": "old",
+                    "video_configured": False,
+                    "reason": "MODEL_NOT_CONFIGURED",
+                    "endpoints_called": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        heartbeat.chmod(0o600)
+        os.utime(heartbeat, (1, 1))
+    with pytest.raises(Problem):
+        check_worker_drained(worker_home)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX exclusive runner lock")
+def test_worker_drain_rejects_active_runner_lock(tmp_path):
+    import fcntl
+
+    from scripts.library_migration import check_worker_drained
+    from hydrolitagent.worker.node import Service
+
+    worker_home = tmp_path.resolve() / "mylibrary-mini"
+    jobs = worker_home / "disk/jobs"
+    jobs.mkdir(parents=True, mode=0o700)
+    volume = "a" * 32
+    for path, content in (
+        (worker_home / "volume-id", volume),
+        (jobs / ".volume", volume),
+    ):
+        path.write_text(content, encoding="ascii")
+        path.chmod(0o600)
+    Service(jobs.resolve(), "b" * 64)
+    heartbeat = jobs / "heartbeat.json"
+    heartbeat.write_text(
+        json.dumps(
+            {
+                "status": "online",
+                "version": "old",
+                "video_configured": False,
+                "reason": "MODEL_NOT_CONFIGURED",
+                "endpoints_called": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    heartbeat.chmod(0o600)
+    for directory in (worker_home, worker_home / "disk", jobs):
+        directory.chmod(0o700)
+    lock = (worker_home / "runner.lock").open("a+")
+    lock_path = Path(lock.name)
+    lock_path.chmod(0o600)
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(Problem):
+            check_worker_drained(worker_home)
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
 
 
 def test_legacy_upgrade_client_action_is_removed(tmp_path, monkeypatch):
