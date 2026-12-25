@@ -140,6 +140,12 @@ def _proxy_config(raw: str) -> str:
 
 @contextmanager
 def options(runtime: str | None, ejs: str | None):
+    # Existing dedicated nodes ship plain yt-dlp. Keep their public-only
+    # extraction mode if neither JS component is bundled. New installations
+    # require both components and never silently downgrade their configuration.
+    if not runtime and not ejs and os.getenv("MYLIBRARY_DEDICATED_NODE") == "1":
+        yield ["--no-js-runtimes", "--no-remote-components"], None
+        return
     if not runtime:
         raise SourceError("JS_RUNTIME_MISSING")
     if not ejs:

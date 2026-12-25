@@ -42,8 +42,8 @@ def preflight():
     # This PC version emits a synchronous diagnostic *before* either fallback.
     # Refuse a different implementation until the policy is reviewed again.
     pins = {
-        "cloud": "b32959bfa89e36903a13673cca161969cf869722cdc07f767ffd965d5986f5dd",
-        "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796",
+        "cloud": "4fe4a97e828596a2cb408546e2d5b8154fee67cccf1ebd47ff5269df2ec766f8",
+        "asr": "43fa277ee0737402c3d654e7d87521ffca8c123a3d0494ee41b66fc48299f3b6",
         "__main__": "109c7271fa9ea16c67864b6c026586ee7a6b59605f88a2622e0bf146be0a0db3",
     }
     if any(

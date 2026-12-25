@@ -4,11 +4,81 @@ import base64
 import json
 import shutil
 import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from hydrolitagent.literature.video_notes import client, cloud, download
+from hydrolitagent.literature.video_notes import (
+    _youtube,
+    client,
+    cloud,
+    download,
+    frames,
+    online,
+)
 from hydrolitagent.video_service import pipeline, preview
+
+
+def test_only_legacy_nodes_can_use_plain_ytdlp(monkeypatch):
+    monkeypatch.delenv("MYLIBRARY_DEDICATED_NODE", raising=False)
+    with (
+        pytest.raises(online.SourceError, match="JS_RUNTIME_MISSING"),
+        _youtube.options(None, None),
+    ):
+        pytest.fail("standalone services must not silently disable JavaScript")
+    monkeypatch.setenv("MYLIBRARY_DEDICATED_NODE", "1")
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(
+            stdout='{"id":"X4SyCMN4P8Y","title":"clip","duration":8}'
+        )
+
+    monkeypatch.setattr(download, "youtube_runtime", lambda: None)
+    monkeypatch.setattr(download, "ejs_version", lambda: None)
+    monkeypatch.setattr(download, "_ytdlp", lambda: ["yt-dlp"])
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    key = "youtube-X4SyCMN4P8Y"
+    assert download.metadata(key)["duration"] == 8
+    download.download_media(key, Path("media.mp4"))
+    assert len(calls) == 2
+    assert all("--no-js-runtimes" in cmd and "--cookies" not in cmd for cmd in calls)
+
+
+def test_decoder_processes_get_no_worker_credentials(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    from hydrolitagent.literature.video_notes import asr
+
+    private = {
+        "DEEPSEEK_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "OPENAI_API_KEY",
+        "MYLIBRARY_VIDEO_CLIENTS_FILE",
+        "MYLIBRARY_YOUTUBE_COOKIES_FILE",
+        "MYLIBRARY_YOUTUBE_PROXY",
+    }
+    for key in private:
+        monkeypatch.setenv(key, "fixture")
+    calls = []
+
+    def run(cmd, *, env, **kwargs):
+        assert not private.intersection(env)
+        calls.append(cmd[0])
+        if cmd[-1].endswith(".part"):
+            Path(cmd[-1]).write_bytes(b"audio")
+        return SimpleNamespace(stdout="8" if kwargs.get("text") else bytes(4))
+
+    monkeypatch.setattr(frames, "ffmpeg_bin", lambda: "ffmpeg")
+    monkeypatch.setattr(cloud, "ffmpeg_bin", lambda: "ffmpeg")
+    monkeypatch.setattr(subprocess, "run", run)
+    media = tmp_path / "video.mp4"
+    cloud._run_ffmpeg(media, 0, 8, tmp_path / "chunk.mp3")
+    assert cloud._probe_duration(media) == 8
+    asr.decode_audio(media)
+    frames.extract(media, 2, tmp_path / "frame.jpg")
+    assert len(calls) == 4
 
 
 def test_download_to_draft_with_real_decoding(tmp_path, monkeypatch):
