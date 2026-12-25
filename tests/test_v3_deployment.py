@@ -123,6 +123,31 @@ def _fake_host_stack(home, monkeypatch, response):
     return host, calls
 
 
+def _synthetic_probe_clients(host, home, *, next_client=False):
+    server = home / "server"
+    registry = json.loads((server / "clients.json").read_bytes())
+    for record in registry["clients"]:
+        if record["id"] == "desktop":
+            record["enabled"] = False
+    if next_client:
+        token = "a" * 64
+        record = host.clients.record(
+            "local-next", "local", token, [host.auth.TOPICS_READ]
+        )
+        registry["clients"].append(record)
+        folder = home / "clients/local-next"
+        folder.mkdir(mode=0o700)
+        desktop = json.loads((home / "clients/desktop/client.json").read_bytes())
+        host.clients.write_json(
+            folder / "client.json",
+            host.clients.client_doc(desktop["vault"], token, desktop["ca_pem"]),
+        )
+    host.clients.write_json(
+        server / "clients.json", host.clients.registry_doc(registry["clients"])
+    )
+    host.clients.validate_layout(home)
+
+
 def test_host_probe_selects_first_enabled_local_reader_not_external_env(
     tmp_path, monkeypatch
 ):
@@ -130,10 +155,7 @@ def test_host_probe_selects_first_enabled_local_reader_not_external_env(
     host, calls = _fake_host_stack(
         home, monkeypatch, {"ok": True, "api_version": 1, "total": 2}
     )
-    host.clients.manage(home, "disable", client="desktop")
-    host.clients.manage(
-        home, "add", client="local-next", kind="local", permissions="topics.read"
-    )
+    _synthetic_probe_clients(host, home, next_client=True)
     result = host.stack(home, "check", False, False, False, None)
     assert result["total"] == 2
     run = next((args, env) for args, env in calls if "run" in args)
@@ -147,7 +169,7 @@ def test_host_without_local_reader_reports_health_only(tmp_path, monkeypatch):
         monkeypatch,
         {"ok": True, "api_version": 1, "check": "health_only"},
     )
-    host.clients.manage(home, "disable", client="desktop")
+    _synthetic_probe_clients(host, home)
     result = host.stack(home, "check", False, False, False, None)
     assert result == {"ok": True, "api_version": 1, "check": "health_only"}
     assert any("health" in args for args, _env in calls)
