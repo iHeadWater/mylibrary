@@ -8,7 +8,7 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
-from hydrolitagent.archive import attachments, notes
+from hydrolitagent.archive import attachments, notes, query
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
 from hydrolitagent.literature.video_notes import online
@@ -217,16 +217,15 @@ def document(client, task):
 
 def open_preview(key, task, client, offset=0):
     info, text = document(client, task)
-    if type(offset) is not int or not 0 <= offset < len(text):
-        raise Problem("INVALID_OFFSET")
+    page, next_page = query.redacted_preview(text, offset, query.PREVIEW_PAGE)
     result = dict(
         status="ready",
         job=key,
         title=info["title"],
         images=max(0, len(info["files"]) - 2),
         timeline=info["timeline"],
-        markdown=text[offset : offset + 5500],
-        next=offset + 5500 if offset + 5500 < len(text) else None,
+        markdown=page,
+        next=next_page,
     )
     if client.origin == MINI_ORIGIN:
         result["delivery"] = "chat"

@@ -16,6 +16,11 @@ PARAMS = {
     "search": {"query", "limit"},
 }
 REGISTRY = "topics/_registry.toml"
+PREVIEW_PAGE = 5500
+
+
+class _RedactedText(str):
+    """A page sliced from an already fully redacted document."""
 
 
 def page(rows, offset, limit):
@@ -104,6 +109,8 @@ def public_url(match):
 
 def redact(value):
     """Remove URL credentials and signed parameters after PC ranking."""
+    if isinstance(value, _RedactedText):
+        return str(value)
     if isinstance(value, str):
         # Adjacent Markdown links often have no whitespace between them.
         return re.sub(
@@ -117,6 +124,16 @@ def redact(value):
     if isinstance(value, dict):
         return {k: redact(v) for k, v in value.items()}
     return value
+
+
+def redacted_preview(text, offset=0, limit=PREVIEW_PAGE):
+    """Redact the full document once, then slice one preview page."""
+    redacted = redact(text)
+    if type(offset) is not int or not 0 <= offset < len(redacted):
+        raise Problem("INVALID_OFFSET")
+    end = offset + limit
+    page = _RedactedText(redacted[offset:end])
+    return page, end if end < len(redacted) else None
 
 
 def query(root, files, op, args, offset, limit):

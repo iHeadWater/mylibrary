@@ -308,17 +308,13 @@ def run(engine, caller, scope, tool, data, root):
         ):
             raise Problem("INVALID_REQUEST")
         if "route" in task:
-            route = query.redact(task["route"])
-            offset = data.get("offset", 0)
-            if type(offset) != int or not 0 <= offset < len(route):
-                raise Problem("INVALID_OFFSET")
-            page = route[offset : offset + PREVIEW_PAGE]
+            page, next_page = query.redacted_preview(
+                task["route"], data.get("offset", 0), PREVIEW_PAGE
+            )
             return {
                 "job": key,
                 "markdown": page,
-                "next": offset + PREVIEW_PAGE
-                if offset + PREVIEW_PAGE < len(route)
-                else None,
+                "next": next_page,
             }
         if "remote" not in task or not task.get("granted"):
             raise Problem("INVALID_REQUEST")

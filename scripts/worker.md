@@ -18,12 +18,12 @@
 
 ```sh
 docker compose -f docker/compose.worker.yml config -q
-docker compose -f docker/compose.worker.yml up -d --build
+docker compose -f docker/compose.worker.yml up -d --build --wait --wait-timeout 120
 docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitagent.worker.service standalone-runner-health
 ```
 
 - 独立 Linux runner 健康检查使用 `standalone-runner-health`：执行专用节点条件检查，核对 `/jobs/heartbeat.json` 是真实、可读且不超过 45 秒的新鲜心跳，不依赖 Mac mini 专属的 `MYLIBRARY_SMOKE` 或卷标记；缺失、过期、未来时间或无效心跳失败。Mac mini 的 `runner-health` 保留完整卷与资源校验，二者不要混用。
-- Linux 部署先执行 `docker compose -f docker/compose.worker.yml config -q` 检查语法。
+- Linux 部署先执行 `docker compose -f docker/compose.worker.yml config -q` 检查语法；`up` 使用 `--wait --wait-timeout 120` 等待容器健康就绪后再手动执行健康检查，避免 `exec` 早于第一个心跳。
 
 4. 用独立主机的 HTTPS 反向代理将该域名的 `/v1/` 和 `/read/` 原样转给回环地址 `127.0.0.1:8765`。只向受信发布服务网络开放 `/v1/`，允许授权预览访问 `/read/`。禁用请求体/响应缓存、请求体落盘、访问日志中的授权头及 Cookie；允许流式上传与长超时，文件最大 2 GiB。不要开放明文公网端口。仅限单主人；API 令牌持有者属于受信客户端，不能发给第三方。
 5. 管理员将以下内容作为只读文件提供，必须是普通文件、由共享服务宿主上运行发布服务的同一用户持有且仅该用户可读（权限 `0600` 或 `0400`）；不要由 root 或其他用户持有，尤其不要把 root 所有的 `0600` 文件挂载给非 root 容器。用真实 HTTPS 源站和同一个节点令牌替换示意值；域名后不带路径、查询参数或末尾斜线。文件**只含两个字段** `origin` 和 `token`，使用标准受信 TLS（不含 `ca_pem`）；这一二字段格式只用于外部 Linux 标准 TLS，同机 Mini 的三字段 `worker.json`（含 `ca_pem`）见 `worker_mini.md`。它与设置文件和所有模型凭据分开存放。

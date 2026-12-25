@@ -20,7 +20,7 @@ from hydrolitagent.storage.local import Local
 from hydrolitagent.topics.config import TopicsError, is_redirected
 from hydrolitagent.worker import contract as api
 
-PREVIEW_PAGE = 5500
+PREVIEW_PAGE = query.PREVIEW_PAGE
 
 
 class SampleDrive(Drive):
@@ -675,7 +675,9 @@ def describe(key, task):
         for k in ("file_info", "link", "images", "source", "media")
         if k in task
     }
-    route = query.redact(task["route"])
+    markdown, next_page = query.redacted_preview(
+        task["route"], 0, PREVIEW_PAGE
+    )
     return {
         **extras,
         "job": key,
@@ -684,6 +686,6 @@ def describe(key, task):
         "choices": task["choices"],
         "files": task["files"],
         "similar": task["similar"],
-        "markdown": route[:PREVIEW_PAGE],
-        "next": PREVIEW_PAGE if len(route) > PREVIEW_PAGE else None,
+        "markdown": markdown,
+        "next": next_page,
     }
