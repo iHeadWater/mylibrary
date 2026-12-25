@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from hydrolitagent.common import Problem
 from hydrolitagent.library_service import windows
-from hydrolitagent.library_service.catalog import Library, Local
+from hydrolitagent.library_service.catalog import Library
+from hydrolitagent.storage.local import Local
 from hydrolitagent.topics import vault
 from scripts import library_windows as host
-from scripts.hermes_video_preflight import Problem
 from scripts.library_service import sample
 
 win = pytest.mark.skipif(sys.platform != "win32", reason="Windows native host")

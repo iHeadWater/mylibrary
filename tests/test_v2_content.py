@@ -136,7 +136,7 @@ def _long_evidence_payload():
 
 @pytest.fixture
 def common():
-    return v2("hydrolitagent.common", "Problem").Problem
+    return v2("hydrolitagent.common", "Problem")
 
 
 @pytest.fixture

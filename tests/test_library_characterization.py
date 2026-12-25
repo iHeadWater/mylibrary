@@ -24,11 +24,11 @@ import pytest
 
 from hydrolitagent.capture import archive
 from hydrolitagent.capture.source import canonical, draft, source_id
-from hydrolitagent.daoyuan import notes as video_notes
+from hydrolitagent.archive import notes as video_notes
+from hydrolitagent.common import Problem
 from hydrolitagent.library_service.catalog import Library
 from hydrolitagent.topics import cli, search
 from hydrolitagent.topics.config import Ref, TopicsError, load_refs
-from scripts.hermes_video_preflight import Problem
 from scripts.library_service import sample
 
 
