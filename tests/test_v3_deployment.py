@@ -83,6 +83,13 @@ def _fake_host_stack(home, monkeypatch, response):
     if not shutil.which("openssl"):
         pytest.skip("temporary host TLS setup requires local openssl")
     host.provision(home)
+    home.parent.chmod(0o700)
+    home.chmod(0o700)
+    for path in home.rglob("*"):
+        if path.is_dir():
+            path.chmod(0o700)
+        elif path.is_file():
+            path.chmod(0o600)
     mini = SimpleNamespace(
         PROJECT="mylibrary-mini",
         compose_env=lambda _home, smoke: {"LIBRARY_PROBE_ID": "untrusted-env"},
