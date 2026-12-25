@@ -202,14 +202,16 @@ def fake_download(monkeypatch, duration=120, captions=True):
     monkeypatch.setattr(executor, "execute", inline)
 
 
-@pytest.mark.parametrize("duration", [None, True, 0, 4, 7200.01, float("nan"), "42"])
-def test_duration_blocks_download(service, monkeypatch, duration):
+@pytest.mark.parametrize(
+    "duration,code",
+    [(v, "METADATA_DURATION_UNKNOWN") for v in (None, True, 0, float("nan"), "42")]
+    + [(v, "UNSUPPORTED_DURATION") for v in (4, 7200.01)],
+)
+def test_duration_blocks_download(service, monkeypatch, duration, code):
     fake_download(monkeypatch, duration)
     info = service.submit(**CALLER, kind="download")
     assert service.run_once()
-    assert (
-        service.get(client="owner", job=info["job"])["error"] == "UNSUPPORTED_DURATION"
-    )
+    assert service.get(client="owner", job=info["job"])["error"] == code
     assert not list(service.root.rglob("media.mp4"))
 
 

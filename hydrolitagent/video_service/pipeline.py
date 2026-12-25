@@ -16,11 +16,11 @@ def _duration(meta):
     from hydrolitagent.literature.video_notes import frames
 
     duration = meta.get("duration")
-    if (
-        type(duration) not in (int, float)
-        or not 0 < duration <= contract.MAX_SECONDS
-        or not 0 < len(frames.frame_times(duration)) <= contract.MAX_IMAGES
-    ):
+    try:
+        online.check_duration(duration, contract.MAX_SECONDS)
+    except online.SourceError as exc:
+        raise VideoError(str(exc)) from None
+    if not 0 < len(frames.frame_times(duration)) <= contract.MAX_IMAGES:
         raise VideoError("UNSUPPORTED_DURATION")
     return duration
 
@@ -29,20 +29,8 @@ def _metadata(key):
     """Keep signed URLs in memory only. Pin the source before downloading."""
     raw = download.metadata(key)
     online.check_metadata(key, raw)
-    stable = {
-        "id": key,
-        "title": raw["title"].strip(),
-        "duration": _duration(raw),
-        "uploader": raw.get("uploader"),
-        "webpage_url": online.watch_url(key),
-        "platform": online.platform(key),
-        "description": (raw.get("description") or "")[:500],
-        "chapters": [
-            {"start": round(c["start_time"], 1), "title": c.get("title") or ""}
-            for c in (raw.get("chapters") or [])
-        ],
-    }
-    return stable, raw
+    _duration(raw)
+    return download.stable_metadata(key, raw), raw
 
 
 class _Progress:
@@ -128,10 +116,14 @@ def _reuse_media(work, cached, key):
         return
     if media.resolve() != media or not 0 < media.stat().st_size <= contract.MAX_MEDIA:
         raise VideoError("INVALID_MEDIA")
-    if json.loads(preview.read_asset(cached, "meta.json")).get("id") != key:
+    record = json.loads(preview.read_asset(cached, "meta.json"))
+    if record.get("id") != key:
         raise VideoError("INVALID_METADATA")
     tmp = work / "media.tmp"
     shutil.copyfile(media, tmp)
+    # prepare() requires a matching record before accepting any cached media.
+    if download.write_meta(work, record).get("id") != key:
+        raise VideoError("INVALID_METADATA")
     tmp.replace(work / "media.mp4")
 
 

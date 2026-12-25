@@ -20,7 +20,12 @@ PROXY = "MYLIBRARY_YOUTUBE_PROXY"
 
 
 def child_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in (COOKIES, PROXY)}
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in (COOKIES, PROXY, "MYLIBRARY_VIDEO_CLIENTS_FILE")
+        and not k.endswith("_API_KEY")
+    }
 
 
 def package_version(name: str) -> str | None:
@@ -139,7 +144,7 @@ def options(runtime: str | None, ejs: str | None):
         raise SourceError("JS_RUNTIME_MISSING")
     if not ejs:
         raise SourceError("JS_COMPONENT_MISSING")
-    args = ["--no-js-runtimes", "--js-runtimes", runtime, "--no-remote-components"]
+    args = ["--js-runtimes", runtime, "--no-remote-components"]
     proxy = os.environ.get(PROXY)
     config = _proxy_config(proxy) if proxy else None
     if config:

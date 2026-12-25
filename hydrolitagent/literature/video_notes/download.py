@@ -186,7 +186,7 @@ def _has_formats(data: dict) -> bool:
     return video and audio
 
 
-def _stable(key: str, data: dict) -> dict:
+def stable_metadata(key: str, data: dict) -> dict:
     """Allowlist both legacy cached fields and fresh yt-dlp metadata."""
     chapters = []
     raw_chapters = data.get("chapters")
@@ -224,7 +224,7 @@ def fetch_meta(bv: str) -> dict:
         online.check_duration(raw["duration"], None)
     elif not _has_formats(raw):
         raise SourceError("METADATA_DURATION_UNKNOWN")
-    result = _stable(bv, raw)
+    result = stable_metadata(bv, raw)
     if result["duration"] is None:
         # In-memory evidence for work_for_run. Never trust this flag from disk.
         result["_trial"] = True
@@ -354,7 +354,7 @@ def _prepare(
         meta = fetch_meta(bv)
     if meta is not cached:
         _validate_record(bv, meta)
-    info = _stable(bv, meta)
+    info = stable_metadata(bv, meta)
     trial = info["duration"] is None
     if not trial:
         online.check_duration(info["duration"], max_seconds)
