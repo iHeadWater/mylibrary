@@ -182,6 +182,7 @@ def test_server_settings_reject_ambiguous_drive_binding(tmp_path, data):
     server = write_v2_home(tmp_path / "home", research_binding())
     remote = tmp_path / "rclone.conf"
     remote.write_text(data, encoding="utf-8")
+    remote.chmod(0o600)
     with pytest.raises(Problem):
         settings.load_server(server, remote)
 
@@ -398,6 +399,7 @@ def test_readonly_and_publisher_authorization_and_journal_binding_are_separate(
         "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake-read\n",
         encoding="utf-8",
     )
+    publish.chmod(0o600)
     with pytest.raises(Problem):
         settings.check_remote(publish, write=True)
     publish.write_text(
@@ -445,10 +447,12 @@ def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
         '[gdrive]\ntype=drive\nscope=drive.readonly\ntoken={"access_token":"same-access","refresh_token":"same-refresh"}\n',
         encoding="utf-8",
     )
+    read_config.chmod(0o600)
     publish_config.write_text(
         '[gdrive]\ntype=drive\nscope=drive\ntoken={"access_token":"same-access","refresh_token":"same-refresh"}\n',
         encoding="utf-8",
     )
+    publish_config.chmod(0o600)
     assert settings.check_remote(read_config).intersection(
         settings.check_remote(publish_config, write=True)
     )
@@ -456,6 +460,7 @@ def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
         '[gdrive]\ntype=drive\nscope=drive\ntoken={"access_token":"write-access","refresh_token":"write-refresh"}\n',
         encoding="utf-8",
     )
+    publish_config.chmod(0o600)
     assert not settings.check_remote(read_config).intersection(
         settings.check_remote(publish_config, write=True)
     )
