@@ -64,6 +64,8 @@ def test_worker_overlay_requires_explicit_api_enablement():
     assert worker_client["read_only"] is True
     assert worker_client["bind"]["create_host_path"] is False
     assert cfg["networks"]["worker"]["external"] is True
+    assert cfg["networks"]["worker"]["name"] == "${LIBRARY_WORKER_NETWORK:?}"
+    assert all("ports" not in service for service in services.values())
     assert "docker.sock" not in str(cfg)
 
 
@@ -113,6 +115,11 @@ def test_worker_image_and_context_do_not_copy_or_import_legacy_scripts():
     worker_ignore_text = ignore.read_text(encoding="utf-8")
     assert "hydrolitagent/daoyuan" in worker_ignore_text
     assert "scripts/daoyuan" in worker_ignore_text
+    for compose_name in ("compose.worker-mini.yml", "compose.worker.yml"):
+        cfg = compose(compose_name)
+        build = next(service["build"] for service in cfg["services"].values() if "build" in service)
+        assert build["context"] == ".."
+        assert build["dockerfile"] == "docker/Dockerfile.worker"
 
 
 def transfer_api():
