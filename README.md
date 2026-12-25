@@ -25,6 +25,7 @@ mylibrary is a local-first research workspace for hydrology and water resources.
 - **Themes that last**: multiple cards form evolving candidate themes with versions, evidence references and focused readings. The result is an [Obsidian reading layer](docs/user-guide/cards/reading-in-obsidian.md) you can open as a vault.
 - **Local-first**: Zotero, Markdown, Obsidian. The papers and cards stay readable, editable and movable.
 - **Agent-native and scriptable**: open the repo in your coding agent and ask in natural language, or use the CLI and [MCP tools](docs/user-guide/mcp-tools.md).
+- **Shareable MCP library**: a generic HTTPS MCP service exposes read-only topics by default, with opt-in serial publishing, independent owner approvals, streamed uploads and isolated Worker jobs. See [Generic MCP access](docs/user-guide/library-mcp.md), [Shared topic query](docs/user-guide/library-service.md) and [Shared archive and migration](docs/user-guide/library-archive.md). The current candidate is unreleased and real host/gateway integration is not complete; old phone-direct entrypoints are retired.
 
 ## Quickstart
 
@@ -50,7 +51,9 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 
 - [User guide](docs/user-guide/index.md) — choose a workflow from ingest to evidence, content and video
 - [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 16 features
-- [MCP Server tools](docs/user-guide/mcp-tools.md) — the 12 tools, their arguments and return shapes
+- [MCP Server tools](docs/user-guide/mcp-tools.md) — the 12 Zotero tools, their arguments and return shapes
+- [Generic MCP library access](docs/user-guide/library-mcp.md) — permissions, trusted gateway headers, independent approvals, uploads and Worker tools
+- [Library service and deployment](docs/user-guide/library-service.md) · [Archive, Worker and migration](docs/user-guide/library-archive.md)
 - [Architecture](docs/development/architecture.md) — code structure, data flow and boundaries
 
 The detailed guides and feature manual are currently written in Chinese; the [project homepage](https://iheadwater.github.io/mylibrary/) is also in Chinese.

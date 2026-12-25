@@ -140,7 +140,7 @@ uv run hydrolitagent topics search "山洪 预警"
 uv run hydrolitagent topics search "CUDA" --json --limit 5
 ```
 
-默认最多返回 3 条，`--limit` 可设为 1–50；可以用 `--vault` 只在本次查询中指定另一个主题库。手机私聊收网页也会用这个查询给候选主题。
+默认最多返回 3 条，`--limit` 可设为 1–50；可以用 `--vault` 只在本次查询中指定另一个主题库。网页笔记预览也会用这个查询给候选主题。
 
 **第一次什么时候落盘？** 位置索引由 `topics build` 写入：对已有 vault 实现后跑一次
 `topics build` 会一次性补建全部现有主题；日常 `topics new` / `add` / `remove` 默认会

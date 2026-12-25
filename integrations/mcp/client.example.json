@@ -1,0 +1,5 @@
+{
+  "vault": "example-library",
+  "token": "REPLACE_WITH_64_LOWERCASE_HEX_CLIENT_TOKEN",
+  "ca_pem": "-----BEGIN CERTIFICATE-----\nREPLACE_WITH_SERVER_CERTIFICATE\n-----END CERTIFICATE-----\n"
+}

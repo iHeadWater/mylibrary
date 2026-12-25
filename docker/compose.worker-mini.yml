@@ -1,0 +1,89 @@
+# Started by scripts/worker_service.py. No host ports or Docker socket.
+x-service: &service
+  image: mylibrary-worker:1
+  pull_policy: never
+  read_only: true
+  user: "${MINI_UID:?}:${MINI_GID:?}"
+  init: true
+  pids_limit: 128
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:size=32m,noexec,nosuid,nodev"]
+  mem_limit: 512m
+  memswap_limit: 512m
+  cpus: 1
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+x-jobs: &jobs
+  type: bind
+  source: ${MINI_HOME:?}/disk/jobs
+  target: /jobs
+  bind: {create_host_path: false}
+x-env: &env
+  MYLIBRARY_DEDICATED_NODE: "1"
+  MYLIBRARY_VOLUME_ID: ${MINI_VOLUME_ID:?}
+  MYLIBRARY_SMOKE: ${MINI_OFFLINE:?}
+  MYLIBRARY_HOST_CHECKED_VOLUME: ${MINI_HOST_CHECKED_VOLUME:-0}
+x-health: &health
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 25s
+  start_interval: 2s
+services:
+  api:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker
+    restart: unless-stopped
+    networks:
+      access:
+        aliases: [mylibrary-api]
+    volumes:
+      - *jobs
+      - type: bind
+        source: ${MINI_HOME:?}/server
+        target: /server
+        read_only: true
+        bind: {create_host_path: false}
+    environment: *env
+    command: ["python", "-m", "hydrolitagent.worker.service", "api"]
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","hydrolitagent.worker.service","api-health"]
+  runner:
+    <<: *service
+    restart: unless-stopped
+    networks: [outbound]
+    volumes: [*jobs]
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 2
+    environment:
+      <<: *env
+      DASHSCOPE_BASE_URL: https://dashscope.aliyuncs.com/compatible-mode/v1
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    command: ["python", "-m", "hydrolitagent.worker.service", "runner"]
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","hydrolitagent.worker.service","runner-health"]
+  probe:
+    <<: *service
+    profiles: [tools]
+    networks: [access]
+    volumes:
+      - type: bind
+        source: ${MINI_HOME:?}/client
+        target: /client
+        read_only: true
+        bind: {create_host_path: false}
+    entrypoint: ["python","-m","hydrolitagent.worker.service"]
+    command: ["doctor"]
+networks:
+  access:
+    internal: true
+  outbound:
+    internal: ${MINI_OFFLINE:?}

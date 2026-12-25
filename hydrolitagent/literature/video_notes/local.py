@@ -45,7 +45,7 @@ def fingerprint(path: Path) -> str:
 
 
 def fingerprint_stream(handle, size: int) -> str:
-    """沿用 PC 指纹格式。允许道元用已经安全打开的文件，不重开路径。"""
+    """沿用 PC 指纹格式。允许调用方传入已经安全打开的文件句柄，避免重开路径。"""
     digest = hashlib.sha1()
     digest.update(str(size).encode("ascii"))
     for offset in [0, size - CHUNK] if size > CHUNK * 2 else [0]:

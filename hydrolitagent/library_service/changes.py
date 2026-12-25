@@ -1,14 +1,15 @@
-"""Plan ordinary sources via the PC CLI in a disposable metadata checkout."""
+"""Plan ordinary and web-note sources in a disposable metadata checkout."""
 
 import json
 import re
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
-from hydrolitagent.daoyuan import creation, notes, workflow
-from hydrolitagent.daoyuan.drive import CATALOG, MANIFEST, digest
+from hydrolitagent.archive import content, creation, notes
+from hydrolitagent.archive import state as archive_state
+from hydrolitagent.common import Problem, clean
+from hydrolitagent.storage.drive import CATALOG, MANIFEST, digest
 from hydrolitagent.topics import cli, config
-from scripts.hermes_video_preflight import Problem, clean
 
 
 def link_fields(link):
@@ -62,6 +63,13 @@ def check_destination(drive, material):
 
 
 def stage(drive, root, data, file):
+    if "web_note" in data:
+        if (
+            data.keys() - {"web_note", "topic", "new_topic"}
+            or ("topic" in data) == ("new_topic" in data)
+        ):
+            raise Problem("INVALID_REQUEST")
+        return content.stage_web(drive, root, data)
     new = "new_topic" in data
     link = "link" in data
     if (
@@ -202,7 +210,10 @@ def stage(drive, root, data, file):
         "similar": similar,
         "route": route + "\n" + detail,
         "files": list(changes),
-        "proposal": {"result": result, "files": workflow.encode_changes(changes, {})},
+        "proposal": {
+            "result": result,
+            "files": archive_state.encode_changes(changes, {}),
+        },
     }
 
 
@@ -217,7 +228,7 @@ def writes(drive, root, job):
         if changes[result["created_topic"] + "/index.md"] != job["route"].encode():
             raise Problem("REMOTE_CHANGED")
         job.update(before=before, creation_rows=rows)
-        return result, workflow.encode_changes(changes, {})
+        return result, archive_state.encode_changes(changes, {})
     proposed = job["proposal"]
     if "material" in proposed["result"]:
         check_destination(drive, proposed["result"]["material"])

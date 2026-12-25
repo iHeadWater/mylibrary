@@ -1,0 +1,46 @@
+# Synthetic smoke tools only. Stacked on compose.library.yml with a temporary
+# LIBRARY_HOME; never point it at a persistent deployment.
+x-client: &client
+  image: mylibrary-read:1
+  pull_policy: never
+  user: "${LIBRARY_UID:?}:${LIBRARY_GID:?}"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:size=96m,noexec,nosuid,nodev"]
+  mem_limit: 512m
+  memswap_limit: 512m
+  cpus: 1
+  pids_limit: 64
+  networks: [access]
+  logging:
+    driver: json-file
+    options: {max-size: "2m", max-file: "2"}
+x-ro: &ro
+  type: bind
+  read_only: true
+  bind: {create_host_path: false}
+services:
+  gateway-a:
+    <<: *client
+    profiles: [tools]
+    command: ["python","-m","hydrolitagent.library_service.check","gateway"]
+    volumes:
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/clients/gateway-a
+        target: /client
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/gateway/gateway-a
+        target: /gateway
+  gateway-b:
+    <<: *client
+    profiles: [tools]
+    command: ["python","-m","hydrolitagent.library_service.check","gateway"]
+    volumes:
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/clients/gateway-b
+        target: /client
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/gateway/gateway-b
+        target: /gateway

@@ -1,5 +1,0 @@
-name: mylibrary-vision
-version: 1.0.0
-description: 道元专用。经本人授权后调用百炼分析已备份的视频。
-provides_tools:
-  - mylibrary_analyze_video

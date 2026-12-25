@@ -76,9 +76,10 @@ nav:
       - 论文动画课: user-guide/paper-video.md
       - 视频笔记: user-guide/video-notes.md
       - 主题素材索引: user-guide/topics.md
-      - PC 和道元共享主题查询: user-guide/library-service.md
-      - 共享归档与隔离任务: user-guide/library-archive.md
-      - 手机私聊收网页: user-guide/mobile-capture.md
+      - 通用 MCP 接入与权限: user-guide/library-mcp.md
+      - 共享主题查询: user-guide/library-service.md
+      - 共享归档、Worker 与迁移: user-guide/library-archive.md
+      - 本地网页采集: user-guide/mobile-capture.md
       - 文献深度处理: user-guide/literature.md
       - Zotero 配置参考: user-guide/config.md
       - 文献卡与主题卡:
@@ -123,8 +124,10 @@ nav:
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
           - 主题位置清单（不建数据库）: adr/0008-topic-location-catalog.md
           - 共享查询的权限边界: adr/0009-library-query-service.md
+          - 多客户端共用一个知识库: adr/0010-library-mcp-clients.md
   - 版本说明:
       - 全部版本: releases/index.md
+      - 未发布候选变更: releases/unreleased.md
       - v0.1.7: releases/v0.1.7.md
       - v0.1.6: releases/v0.1.6.md
       - v0.1.5: releases/v0.1.5.md
