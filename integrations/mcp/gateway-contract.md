@@ -11,7 +11,7 @@
 - 只发送 `Authorization`；不接受任何 `X-MyLibrary-*` 上下文头。
 - 创建操作（`submit_job`、`preview_change`）必须带业务字段 `request_id`（`^[A-Za-z0-9_-]{1,96}$`）。服务端把它转换为该请求的内部 `message_id`；重试或幂等重发使用同一个 `request_id`，新操作使用新值。
 - `POST /v1/files` 本地客户端必须带单值 `X-MyLibrary-Request: <request_id>`。
-- 本地任务的主人在宿主交互终端用 `approve --job <任务号>` 独立批准；审批不经过 HTTP 或 MCP。
+- 本地任务的主人在宿主交互终端用 `approve --job "$JOB"`（`JOB` 为已设置的预览任务号环境变量）独立批准；审批不经过 HTTP 或 MCP。
 
 ### 网关客户端
 
@@ -177,7 +177,7 @@ CallToolResult 形状：
 
 ### 绑定与防重
 
-批准记录持久化在服务私有状态目录（`approvals.sqlite3`），绑定：
+批准记录持久化在发布服务私有状态目录 `journal/state/approvals.sqlite3`，绑定：
 
 - 任务 scope（库别名、库标记、客户端、主人、会话）；
 - `job`、`action`、`confirmation`；

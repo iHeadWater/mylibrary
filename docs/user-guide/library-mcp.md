@@ -58,7 +58,7 @@
 
 模型**不能批准**：`approve` / `record_approval` 不出现在 MCP 工具列表；`POST /v1/approvals` 不是模型工具。模型**不能输入服务路径、主机路径或库位置**（也不能填写 `role`、`permissions`、`subject`、`session`、凭据来宣称身份）；这类字段由服务直接拒绝，路径与配置只由宿主管理。
 
-- **本地宿主**：主人在交互终端核对预览后执行 `approve --job <任务号>`，输入确认串末 8 位。该命令不通过 MCP 暴露。
+- **本地宿主**：先把预览返回的任务号保存到环境变量 `JOB`，主人在交互终端核对预览后执行 `approve --job "$JOB"`，输入确认串末 8 位。该命令不通过 MCP 暴露。
 - **可信网关**：网关验证主人的另一条明确回复后提交 `POST /v1/approvals`，正文只含 `vault`、`job`、`action`、`confirmation`；`action` 限 `preserve_file`、`authorize_job`、`commit_change`。错误动作、缺少权限、静态只读网关或本地客户端都会拒绝。
 - 审批绑定任务归属、动作、预览摘要/消息、创建时间与确认消息，默认一小时有效。预览、查询、状态查询/请求消息不能再用作批准消息；同一批准消息只能批准一个任务的一个阶段。
 - 晚批准不延长已过期预览；本地批准同样核对任务原始 `created` 与当前时间，过期或无效时间戳不能执行。
@@ -68,7 +68,7 @@
 ## 附件、预览与返回
 
 - 附件**只走 `POST /v1/files`**：`Authorization`、`X-MyLibrary-Vault`、`X-Filename`（百分号编码）、`X-Content-SHA256`、`Content-Length`；本地加 `X-MyLibrary-Request`，网关加四个可信头和网关凭据且禁止 `X-MyLibrary-Request`。禁止分块传输、主机路径、Profile/手机缓存路径。
-- 普通文件上限 4 MiB；视频上限 2 GiB，并由独立备份同意保护；暂存总量 3 GiB。上传返回附件任务号，再作为 `preview_change` 的 `attachment`。
+- 普通文件上限 4 MiB；视频上限 2 GiB，并由独立备份同意保护；`POST /v1/files` 通道单次上限 2048 MiB；暂存总量 3 GiB，接收前需至少保留约 1 GiB 可用空间。上传返回附件任务号，再作为 `preview_change` 的 `attachment`。
 - `preview_change` 支持 `new_topic`/`topic` 与 `link`、`attachment`、`web_note` 或 Worker 成果来源；互斥来源不能混用。`web_note` 最多 1 MiB 业务参数，只有标题不能发布正文。预览不改库。
 - MCP 返回 CallToolResult：`content[0].text` 是 JSON 文本，`structuredContent` 是同结果对象（`ok`、`vault`、`api_version` 等），`isError` 标记失败；图片以 `ImageContent` 返回。
 - 分页用 `next` 作为下一次 `offset`；路线与笔记每页 4,000 字符；列表/详情默认 20、上限 50；最近视频默认 5、上限 50 并标明时间依据。失败返回稳定错误码；不要从错误推断空库。
