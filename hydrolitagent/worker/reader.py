@@ -9,6 +9,7 @@ from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
 
 from hydrolitagent.common import Problem
+from hydrolitagent.literature.video_notes.assemble import CSS
 from hydrolitagent.worker.contract import fingerprint
 
 
@@ -17,7 +18,8 @@ def page(body):
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         "<title>MyLibrary · 私密预览</title><style>"
-        "main{overflow-wrap:anywhere} input,button{padding:.65em;font-size:1em;max-width:90%}"
+        + CSS
+        + "main{overflow-wrap:anywhere} input,button{padding:.65em;font-size:1em;max-width:90%}"
         "</style><main>" + body + "</main></html>"
     ).encode()
 

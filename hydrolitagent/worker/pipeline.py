@@ -41,11 +41,9 @@ def preflight():
     assert_node()
     pins = {
         "cloud": "b32959bfa89e36903a13673cca161969cf869722cdc07f767ffd965d5986f5dd",
-        "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265acev1",
+        "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796",
         "__main__": "109c7271fa9ea16c67864b6c026586ee7a6b59605f88a2622e0bf146be0a0db3",
     }
-    asr_name = "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796"
-    pins["asr"] = asr_name
     if any(
         api.fingerprint(Path(video_notes.__file__).with_name(name + ".py").read_bytes())
         != h
