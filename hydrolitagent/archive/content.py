@@ -14,8 +14,6 @@ rules as ``capture.archive.publish`` and returns a plan without publishing.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import tempfile
 from pathlib import Path
@@ -28,7 +26,6 @@ from hydrolitagent.common import Problem, clean
 from hydrolitagent.literature.video_notes import online
 from hydrolitagent.storage.drive import CATALOG, MANIFEST, Drive, digest
 from hydrolitagent.storage.local import Local
-from hydrolitagent.storage.validation import entries as catalog_entries
 from hydrolitagent.topics import cli, scan, search
 from hydrolitagent.topics.config import (
     SLUG_PATTERN,
@@ -36,7 +33,6 @@ from hydrolitagent.topics.config import (
     TopicsError,
     load_refs,
 )
-from hydrolitagent.topics.publish import read_manifest
 
 CATALOG_MD = creation.CATALOG_MD
 PAGE_SIZE = 4000
@@ -85,6 +81,39 @@ def _note_result(source_rel, topics, text, offset):
     }
 
 
+_BV_KEY = re.compile(r"BV[A-Za-z0-9]{10}")
+_YOUTUBE_KEY = re.compile(r"youtube-[A-Za-z0-9_-]{11}")
+_LOCAL_KEY = re.compile(r"local-[a-f0-9]{10}")
+_KEY_FORMATS = (_BV_KEY, _YOUTUBE_KEY, _LOCAL_KEY)
+_TRAILING_KEY = re.compile(
+    r"[（(]((?:BV[A-Za-z0-9]{10})|(?:youtube-[A-Za-z0-9_-]{11})"
+    r"|(?:local-[a-f0-9]{10}))[）)]\s*$"
+)
+
+
+def _supported_key(value):
+    """Return whether ``value`` is a real video identifier format."""
+
+    return isinstance(value, str) and any(
+        pattern.fullmatch(value) for pattern in _KEY_FORMATS
+    )
+
+
+def _explicit_key(stem):
+    """Return the identifier explicitly encoded by a note filename, if any.
+
+    Only the bare filename and the conventional trailing ``（<id>）``
+    suffix produced by the video naming rules count as an explicit
+    identity hint.  An identifier merely mentioned inside a title is not
+    the file identity and yields no hint.
+    """
+
+    if _supported_key(stem):
+        return stem
+    match = _TRAILING_KEY.search(stem)
+    return match.group(1) if match else None
+
+
 def _video_key(args):
     has_url = "url" in args
     has_id = "video_id" in args
@@ -96,20 +125,19 @@ def _video_key(args):
         except online.SourceError:
             raise Problem("INVALID_LINK") from None
     key = args["video_id"]
-    if (
-        not isinstance(key, str)
-        or not clean(key, 128)
-        or any(char.isspace() for char in key)
-        or "/" in key
-        or "\\" in key
-        or key.startswith(".")
-    ):
+    if not _supported_key(key):
         raise Problem("INVALID_REQUEST")
     return key
 
 
 def _video_topics(entries, key, aliases=()):
-    """Collect topic slugs associated with ``key`` or any alias of its note."""
+    """Collect topic slugs registered for ``key`` or an alias of its note.
+
+    Only real registrations count: ``mapping.toml`` videos, subtopic
+    videos and ``refs.toml`` entries of kind ``video``.  A plain link
+    placeholder (for example an unpromoted YouTube URL stored before a
+    note existed) never substitutes for an archived video registration.
+    """
 
     wanted = {key, *aliases}
     topics = []
@@ -119,18 +147,7 @@ def _video_topics(entries, key, aliases=()):
         for sub in mapping.subtopics:
             values.update(sub.videos)
         values.update(ref.value for ref in entry.refs if ref.kind == "video")
-        matched = bool(values & wanted)
-        if not matched:
-            for ref in entry.refs:
-                if ref.kind != "link":
-                    continue
-                try:
-                    if online.identify(ref.value) in wanted:
-                        matched = True
-                        break
-                except online.SourceError:
-                    continue
-        if matched:
+        if values & wanted:
             topics.append(mapping.slug)
     return sorted(dict.fromkeys(topics))
 
@@ -145,12 +162,19 @@ def _same_link(ref, identity):
 
 
 def _web_topics(entries, identity, note_rel):
+    """Return slugs holding both the source link and the file ref.
+
+    A lone link, a lone file reference, or the two references split
+    across different topics do not register the note body for reading.
+    """
+
     topics = []
     for entry in entries:
-        if any(
-            _same_link(ref, identity) or (ref.kind == "file" and ref.value == note_rel)
-            for ref in entry.refs
-        ):
+        has_link = any(_same_link(ref, identity) for ref in entry.refs)
+        has_file = any(
+            ref.kind == "file" and ref.value == note_rel for ref in entry.refs
+        )
+        if has_link and has_file:
             topics.append(entry.mapping.slug)
     return sorted(dict.fromkeys(topics))
 
@@ -251,17 +275,29 @@ def read(reader, tool, args):
             files = reader.list_files(["/sources/videos/*.md"])
             if not files:
                 raise Problem("NOT_REGISTERED")
-            reader.retrieve(root, files, set(files))
-            found = notes.source(root, key)
-            if found is None:
-                raise Problem("NOT_REGISTERED")
-            aliases = {
-                alias
-                for video in scan.scan_videos(root)
-                if video.path == found
-                for alias in video.keys
+            # Load only plausible candidates: files whose conventional
+            # filename identity is a different video are excluded by
+            # metadata alone, while arbitrarily named historical notes
+            # stay discoverable.  A filename hint never proves identity;
+            # every candidate body is verified by its frontmatter below.
+            candidates = {
+                rel for rel in files if (_explicit_key(Path(rel).stem) or key) == key
             }
-            topics = _video_topics(entries, key, aliases)
+            if not candidates:
+                raise Problem("NOT_REGISTERED")
+            reader.retrieve(root, files, candidates)
+            matches = [
+                video
+                for video in scan.scan_videos(root)
+                if key in video.keys
+                and (not key.startswith("youtube-") or "video:" + key in video.keys)
+            ]
+            if not matches:
+                raise Problem("NOT_REGISTERED")
+            if len(matches) > 1:
+                raise Problem("DUPLICATE_VIDEO")
+            found = matches[0].path
+            topics = _video_topics(entries, key, matches[0].keys)
             if not topics:
                 raise Problem("NOT_REGISTERED")
             rel = found.relative_to(root).as_posix()
@@ -452,7 +488,7 @@ def stage_web(drive, root, data):
                 root, before, changes, (generated, CATALOG, CATALOG_MD, MANIFEST)
             )
             result = {"topic": slug, "index": generated, "note": note_rel}
-            route = f"\n{item['title']} {item['url']}"
+            route = f"\n{item['title']} {item['url']}\n{query.redact(markdown)}"
             return {
                 "before": before,
                 "choices": [row],
@@ -465,33 +501,12 @@ def stage_web(drive, root, data):
                 },
             }
 
-        # New topic: mirror archive.creation.stage, then add the web refs
-        # to the topic the PC CLI just created in staging.
-        drive.require_new_folder(slug)
-        similar = creation.check_topic(root, items, before, spec)
-        recorded = read_manifest(root / MANIFEST)
-        for name in (CATALOG, CATALOG_MD):
-            if name not in before or recorded.get(name.split("/")[-1]) != (
-                hashlib.sha256((root / name).read_bytes()).hexdigest()
-            ):
-                raise Problem("INDEX_CONFLICT")
-        report = cli.create_topic(
-            root, slug, spec["title"], goal=spec["goal"], steps=tuple(spec["steps"])
-        )
-        if not report["ok"] or report["kept"]:
-            raise Problem("INDEX_CONFLICT")
-        created_rows = catalog_entries(
-            json.loads((root / CATALOG).read_text(encoding="utf-8"))
-        )
-        if len(created_rows) != len(rows) + 1:
-            raise Problem("INDEX_INCOMPLETE")
-        created_items = notes.catalog(root, created_rows)
-        entry = next((e for e in created_items if e.mapping.slug == slug), None)
-        if entry is None:
-            raise Problem("INDEX_INCOMPLETE")
+        # New topic: reuse creation.stage for the topic creation
+        # validation, scaffold, catalog checks and write ordering, then
+        # register the web note on the topic it just created in staging.
         note_exists = _load_existing_note(drive, root, before, note_rel, markdown)
-        folder = entry.mapping.path.parent
-        refs_path = folder / "refs.toml"
+        result, changes, similar = creation.stage(root, drive, rows, before, spec)
+        refs_path = root / spec["path"] / "refs.toml"
         old, warnings = load_refs(refs_path)
         if warnings:
             raise Problem("REF_CONFLICT")
@@ -500,9 +515,9 @@ def stage_web(drive, root, data):
             Ref("file", note_rel, item["title"] + " · 笔记"),
         ]
         extra = [ref for ref in extra if ref not in old]
-        changes = {}
         if extra:
             _append_refs(refs_path, old, extra)
+            changes[refs_path.relative_to(root).as_posix()] = refs_path.read_bytes()
         if not note_exists:
             target = root / note_rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -512,27 +527,20 @@ def stage_web(drive, root, data):
         if not built["ok"] or built["dirty"]:
             raise Problem("INDEX_CONFLICT")
         _check_built(root, slug, note_rel)
-        paths = [
-            spec["path"] + "/" + name
-            for name in ("index.md", "refs.toml", "mapping.toml")
-        ]
-        paths.extend([generated, CATALOG_MD, MANIFEST, CATALOG])
-        for rel in paths:
+        for rel in (generated, CATALOG_MD, MANIFEST, CATALOG):
             changes[rel] = (root / rel).read_bytes()
         if len(changes[CATALOG]) > 2 * 1024 * 1024:
             raise Problem("CATALOG_TOO_LARGE")
-        result = {
-            "topic": slug,
-            "index": generated,
-            "created_topic": spec["path"],
-            "note": note_rel,
-        }
+        result = {**result, "note": note_rel}
         route_text = (root / spec["path"] / "index.md").read_text(encoding="utf-8")
+        route = (
+            route_text + f"\n{item['title']} {item['url']}\n{query.redact(markdown)}"
+        )
         return {
             "before": before,
             "choices": [spec],
             "similar": similar,
-            "route": route_text + f"\n{item['title']} {item['url']}",
+            "route": route,
             "files": list(changes),
             "proposal": {
                 "result": result,
