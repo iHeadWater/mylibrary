@@ -700,6 +700,13 @@ def test_transfer_interrupted_before_journal_reuses_verified_content(
         "sha256": fingerprint(raw),
         "size": len(raw),
     }
+    with pytest.raises(Problem):
+        call(
+            "upload_file",
+            "wrong-digest",
+            stream=io.BytesIO(raw),
+            **{**data, "sha256": fingerprint(b"evil")},
+        )
     with monkeypatch.context() as mp:
         original = state.save
 
@@ -1004,13 +1011,10 @@ def test_gateway_approval_is_bound_to_action_job_context_and_message(library):
     ):
         with pytest.raises(Problem):
             call.grant(draft, "commit_change", **{**context, **wrong})
-    try:
+    with pytest.raises(Problem):
         call.grant(draft, "preserve_file", message="wrong-action", **context)
-    except Problem:
-        pass
-    else:
-        with pytest.raises(Problem):
-            call("commit_change", "after-wrong", **context, **choice(draft))
+    with pytest.raises(Problem):
+        call("commit_change", "after-wrong", **context, **choice(draft))
     with pytest.raises(Problem):
         call("commit_change", "commit-one", **context, **choice(draft))
     call.grant(draft, "commit_change", message="approve-one", **context)
@@ -1027,6 +1031,39 @@ def test_gateway_approval_is_bound_to_action_job_context_and_message(library):
     receipt = call("commit_change", "commit-one", **context, **choice(draft))
     assert receipt["status"] == "saved"
     assert call("commit_change", "commit-one", **context, **choice(draft)) == receipt
+
+
+def test_status_message_cannot_be_reused_as_approval_message(library):
+    call = library
+    draft = call("preview_change", "preview-status", topic="river", link=LINK)
+    call("get_job", "status-shared", job=draft["job"])
+    with pytest.raises(Problem):
+        call.grant(draft, "commit_change", message="status-shared")
+
+
+def test_local_approval_expires_before_approval(library, monkeypatch):
+    call = library
+    actions = v2("hydrolitagent.library_service.actions", "Actions")
+    clock = [1000.0]
+    monkeypatch.setattr(actions.time, "time", lambda: clock[0])
+    draft = call("preview_change", "local-expiry", client_type="local", topic="river", link=LINK)
+    clock[0] += 3700
+    with pytest.raises(Problem):
+        call.engine.approve(draft["job"], draft["confirmation"])
+
+
+def test_local_approval_expires_before_first_commit_without_writes(library, monkeypatch):
+    call = library
+    actions = v2("hydrolitagent.library_service.actions", "Actions")
+    clock = [2000.0]
+    monkeypatch.setattr(actions.time, "time", lambda: clock[0])
+    before = snapshot(call.vault)
+    draft = call("preview_change", "local-commit-expiry", client_type="local", topic="river", link=LINK)
+    call.engine.approve(draft["job"], draft["confirmation"])
+    clock[0] += 3700
+    with pytest.raises(Problem):
+        call("commit_change", "local-commit-expiry-run", client_type="local", **choice(draft))
+    assert snapshot(call.vault) == before
 
 
 def test_web_note_previews_approves_publishes_and_reads_back(library):
