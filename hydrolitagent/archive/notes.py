@@ -1,11 +1,10 @@
-"""Render a cited reading note and rebuild the selected PC topic in staging."""
+"""Stage a verified Worker note and rebuild the selected PC topic."""
 
-import json
 import os
 from pathlib import Path
 
 from hydrolitagent.common import Problem, clean
-from hydrolitagent.literature.video_notes import fmt, online
+from hydrolitagent.literature.video_notes import online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.storage.drive import CATALOG, MANIFEST, digest
 from hydrolitagent.topics import cli, search
@@ -39,123 +38,6 @@ def catalog(root, rows):
     if actual != expected:
         raise Problem("STALE_CATALOG")
     return items
-
-
-def registration(note):
-    if not isinstance(note, dict) or set(note) != {"topics"}:
-        raise Problem("NO_VIDEO_EVIDENCE")
-    return {
-        "topics": note["topics"],
-        "chapters": [],
-        "summary": "待解读。仅登记视频素材，未分析内容。",
-        "limits": "没有字幕或云端分析结果。原片已单独保存并核验。",
-    }
-
-
-def render(video, note):
-    if (
-        not isinstance(note, dict)
-        or not isinstance(note.get("topics"), dict)
-        or not note["topics"]
-    ):
-        raise Problem("INVALID_NOTE")
-    if video.get("link_only"):
-        if set(note) != {"topics"}:
-            raise Problem("NO_VIDEO_EVIDENCE")
-        return "仅保存 YouTube 链接（未解读）\n\n" + online.youtube_link(
-            video["id"]
-        ), []
-    is_file = video.get("source") == "file"
-    chapters = note.get("chapters")
-    minimum = 0 if is_file and not video["cues"] else 1
-    if not isinstance(chapters, list) or not minimum <= len(chapters) <= 60:
-        raise Problem("INVALID_NOTE")
-    title = plain(video["title"], 240)
-    meta = {
-        "title": title,
-        "platform": "local" if is_file else online.platform(video["id"]),
-        "source_id": "video:" + video["id"],
-        "author": video["author"],
-    }
-    if is_file:
-        kind = "飞书附件（缓存可能过期）" if video["attachment"] else "本地视频"
-        description = f"{kind} · {plain(video['filename'], 300)} · {video['bytes']} 字节 · [原片](../../{video['original']})"
-        meta.update(
-            source_type="video",
-            file_bytes=video["bytes"],
-            original=video["original"],
-            sha256=video["sha256"],
-            md5=video["md5"],
-            file_date=video["date"],
-        )
-        evidence = video["origin"]
-    else:
-        url = online.watch_url(video["id"])
-        if meta["platform"] == "youtube":
-            meta["url"] = url
-        meta["duration_s"] = int(video["duration"])
-        description = f"[原视频]({url}) · {plain(video['author'] or '未知作者')} · {fmt(video['duration'])}"
-        evidence = video["origin"] + "。以下为道元解读，请对照原视频核实。"
-    lines = [
-        "---",
-        *(
-            key + ": " + json.dumps(val, ensure_ascii=False)
-            for key, val in meta.items()
-        ),
-        "---",
-        "",
-        "# " + title,
-        "",
-        description,
-        "",
-        "依据：" + evidence,
-        "",
-        "## 核心观点",
-        "",
-        plain(note.get("summary")),
-    ]
-    timeline = []
-    last = 0
-    for chapter in chapters:
-        i = chapter.get("cue") if isinstance(chapter, dict) else None
-        if type(i) is not int or not last < i <= len(video["cues"]):
-            raise Problem("INVALID_NOTE")
-        last = i
-        cue = video["cues"][i - 1]
-        sec = int(cue["start"])
-        stamp = (
-            fmt(sec)
-            if is_file
-            else f"[{fmt(sec)}]({online.watch_url(video['id'], sec)})"
-        )
-        label = stamp + " " + plain(chapter.get("heading"), 100)
-        timeline.append("- " + label)
-        lines.extend(
-            [
-                "",
-                "## " + label,
-                "",
-                plain(chapter.get("body"), 4000),
-                "",
-                ("> 云端画面描述　" if cue.get("visual") else "> 原文片段　")
-                + plain(cue["text"][:240]),
-            ]
-        )
-    if video["frames"]:
-        lines.extend(["", "## 视频画面"])
-        for frame in video["frames"]:
-            name = frame["name"]
-            lines.extend(
-                [
-                    "",
-                    f"![{fmt(frame['second'])}](../../media/videos/{video['id']}/{name})",
-                ]
-            )
-            description = note.get("visuals", {}).get(name)
-            if description:
-                lines.extend(["", plain(description)])
-    lines.extend(["", "## 适用条件与局限", "", plain(note.get("limits")), ""])
-    return "\n".join(lines), timeline
 
 
 def interpretation(video, note, slug, timeline, full, folder):
@@ -246,10 +128,15 @@ def stage(root, rows, before, video, note, slug):
 
 def stage_video(root, folder, video, note, slug, targets):
     bv = video["id"]
-    if "pc_body" in video:
-        text, timeline = video["pc_body"], video["pc_timeline"]
-    else:
-        text, timeline = render(video, note)
+    # Only verified Worker notes may be staged; never regenerate one locally.
+    text, timeline = video.get("pc_body"), video.get("pc_timeline")
+    if (
+        not isinstance(text, str)
+        or not text
+        or not isinstance(timeline, list)
+        or not all(isinstance(item, str) for item in timeline)
+    ):
+        raise Problem("INVALID_PC_NOTE")
     filename = folder_name(video) + ".md"
     full = source(root, bv)
     if full is None:

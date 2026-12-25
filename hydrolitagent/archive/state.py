@@ -1,11 +1,9 @@
-"""Durable archive state: JSON receipts, TTL, consent records and stage media."""
+"""Durable archive state: JSON receipts, TTL and consent records."""
 
 import base64
 import json
-import os
 import re
 import secrets
-import tempfile
 import time
 
 from hydrolitagent.common import Problem
@@ -28,12 +26,6 @@ def cleanup(path):
     for image in path.parent.glob(path.stem + "-frame-*.jpg"):
         if re.fullmatch(r"[0-9a-f]{20}-frame-[0-9]+\.jpg", image.name):
             image.unlink()
-
-
-def atomic_image(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(data)
-    os.replace(f.name, path)
 
 
 def record_consent(state, scope_id, message, *, retry=None):
