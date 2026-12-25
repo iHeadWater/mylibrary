@@ -1,6 +1,7 @@
 """Exclusive Linux job supervisor. Keep its entire process group in a limited cgroup."""
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -75,8 +76,8 @@ def guard(service, job, start):
         raise Problem("CANCELLED")
     folder = service.root / job
     if (
-        shutil.disk_usage(folder).free < 512 * MIB
-        or sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) > MAX_DISK
+        node.free_space(service.root) < 512 * MIB
+        or node.used_bytes(folder) > MAX_DISK
     ):
         raise Problem("NODE_LOW_SPACE")
 
@@ -130,8 +131,14 @@ def run_one(service):
         for path in root.glob("input.*"):
             path.unlink(missing_ok=True)
     except (OSError, Problem) as exc:
+        if isinstance(exc, Problem):
+            reason = str(exc)
+        elif exc.errno == errno.ENOSPC:
+            reason = "NODE_LOW_SPACE"
+        else:
+            reason = "NODE_IO_FAILED"
         service.finish(
-            job, "failed", str(exc) if isinstance(exc, Problem) else "NODE_IO_FAILED"
+            job, "failed", reason
         )
     return True
 

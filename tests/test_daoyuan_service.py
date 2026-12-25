@@ -1,11 +1,17 @@
 """Exercise the single-machine deployment without Docker, model keys or a real vault."""
 
+import errno
+import hashlib
+import io
 import json
 import os
 import shutil
+import sqlite3
 import ssl
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +19,7 @@ import pytest
 import yaml
 
 from hydrolitagent.daoyuan import remote
+from hydrolitagent.daoyuan.contract import MIB
 from hydrolitagent.daoyuan.worker import node
 from scripts.hermes_video_preflight import Problem
 
@@ -377,5 +384,460 @@ def test_production_refuses_a_substituted_jobs_directory(monkeypatch, tmp_path):
     monkeypatch.setattr(
         service.shutil, "disk_usage", lambda p: SimpleNamespace(total=32 * 1024**3)
     )
+    with pytest.raises(Problem, match="JOB_VOLUME_REQUIRED"):
+        service.validate_host()
+
+
+HOST_VOLUME_BYTES = 460 * 1024**3
+CHECKED_QUOTA = 7800 * MIB
+BRIEF = dict(
+    kind="brief",
+    id="PT44BCH3",
+    paper=dict(item=dict(item_key="PT44BCH3"), pdf={}),
+    body="note",
+)
+JOB = "a" * 20
+SCOPE = "b" * 64
+
+
+def _compose_calls(ctl, monkeypatch, calls):
+    for key in ("DOCKER_HOST", "DOCKER_CONTEXT", "BUILDKIT_HOST", "BUILDX_BUILDER"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ctl.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        ctl.subprocess, "check_output", lambda *a, **k: "unix:///var/run/docker.sock"
+    )
+    monkeypatch.setattr(ctl, "check_space", lambda home: None)
+    monkeypatch.setattr(ctl, "provision", lambda home: None)
+    monkeypatch.setattr(ctl, "volume", lambda home: "a" * 32)
+
+    def fake_run(cmd, **kwargs):
+        calls.append((list(cmd), dict(kwargs.get("env") or {})))
+
+    monkeypatch.setattr(ctl.subprocess, "run", fake_run)
+
+
+def _patch_validate_host(monkeypatch, jobs, *, marker="a" * 32):
+    from hydrolitagent.daoyuan.worker import pipeline, service
+
+    monkeypatch.setattr(pipeline, "assert_node", lambda: None)
+    monkeypatch.setattr(service, "limits", lambda: None)
+    monkeypatch.setattr(service, "JOBS", jobs)
+    monkeypatch.setattr(
+        service.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES),
+    )
+    monkeypatch.setenv("MYLIBRARY_SMOKE", "false")
+    monkeypatch.setenv("MYLIBRARY_VOLUME_ID", "a" * 32)
+    if marker is not None:
+        (jobs / ".volume").write_text(marker)
+    return service
+
+
+def _file_job(size=96):
+    data = b"x" * size
+    spec = dict(
+        kind="file",
+        id="local-0123456789",
+        title="input",
+        ext=".mp4",
+        size=size,
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+    return data, spec
+
+
+def test_compose_maps_host_checked_volume_from_mini_env():
+    cfg = yaml.safe_load((ROOT / "docker/compose.daoyuan-mini.yml").read_text())
+    mapped = "${MINI_HOST_CHECKED_VOLUME:-0}"
+    assert cfg["x-env"]["MYLIBRARY_HOST_CHECKED_VOLUME"] == mapped
+    for name in ("api", "runner"):
+        assert cfg["services"][name]["environment"][
+            "MYLIBRARY_HOST_CHECKED_VOLUME"
+        ] == (mapped)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
+@pytest.mark.parametrize("smoke", [False, True])
+@pytest.mark.parametrize(
+    "inherited",
+    [
+        ("MINI_HOST_CHECKED_VOLUME", "1"),
+        ("MYLIBRARY_HOST_CHECKED_VOLUME", "1"),
+    ],
+)
+def test_compose_env_forces_host_checked_volume_off(
+    tmp_path, monkeypatch, smoke, inherited
+):
+    from scripts import daoyuan_service as ctl
+
+    monkeypatch.setenv(*inherited)
+    env = ctl.compose_env(tmp_path, smoke=smoke)
+    assert env["MINI_HOST_CHECKED_VOLUME"] == "0"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
+def test_macos_up_sets_host_checked_volume_only_after_mount(tmp_path, monkeypatch):
+    from scripts import daoyuan_service as ctl
+
+    calls = []
+    mounted = []
+    _compose_calls(ctl, monkeypatch, calls)
+    monkeypatch.setenv("MINI_HOST_CHECKED_VOLUME", "1")
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+
+    def mount_ok(home):
+        mounted.append("ok")
+
+    monkeypatch.setattr(ctl, "mount_disk", mount_ok)
+    ctl.run(tmp_path, "up", build=False)
+    assert mounted == ["ok"]
+    up_envs = [env for cmd, env in calls if "up" in cmd]
+    assert up_envs and all(env["MINI_HOST_CHECKED_VOLUME"] == "1" for env in up_envs)
+
+    calls.clear()
+
+    def mount_fail(home):
+        raise ctl.Error("JOB_VOLUME_REQUIRED")
+
+    monkeypatch.setattr(ctl, "mount_disk", mount_fail)
+    with pytest.raises(ctl.Error, match="JOB_VOLUME_REQUIRED"):
+        ctl.run(tmp_path, "up", build=False)
+    assert not any("up" in cmd for cmd, env in calls)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
+@pytest.mark.parametrize("action", ["smoke", "stop", "status"])
+def test_smoke_stop_status_keep_host_checked_volume_off(tmp_path, monkeypatch, action):
+    from scripts import daoyuan_service as ctl
+
+    calls = []
+    _compose_calls(ctl, monkeypatch, calls)
+    monkeypatch.setenv("MINI_HOST_CHECKED_VOLUME", "1")
+    monkeypatch.setattr(
+        ctl, "mount_disk", lambda home: pytest.fail("smoke/stop/status mounted disk")
+    )
+    if action == "status":
+        (tmp_path / "volume-id").write_text("a" * 32)
+    ctl.run(tmp_path, action, build=False)
+    assert calls
+    assert all(env["MINI_HOST_CHECKED_VOLUME"] == "0" for cmd, env in calls)
+
+
+@pytest.mark.parametrize("flag", [None, "0", "true"])
+def test_validate_host_virtiofs_size_requires_host_checked_flag(
+    monkeypatch, tmp_path, flag
+):
+    service = _patch_validate_host(monkeypatch, tmp_path)
+    if flag is None:
+        monkeypatch.delenv("MYLIBRARY_HOST_CHECKED_VOLUME", raising=False)
+    else:
+        monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", flag)
+    with pytest.raises(Problem, match="JOB_VOLUME_REQUIRED"):
+        service.validate_host()
+
+
+def test_validate_host_accepts_virtiofs_size_after_host_check(monkeypatch, tmp_path):
+    service = _patch_validate_host(monkeypatch, tmp_path)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+    service.validate_host()
+
+
+@pytest.mark.parametrize("marker", [None, "b" * 32])
+def test_validate_host_checked_volume_still_requires_marker(
+    monkeypatch, tmp_path, marker
+):
+    service = _patch_validate_host(monkeypatch, tmp_path, marker=marker)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+    with pytest.raises(Problem, match="JOB_VOLUME_REQUIRED"):
+        service.validate_host()
+
+
+def test_validate_host_checked_volume_still_requires_limits(monkeypatch, tmp_path):
+    service = _patch_validate_host(monkeypatch, tmp_path)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+
+    def missing_limits():
+        raise Problem("RESOURCE_LIMIT_REQUIRED")
+
+    monkeypatch.setattr(service, "limits", missing_limits)
+    with pytest.raises(Problem, match="RESOURCE_LIMIT_REQUIRED"):
+        service.validate_host()
+
+
+def test_host_volume_quota_is_7800_mib():
+    assert node.HOST_VOLUME_QUOTA == CHECKED_QUOTA
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_used_bytes_sums_regular_files_and_ignores_symlinks(tmp_path):
+    root = tmp_path / "jobs"
+    root.mkdir()
+    (root / "a.bin").write_bytes(b"12345")
+    nested = root / "sub"
+    nested.mkdir()
+    (nested / "b.bin").write_bytes(b"xyz")
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"n" * 400)
+    (root / "link").symlink_to(outside)
+    (nested / "alias").symlink_to(root / "a.bin")
+    assert node.used_bytes(root) == 8
+
+
+def test_free_space_uses_raw_stat_until_host_checked(tmp_path, monkeypatch):
+    raw_free = 64 * 1024**3
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=raw_free),
+    )
+    monkeypatch.setattr(node, "used_bytes", lambda root: 7400 * MIB, raising=False)
+    monkeypatch.delenv("MYLIBRARY_HOST_CHECKED_VOLUME", raising=False)
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == raw_free
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "0")
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == raw_free
+
+
+def test_free_space_caps_remaining_quota_when_host_checked(tmp_path, monkeypatch):
+    raw_free = 64 * 1024**3
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=raw_free),
+    )
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+    monkeypatch.setattr(node, "used_bytes", lambda root: 7400 * MIB, raising=False)
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == 400 * MIB
+    monkeypatch.setattr(node, "used_bytes", lambda root: CHECKED_QUOTA, raising=False)
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == 0
+    monkeypatch.setattr(
+        node, "used_bytes", lambda root: CHECKED_QUOTA + MIB, raising=False
+    )
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == 0
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=100 * MIB),
+    )
+    monkeypatch.setattr(node, "used_bytes", lambda root: 7400 * MIB, raising=False)
+    assert node.free_space(tmp_path, quota=CHECKED_QUOTA) == 100 * MIB
+
+
+def test_upload_rejects_when_host_checked_quota_cannot_hold_file(tmp_path, monkeypatch):
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    data, spec = _file_job()
+    svc.call(JOB, SCOPE, "submit", spec)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=64 * 1024**3),
+    )
+    monkeypatch.setattr(
+        node, "used_bytes", lambda root: CHECKED_QUOTA - 400 * MIB, raising=False
+    )
+    with pytest.raises(Problem, match="NODE_LOW_SPACE"):
+        svc.upload(JOB, SCOPE, io.BytesIO(data), len(data))
+    assert svc.call(JOB, SCOPE, "status")["status"] == "awaiting_upload"
+    assert not svc.claim()
+    assert not (svc.root / JOB / "input.mp4").exists()
+
+
+@pytest.mark.parametrize(
+    "err,mapped",
+    [(errno.ENOSPC, True), (errno.EIO, False)],
+)
+def test_upload_maps_enospc_and_preserves_other_oserror(
+    tmp_path, monkeypatch, err, mapped
+):
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    data, spec = _file_job()
+    svc.call(JOB, SCOPE, "submit", spec)
+    original = Path.open
+
+    def open_hook(self, mode="r", *args, **kwargs):
+        handle = original(self, mode, *args, **kwargs)
+        if self.name == "input" and "w" in str(mode):
+
+            def write(_block):
+                raise OSError(err, os.strerror(err))
+
+            handle.write = write
+        return handle
+
+    monkeypatch.setattr(Path, "open", open_hook)
+    if mapped:
+        with pytest.raises(Problem, match="NODE_LOW_SPACE"):
+            svc.upload(JOB, SCOPE, io.BytesIO(data), len(data))
+    else:
+        with pytest.raises(OSError) as caught:
+            svc.upload(JOB, SCOPE, io.BytesIO(data), len(data))
+        assert caught.value.errno == errno.EIO
+        assert not isinstance(caught.value, Problem)
+
+
+def test_guard_uses_host_checked_free_space_and_keeps_max_disk(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan.worker import runner
+
+    real_used_bytes = node.used_bytes
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    svc.call(JOB, SCOPE, "submit", BRIEF)
+    assert svc.claim()[0] == JOB
+    monkeypatch.setattr(runner, "heartbeat", lambda service, force=False: None)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
+    monkeypatch.setattr(
+        runner.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=64 * 1024**3),
+    )
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=64 * 1024**3),
+    )
+    monkeypatch.setattr(
+        node, "used_bytes", lambda root: CHECKED_QUOTA - 400 * MIB, raising=False
+    )
+    with pytest.raises(Problem, match="NODE_LOW_SPACE"):
+        runner.guard(svc, JOB, time.monotonic())
+
+    def used_for_max_disk(root):
+        path = Path(root)
+        if path == svc.root:
+            return 0
+        return real_used_bytes(path)
+
+    monkeypatch.setattr(node, "used_bytes", used_for_max_disk)
+    folder = svc.root / JOB
+    folder.mkdir(mode=0o700, exist_ok=True)
+    with (folder / "big").open("wb") as handle:
+        handle.truncate(runner.MAX_DISK + 1)
+    with pytest.raises(Problem, match="NODE_LOW_SPACE"):
+        runner.guard(svc, JOB, time.monotonic())
+
+
+@pytest.mark.parametrize(
+    "err,expected",
+    [(errno.ENOSPC, "NODE_LOW_SPACE"), (errno.EIO, "NODE_IO_FAILED")],
+)
+def test_run_one_maps_enospc_separately_from_other_oserror(
+    tmp_path, monkeypatch, err, expected
+):
+    from hydrolitagent.daoyuan.worker import runner
+
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    svc.call(JOB, SCOPE, "submit", BRIEF)
+    monkeypatch.setattr(runner.pipeline, "assert_node", lambda: None)
+
+    def boom(*_a, **_k):
+        raise OSError(err, os.strerror(err))
+
+    monkeypatch.setattr(runner, "guard", boom)
+    assert runner.run_one(svc) is True
+    state = svc.call(JOB, SCOPE, "status")
+    assert state["status"] == "failed" and state["error"] == expected
+
+
+def _guard_ready(tmp_path, monkeypatch):
+    from hydrolitagent.daoyuan.worker import runner
+
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    svc.call(JOB, SCOPE, "submit", BRIEF)
+    assert svc.claim()[0] == JOB
+    monkeypatch.setattr(runner, "heartbeat", lambda service, force=False: None)
+    monkeypatch.setattr(
+        node.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(total=HOST_VOLUME_BYTES, free=64 * 1024**3),
+    )
+    return runner, svc
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_guard_does_not_follow_job_symlink_over_max_disk(tmp_path, monkeypatch):
+    runner, svc = _guard_ready(tmp_path, monkeypatch)
+    folder = svc.root / JOB
+    outside = tmp_path / "outside.bin"
+    with outside.open("wb") as handle:
+        handle.truncate(runner.MAX_DISK + 1)
+    (folder / "link").symlink_to(outside)
+    runner.guard(svc, JOB, time.monotonic())
+
+
+def test_guard_counts_job_folder_with_used_bytes(tmp_path, monkeypatch):
+    runner, svc = _guard_ready(tmp_path, monkeypatch)
+    folder = svc.root / JOB
+    seen = []
+    real_used_bytes = node.used_bytes
+
+    def spy(root):
+        seen.append(Path(root))
+        return real_used_bytes(root)
+
+    monkeypatch.setattr(node, "used_bytes", spy)
+    runner.guard(svc, JOB, time.monotonic())
+    assert seen.count(folder) == 1
+
+    monkeypatch.setattr(node, "used_bytes", lambda root: 0)
+    with (folder / "big").open("wb") as handle:
+        handle.truncate(runner.MAX_DISK + 1)
+    runner.guard(svc, JOB, time.monotonic())
+
+
+class _QueuedUpdateError:
+    def __init__(self, db, message):
+        self._db = db
+        self._message = message
+
+    def execute(self, sql, parameters=()):
+        if isinstance(sql, str) and "SET status='queued'" in sql:
+            raise sqlite3.OperationalError(self._message)
+        return self._db.execute(sql, parameters)
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+
+def _upload_with_queued_update_error(svc, monkeypatch, message):
+    original = svc.db
+
+    @contextmanager
+    def db_hook():
+        with original() as db:
+            yield _QueuedUpdateError(db, message)
+
+    monkeypatch.setattr(svc, "db", db_hook)
+
+
+def test_upload_sqlite_disk_full_maps_to_node_low_space(tmp_path, monkeypatch):
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    data, spec = _file_job()
+    svc.call(JOB, SCOPE, "submit", spec)
+    _upload_with_queued_update_error(svc, monkeypatch, "database or disk is full")
+    with pytest.raises(Problem, match="NODE_LOW_SPACE"):
+        svc.upload(JOB, SCOPE, io.BytesIO(data), len(data))
+    assert svc.call(JOB, SCOPE, "status")["status"] == "awaiting_upload"
+    assert not (svc.root / JOB / "input.mp4").exists()
+
+
+def test_upload_sqlite_locked_error_is_not_masked(tmp_path, monkeypatch):
+    svc = node.Service(tmp_path.resolve(), "T" * 64)
+    data, spec = _file_job()
+    svc.call(JOB, SCOPE, "submit", spec)
+    _upload_with_queued_update_error(svc, monkeypatch, "database is locked")
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        svc.upload(JOB, SCOPE, io.BytesIO(data), len(data))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_validate_host_rejects_symlinked_volume_marker(monkeypatch, tmp_path):
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    outside = tmp_path / "marker"
+    outside.write_text("a" * 32)
+    (jobs / ".volume").symlink_to(outside)
+    service = _patch_validate_host(monkeypatch, jobs, marker=None)
+    monkeypatch.setenv("MYLIBRARY_HOST_CHECKED_VOLUME", "1")
     with pytest.raises(Problem, match="JOB_VOLUME_REQUIRED"):
         service.validate_host()

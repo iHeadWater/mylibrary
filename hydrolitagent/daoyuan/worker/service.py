@@ -34,9 +34,19 @@ def validate_host():
     pipeline.assert_node()
     if os.environ["MYLIBRARY_SMOKE"] != "true":
         limits()
-        if shutil.disk_usage(JOBS).total > 8192 * MIB:
+        if (
+            os.environ.get("MYLIBRARY_HOST_CHECKED_VOLUME") != "1"
+            and shutil.disk_usage(JOBS).total > 8192 * MIB
+        ):
             raise Problem("JOB_VOLUME_REQUIRED")
-    if (JOBS / ".volume").read_text() != os.environ["MYLIBRARY_VOLUME_ID"]:
+    marker_path = JOBS / ".volume"
+    if marker_path.is_symlink():
+        raise Problem("JOB_VOLUME_REQUIRED")
+    try:
+        marker = marker_path.read_text()
+    except OSError:
+        raise Problem("JOB_VOLUME_REQUIRED") from None
+    if marker != os.environ["MYLIBRARY_VOLUME_ID"]:
         raise Problem("JOB_VOLUME_REQUIRED")
 
 
