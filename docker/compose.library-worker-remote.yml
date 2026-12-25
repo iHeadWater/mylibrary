@@ -1,0 +1,18 @@
+# Explicit remote Worker on another host over HTTPS. Compose creates the
+# outbound network; no pre-created external network is required. Only the
+# publisher joins it and mounts the read-only client export; the API only
+# learns that Worker tools are enabled and never receives the client path.
+services:
+  mylibrary:
+    environment:
+      MYLIBRARY_WORKER: "1"
+  publisher:
+    networks: [worker_remote]
+    volumes:
+      - type: bind
+        source: ${LIBRARY_WORKER_CLIENT:?}
+        target: /publish/worker.json
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  worker_remote: {}

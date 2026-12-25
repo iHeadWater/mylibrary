@@ -42,7 +42,13 @@ _SYNTHETIC_MESSAGES = {
 
 
 def health():
-    """Report liveness only, pinned to the mounted service certificate."""
+    """Report liveness only, pinned to the mounted service certificate.
+
+    Returns:
+        The strict ``health_only`` summary proving only that the TLS
+        endpoint answered a valid health response. It asserts no query
+        result, total, or permission.
+    """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cafile="/server/server.crt")
     with closing(
@@ -55,6 +61,7 @@ def health():
             "api_version": 1,
         }:
             raise ValueError
+    return {"ok": True, "api_version": 1, "check": "health_only"}
 
 
 async def _mcp(cfg, context, headers, tool=None, args=None):
@@ -538,7 +545,7 @@ def check(role):
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "health":
-            health()
+            print(json.dumps(health()))
         else:
             print(json.dumps(check(sys.argv[1]), ensure_ascii=False))
     except (

@@ -48,7 +48,7 @@ services:
     command: ["python","-m","hydrolitagent.library_service.check","pc"]
     volumes:
       - <<: *ro
-        source: ${LIBRARY_HOME:?}/clients/desktop
+        source: ${LIBRARY_HOME:?}/clients/${LIBRARY_PROBE_ID:-desktop}
         target: /client
 
 networks:
