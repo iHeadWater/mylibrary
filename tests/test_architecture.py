@@ -14,6 +14,111 @@ from hydrolitagent.common import Problem
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _under_retired_cache_only(directory: Path) -> bool:
+    """Allow stale bytecode-only directories left by a source checkout."""
+    if not directory.exists():
+        return True
+    entries = list(directory.rglob("*"))
+    return bool(entries) and all(
+        item.is_dir() and item.name == "__pycache__"
+        or item.is_file() and (item.suffix == ".pyc" or "__pycache__" in item.parts)
+        for item in entries
+    )
+
+
+def _neutral_sources():
+    roots = (
+        ROOT / "hydrolitagent",
+        ROOT / "integrations",
+        ROOT / "docker",
+        ROOT / "scripts",
+    )
+    migration = ROOT / "scripts/library_migration.py"
+    for base in roots:
+        if not base.exists():
+            continue
+        for path in base.rglob("*"):
+            if (
+                not path.is_file()
+                or "__pycache__" in path.parts
+                or path.suffix == ".pyc"
+            ):
+                continue
+            if path == migration:
+                continue
+            # Source, shell, deployment text, Dockerfiles and ignore files are
+            # all text contracts even when their filenames have no extension.
+            yield path
+
+
+def _retired_path_violations():
+    violations = []
+    for base in (
+        ROOT / "hydrolitagent",
+        ROOT / "integrations",
+        ROOT / "docker",
+        ROOT / "scripts",
+    ):
+        if not base.exists():
+            continue
+        for path in base.rglob("*"):
+            if not any(
+                "daoyuan" in part.casefold() or "道元" in part
+                for part in path.relative_to(ROOT).parts
+            ):
+                continue
+            if path.is_dir() and _under_retired_cache_only(path):
+                continue
+            if path.is_file() and (path.suffix == ".pyc" or "__pycache__" in path.parts):
+                continue
+            violations.append(path.relative_to(ROOT).as_posix())
+    return violations
+
+
+def test_retirement_scan_catches_case_unicode_slash_and_extensionless_files(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    source_dir = tmp_path / "hydrolitagent" / "retiredDaoyuan"
+    source_dir.mkdir(parents=True)
+    (source_dir / "entry.py").write_text("# neutral path\n", encoding="utf-8")
+    docker = tmp_path / "docker"
+    docker.mkdir()
+    (docker / "Dockerfile.worker").write_text("# 道元 is retired\n", encoding="utf-8")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "check.sh").write_text("printf 'dAoYuAn'\n", encoding="utf-8")
+    integrations = tmp_path / "integrations"
+    integrations.mkdir()
+    (integrations / "zotero.py").write_text("# standalone Hermes integration\n")
+    (scripts / "library_migration.py").write_text(
+        "legacy = 'daoyuan'\n", encoding="utf-8"
+    )
+
+    assert "hydrolitagent/retiredDaoyuan" in _retired_path_violations()
+    checked = {path.relative_to(tmp_path).as_posix(): path.read_text(encoding="utf-8") for path in _neutral_sources()}
+    assert "docker/Dockerfile.worker" in checked
+    assert "scripts/check.sh" in checked
+    assert "scripts/library_migration.py" not in checked
+    assert "integrations/zotero.py" in checked
+    assert re.search(r"daoyuan|道元", checked["docker/Dockerfile.worker"], re.IGNORECASE)
+    assert re.search(r"daoyuan|道元", checked["scripts/check.sh"], re.IGNORECASE)
+    assert not re.search(r"daoyuan|道元", checked["integrations/zotero.py"], re.IGNORECASE)
+
+
+def test_retirement_scan_allows_only_bytecode_cache_residue(tmp_path):
+    package = tmp_path / "daoyuan"
+    cache = package / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "__init__.cpython-312.pyc").write_bytes(b"synthetic cache")
+    assert _under_retired_cache_only(package)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    assert not _under_retired_cache_only(package)
+    empty = tmp_path / "empty-compat-package"
+    empty.mkdir()
+    assert not _under_retired_cache_only(empty)
+
+
 def test_retired_packages_overlays_and_installers_are_absent():
     retired = (
         "hydrolitagent/daoyuan",
@@ -31,37 +136,29 @@ def test_retired_packages_overlays_and_installers_are_absent():
         "scripts/daoyuan_service.py",
     )
     present = [name for name in retired if (ROOT / name).exists()]
+    present.extend(_retired_path_violations())
     assert not present, present
-    assert importlib.util.find_spec("hydrolitagent.daoyuan") is None
+    spec = importlib.util.find_spec("hydrolitagent.daoyuan")
+    if spec is not None and spec.loader is None:
+        locations = list(spec.submodule_search_locations or ())
+        assert locations and all(
+            _under_retired_cache_only(Path(location)) for location in locations
+        )
+    else:
+        assert spec is None, spec
 
 
 def test_neutral_source_does_not_reference_specific_agent_or_profile_paths():
     migration = ROOT / "scripts/library_migration.py"
-    sources = [
-        path
-        for base in (ROOT / "hydrolitagent", ROOT / "integrations", ROOT / "docker")
-        for path in base.rglob("*")
-        if path.is_file() and path.suffix in {".py", ".md", ".yml", ".yaml", ".dockerignore"}
-    ]
-    sources.extend(path for path in (ROOT / "scripts").glob("*.py") if path != migration)
-    forbidden = (
-        "hydrolitagent.daoyuan",
-        "scripts.daoyuan_library",
-        "scripts.hermes_video_preflight",
-        "integrations.daoyuan",
-        "/opt/data/profiles/daoyuan",
-        "install_daoyuan_video",
-        "install_hermes_phone",
-        "compose.daoyuan-",
-        "compose.hermes-capture",
-        "hermes-daoyuan",
-    )
+    forbidden = re.compile(r"daoyuan|道元", re.IGNORECASE)
     violations = []
-    for path in sources:
-        text = path.read_text(encoding="utf-8", errors="replace").lower()
-        for token in forbidden:
-            if token.lower() in text:
-                violations.append((path.relative_to(ROOT).as_posix(), token))
+    for path in _neutral_sources():
+        relative = path.relative_to(ROOT).as_posix()
+        if forbidden.search(relative):
+            violations.append((relative, "path"))
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if forbidden.search(text):
+            violations.append((relative, "content"))
     assert not violations, violations
     migration_text = migration.read_text(encoding="utf-8")
     assert not re.search(r"/opt/data/profiles/[A-Za-z0-9_-]+", migration_text)

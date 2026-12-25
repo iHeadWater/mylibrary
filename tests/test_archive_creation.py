@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 from hydrolitagent.archive.creation import CATALOG_MD, publish_batches
+from hydrolitagent.archive import creation
 from hydrolitagent.common import Problem
 from hydrolitagent.storage.drive import CATALOG, MANIFEST, digest
+from hydrolitagent.topics import cli
 
 
 def batch_fixture(tmp_path, *, interrupted=None, collision=None):
@@ -121,3 +123,59 @@ def test_creation_batch_create_only_conflict_preserves_existing_filename(tmp_pat
         "topics/_generated/flood.md",
     }
     assert set(drive.files) & new_paths == {conflict_path}
+
+
+def test_topic_catalog_preview_uses_only_verified_catalog_and_rejects_stale_manifest(
+    tmp_path,
+):
+    vault = tmp_path / "remote-source"
+    assert cli.create_topic(vault, "flood", "Flood Forecast")["ok"]
+    files = {
+        path.relative_to(vault).as_posix(): path.read_bytes()
+        for path in vault.rglob("*")
+        if path.is_file()
+    }
+
+    class PreviewDrive:
+        def __init__(self, data):
+            self.data = dict(data)
+            self.reads = []
+
+        def list_files(self, patterns):
+            self.patterns = patterns
+            return {name: digest(data) for name, data in self.data.items()}
+
+        def retrieve(self, folder, _hashes, wanted):
+            self.reads.append(set(wanted))
+            assert wanted == {CATALOG, MANIFEST}
+            for name in wanted:
+                target = folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self.data[name])
+
+        def require_new_folder(self, slug):
+            assert slug == "river-forecast"
+
+    spec = creation.specification(
+        {
+            "slug": "river-forecast",
+            "title": "River Forecast",
+            "goal": "Compare flood signals",
+            "steps": ["Review evidence"],
+        }
+    )
+    drive = PreviewDrive(files)
+    stage = tmp_path / "preview-stage"
+    _, _similar, route, rows = creation.catalog_preview(stage, drive, spec)
+    assert drive.reads == [{CATALOG, MANIFEST}]
+    assert drive.patterns == ["/topics/_generated/*", "/topics/_registry.toml"]
+    assert rows == ["topics/flood"]
+    assert route == (stage / spec["path"] / "index.md").read_bytes()
+    assert (stage / spec["path"] / "index.md").exists()
+
+    stale_files = dict(files)
+    stale_files[CATALOG] += b" "
+    stale = PreviewDrive(stale_files)
+    with pytest.raises(Problem, match="INDEX_CONFLICT"):
+        creation.catalog_preview(tmp_path / "stale-stage", stale, spec)
+    assert stale.reads == [{CATALOG, MANIFEST}]
