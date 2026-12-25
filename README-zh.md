@@ -49,7 +49,7 @@ Zotero Web API、模型 API 和视频工具只在用到对应功能时配置。�
 ## 文档
 
 - [使用指南](docs/user-guide/index.md) — 按“收论文 → 做证据 → 出内容”讲清楚每条工作流
-- [完整功能手册](docs/user-guide/features.md) — 17 个功能的步骤、产出与示例
+- [完整功能手册](docs/user-guide/features.md) — 16 个功能的步骤、产出与示例
 - [MCP Server 工具](docs/user-guide/mcp-tools.md) — 12 个工具的用途、参数与返回
 - [模块架构](docs/development/architecture.md) — 代码结构、数据流与边界
 

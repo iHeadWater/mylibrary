@@ -78,12 +78,11 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 [学者与机构统计](user-guide/scholars/index.md) ·
 [科研证据卡与主题综合](user-guide/features.md#research-workflow) ·
 [运行维护](user-guide/cards/runtime-maintenance.md) ·
-[知识图谱](user-guide/features.md#graph) ·
-[论文复现](user-guide/features.md#repro)
+[知识图谱](user-guide/features.md#graph)
 
 ## 参考
 
-- [完整功能手册](user-guide/features.md) — 17 个功能的步骤、产出与示例
+- [完整功能手册](user-guide/features.md) — 16 个功能的步骤、产出与示例
 - [MCP Server 工具](user-guide/mcp-tools.md) — 12 个工具的用途、参数与返回
 - [模块架构](development/architecture.md) — 代码结构、数据流与边界
 - [贡献指南](development/contributing.md) — 运行测试与添加新工具

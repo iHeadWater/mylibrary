@@ -49,7 +49,7 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 ## Documentation
 
 - [User guide](docs/user-guide/index.md) — choose a workflow from ingest to evidence, content and video
-- [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 17 features
+- [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 16 features
 - [MCP Server tools](docs/user-guide/mcp-tools.md) — the 12 tools, their arguments and return shapes
 - [Architecture](docs/development/architecture.md) — code structure, data flow and boundaries
 

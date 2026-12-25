@@ -20,11 +20,7 @@ LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 def normalize_for_match(text: str) -> str:
-    """NFKC + casefold + 去标点/空白。
-
-    迁移自 ``_legacy/hydro_miner/filtering.py::normalize_for_match``；
-    它仍是本仓库处理中英文姓名变体最稳的归一化方式。
-    """
+    """用 NFKC 和 casefold 统一中英文姓名变体，去除常见标点和空白。"""
     text = unicodedata.normalize("NFKC", text)
     text = text.casefold()
     return re.sub(r"[\s,.;:;，。；：、'\"`’‘“”()\[\]{}\-_/]+", "", text)

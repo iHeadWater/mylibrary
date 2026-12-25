@@ -163,8 +163,6 @@ hydrolitagent/cards/ # 文献卡与主题卡(消费侧:自己的 Zotero → 文�
 hydrolitagent/topics/ # 主题素材索引:人工 topics/<slug>/mapping.toml → 生成 topics/_generated/
 tests/               # pytest (test_zotero_server.py, test_paper_to_zotero.py)
 
-equation_from_data/  # Paper reproduction: equation discovery from data
-google_floodhub/     # Paper reproduction: Google flood forecasting
 definitions.py       # Shared definitions/constants
 ```
 

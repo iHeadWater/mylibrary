@@ -65,9 +65,8 @@ B 站视频或本地音视频经转写、校对、切章、正文和抽帧配图
 
 ## 维护与实验 {#tools}
 
-运行自查、卡片模板、知识图谱和论文复现属于参考与实验工具。
+运行自查、卡片模板和知识图谱属于参考与实验工具。
 
 - [运行维护](cards/runtime-maintenance.md)
 - [知识图谱](features.md#graph)
-- [论文复现](features.md#repro)
 - [完整功能手册](features.md)
