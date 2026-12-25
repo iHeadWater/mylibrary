@@ -1,11 +1,9 @@
 """Exclusive Linux job supervisor. Keep its entire process group in a limited cgroup."""
 
 import contextlib
-import fcntl
 import json
 import os
 import re
-import resource
 import secrets
 import shutil
 import signal
@@ -46,6 +44,8 @@ def environment(root, spec):
 
 
 def limits():
+    import resource
+
     resource.setrlimit(resource.RLIMIT_FSIZE, (4 * 1024 * MIB, 4 * 1024 * MIB))
     resource.setrlimit(resource.RLIMIT_AS, (4 * 1024 * MIB, 4 * 1024 * MIB))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -138,6 +138,8 @@ def run_one(service):
 
 def main():
     pipeline.assert_node()
+    import fcntl
+
     os.umask(0o077)
     if sys.argv[1:] == ["doctor"]:
         if os.getenv("MYLIBRARY_SMOKE") == "true":

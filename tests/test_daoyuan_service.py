@@ -130,8 +130,6 @@ def test_smoke_cannot_inherit_model_or_host_credentials(tmp_path, monkeypatch):
 
 
 def test_runner_restart_publishes_current_configuration(tmp_path, monkeypatch):
-    if os.name != "posix":
-        pytest.skip("POSIX supervisor")
     from hydrolitagent.daoyuan.worker import runner
 
     service = node.Service(tmp_path.resolve(), "T" * 64)
