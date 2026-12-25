@@ -120,6 +120,13 @@ def _default_required(task):
     return sorted(required)
 
 
+def _check_created(created):
+    if type(created) not in (int, float):
+        raise Problem("INVALID_APPROVAL")
+    if not 0 <= time.time() - created <= archive_state.TTL:
+        raise Problem("CONFIRMATION_EXPIRED")
+
+
 def _sanitize_brief(params):
     """Drop only READY brief.paper.pdf.local_path before boundary validation."""
     brief = params.get("brief")
@@ -195,6 +202,7 @@ class Actions:
         if task.get("client_type") == "local":
             if task.get("approved") != token:
                 raise Problem("APPROVAL_REQUIRED")
+            _check_created(task.get("created"))
         else:
             self.approvals.require(
                 caller,
@@ -243,6 +251,7 @@ class Actions:
                 or "writes" in data
             ):
                 raise Problem("APPROVAL_REQUIRED")
+            _check_created(data.get("created"))
             data["approved"] = challenge
             archive_state.save(path, data)
 
@@ -340,7 +349,12 @@ class Actions:
         if tool == "pending_change" and not data:
             if not pending:
                 return {"status": "clear"}
-            return describe(pending[0].stem, self.load(pending[0].stem, scope))
+            partial = pending[0]
+            task = archive_state.load(partial)
+            if task.get("scope") != scope:
+                raise Problem("UNFINISHED_UPLOAD")
+            self.require_task(caller, task)
+            return describe(partial.stem, task)
         if pending and not (
             tool in {"commit_change", "get_job", "get_receipt", "cancel_job"}
             and key
