@@ -123,6 +123,7 @@ nav:
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
           - 主题位置清单（不建数据库）: adr/0008-topic-location-catalog.md
           - 共享查询的权限边界: adr/0009-library-query-service.md
+          - 多客户端共用一个知识库: adr/0010-library-mcp-clients.md
   - 版本说明:
       - 全部版本: releases/index.md
       - v0.1.7: releases/v0.1.7.md
