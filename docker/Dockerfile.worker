@@ -16,6 +16,8 @@ COPY --chown=11001:11001 hydrolitagent/topics/ hydrolitagent/topics/
 COPY --chown=11001:11001 hydrolitagent/literature/__init__.py hydrolitagent/literature/_paths.py hydrolitagent/literature/
 COPY --chown=11001:11001 hydrolitagent/literature/video_notes/ hydrolitagent/literature/video_notes/
 COPY --chown=11001:11001 hydrolitagent/cards/ hydrolitagent/cards/
+# A Windows checkout may store CRLF; the pinned digests are over Git LF bytes.
+RUN python -c 'from pathlib import Path; files = ["hydrolitagent/literature/video_notes/cloud.py", "hydrolitagent/literature/video_notes/asr.py", "hydrolitagent/literature/video_notes/__main__.py"]; [Path(p).write_bytes(Path(p).read_bytes().replace(b"\r\n", b"\n")) for p in files]'
 # Desktop bind mounts use the host UID. Do not inherit private checkout modes.
 RUN chmod -R a+rX /app
 USER 11001:11001

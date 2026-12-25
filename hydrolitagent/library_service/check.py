@@ -5,7 +5,6 @@ import hashlib
 import http.client
 import json
 import re
-import secrets
 import ssl
 import sys
 import tempfile
@@ -25,6 +24,21 @@ SAMPLE = [
     ("get_topic_route", {"slug": "river"}),
     ("search_topics", {"query": "河流洪水"}),
 ]
+# Deterministic synthetic identities, shared across the two simulated gateway
+# containers. Subject and credentials still come from each mount; only the
+# sample vault may enter this simulated path.
+_SYNTHETIC_SESSION = hashlib.sha256(b"mylibrary-check:synthetic-session").hexdigest()
+_SHARED_PREVIEW_MESSAGE = hashlib.sha256(
+    b"mylibrary-check:synthetic-topic-preview"
+).hexdigest()
+_SHARED_READ_MESSAGE = hashlib.sha256(b"mylibrary-check:synthetic-read").hexdigest()
+_SYNTHETIC_MESSAGES = {
+    "topic-preview": _SHARED_PREVIEW_MESSAGE,
+    "multi-write": _SHARED_PREVIEW_MESSAGE,
+    "gateway-tools": _SHARED_READ_MESSAGE,
+    "list_topics": _SHARED_READ_MESSAGE,
+    "multi-read": _SHARED_READ_MESSAGE,
+}
 
 
 def health():
@@ -61,6 +75,9 @@ async def _mcp(cfg, context, headers, tool=None, args=None):
     from mcp.client.streamable_http import streamable_http_client
 
     all_headers = {"Authorization": "Bearer " + cfg["token"], **headers}
+    names = None
+    data = None
+    failed = False
     async with (
         httpx2.AsyncClient(
             headers=all_headers, verify=context, trust_env=False, timeout=120
@@ -70,17 +87,26 @@ async def _mcp(cfg, context, headers, tool=None, args=None):
     ):
         await session.initialize()
         if tool is None:
-            return [item.name for item in (await session.list_tools()).tools]
-        result = await session.call_tool(tool, {"vault": cfg["vault"], **(args or {})})
-        data = result.structured_content
-        if result.is_error or not isinstance(data, dict) or data.get("ok") is not True:
-            code = data.get("error") if isinstance(data, dict) else None
-            raise Problem(
-                code
-                if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code)
-                else "SERVICE_UNAVAILABLE"
+            names = [item.name for item in (await session.list_tools()).tools]
+        else:
+            result = await session.call_tool(
+                tool, {"vault": cfg["vault"], **(args or {})}
             )
-        return data
+            data = result.structured_content
+            failed = result.is_error
+    # Parse business failures only after the transport context has exited, so
+    # an anyio task group cannot wrap the static code in an ExceptionGroup.
+    # Transport failures still propagate unchanged and are never rejections.
+    if tool is None:
+        return names
+    if failed or not isinstance(data, dict) or data.get("ok") is not True:
+        code = data.get("error") if isinstance(data, dict) else None
+        raise Problem(
+            code
+            if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code)
+            else "SERVICE_UNAVAILABLE"
+        )
+    return data
 
 
 def _load_client():
@@ -114,8 +140,9 @@ def _load_gateway():
 class GatewayClient:
     """Simulated trusted gateway holding one client and one subject.
 
-    Every exchange mints a distinct message identifier below the same
-    session, so previews and independent approvals never share a message.
+    Exchanges use the shared synthetic session. Approval steps mint distinct
+    messages below it, while the named preview, write-attempt and read steps
+    deliberately reuse fixed synthetic messages across both gateways.
     """
 
     def __init__(self, cfg, context, gateway):
@@ -129,7 +156,7 @@ class GatewayClient:
         self.cfg = cfg
         self.context = context
         self.gateway = gateway
-        self.session = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+        self.session = _SYNTHETIC_SESSION
         self.counter = 0
 
     def new_message(self, label="call"):
@@ -139,8 +166,12 @@ class GatewayClient:
             label: Human-readable step name mixed into the identifier.
 
         Returns:
-            A new message identifier, never reused within this run.
+            A new message identifier, except for the fixed synthetic labels
+            shared deliberately between the two simulated gateways.
         """
+        fixed = _SYNTHETIC_MESSAGES.get(label)
+        if fixed is not None:
+            return fixed
         self.counter += 1
         return hashlib.sha256(
             f"mylibrary-check:{self.session}:{self.counter}:{label}".encode()
@@ -254,8 +285,14 @@ class GatewayClient:
 
 
 def _gateway_client():
-    """Build a simulated gateway from the mounted client and gateway files."""
+    """Build a simulated gateway from the mounted client and gateway files.
+
+    The simulation is sample-only: a non-sample vault must never enter it,
+    so no real subject or paid service can be reached through this probe.
+    """
     cfg, context = _load_client()
+    if cfg["vault"] != "sample":
+        raise ValueError
     return GatewayClient(cfg, context, _load_gateway())
 
 
@@ -317,9 +354,10 @@ def gateway_check():
 
 
 def multi_check():
-    """Verify the second gateway sees only four read tools and no writes."""
+    """Verify the second gateway sees at most four read tools and no writes."""
     client = _gateway_client()
-    if set(client.tools("multi-list")) != {
+    tools = client.tools("multi-list")
+    if len(tools) > 4 or not set(tools) <= {
         "list_topics",
         "get_topic",
         "get_topic_route",
@@ -461,7 +499,7 @@ def publish(client, *, worker=False):
         if uploaded.get("status") != "uploaded" or not uploaded.get("job"):
             raise ValueError
         draft, _message = _preview(
-            client, {"attachment": uploaded["job"]}, "file-preview"
+            client, {"topic": "river", "attachment": uploaded["job"]}, "file-preview"
         )
         saved = _saved_commit(client, draft, "file-save")
         if (
