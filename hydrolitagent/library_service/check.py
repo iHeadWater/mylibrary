@@ -1,17 +1,24 @@
 """TLS health probe and independent, isolated client checks for the Compose stack."""
 
 import asyncio
+import hashlib
 import http.client
 import json
+import re
+import secrets
 import ssl
-import subprocess
 import sys
 import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
 
+from hydrolitagent.common import Problem
+from hydrolitagent.library_service import transfer
+
 HOST = "mylibrary:8766"
+CLIENT_PATH = Path("/client/client.json")
+GATEWAY_PATH = Path("/gateway/gateway.json")
 SAMPLE = [
     ("list_topics", {}),
     ("get_topic", {"slug": "river"}),
@@ -21,6 +28,7 @@ SAMPLE = [
 
 
 def health():
+    """Report liveness only, pinned to the mounted service certificate."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cafile="/server/server.crt")
     with closing(
@@ -35,167 +43,242 @@ def health():
             raise ValueError
 
 
-async def pc(config, calls):
+async def _mcp(cfg, context, headers, tool=None, args=None):
+    """Run one independent MCP exchange under exactly the given headers.
+
+    Args:
+        cfg: Client config with vault and token.
+        context: TLS context pinning the service certificate.
+        headers: Extra trusted headers for this single exchange.
+        tool: Tool name, or ``None`` to list tools.
+        args: Business arguments without the vault field.
+
+    Returns:
+        Tool names for a listing, else the structured tool result.
+    """
     import httpx2
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.load_verify_locations(cadata=config["ca_pem"])
-    headers = {"Authorization": "Bearer " + config["token"]}
-    results = []
+    all_headers = {"Authorization": "Bearer " + cfg["token"], **headers}
     async with (
         httpx2.AsyncClient(
-            headers=headers, verify=ctx, trust_env=False, timeout=120
+            headers=all_headers, verify=context, trust_env=False, timeout=120
         ) as http,
         streamable_http_client("https://" + HOST + "/mcp", http_client=http) as streams,
         ClientSession(*streams) as session,
     ):
         await session.initialize()
-        tools = (await session.list_tools()).tools
-        if not {name for name, _ in SAMPLE} <= {t.name for t in tools}:
-            raise ValueError
-        for name, args in calls:
-            result = await session.call_tool(name, dict(vault=config["vault"], **args))
-            if result.is_error:
-                raise ValueError
-            results.append(result.structured_content)
-    return results
-
-
-def simulate_dm(calls=SAMPLE, message="fixture", *, reject=False):
-    # Only the private test client on the example network is allowed this fixture.
-    env = {
-        "HERMES_PROFILE": "daoyuan",
-        "MYLIBRARY_VIDEO_ROOT": "/tmp/inbox",
-        "HERMES_SESSION_PROFILE": "daoyuan",
-        "HERMES_HOME": "/opt/data/profiles/daoyuan",
-        "HERMES_SESSION_USER_ID": "sample-owner",
-        "HERMES_SESSION_PLATFORM": "feishu",
-        "HERMES_SESSION_CHAT_TYPE": "dm",
-        "HERMES_SESSION_MESSAGE_ID": message,
-        "HERMES_SESSION_CHAT_ID": "sample-chat",
-        "HYDROLITAGENT_CAPTURE_OWNER": "feishu:sample-owner",
-    }
-    results = []
-    for name, args in calls:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-S", "/client/daoyuan_library.py", name],
-            input=json.dumps(args, ensure_ascii=False).encode(),
-            env=env,
-            timeout=90,
-            capture_output=True,
-            check=False,
-        )
-        if proc.returncode != (2 if reject else 0):
-            raise ValueError("operation failed", name)
-        results.append(json.loads(proc.stdout))
-    return results
-
-
-def dm(name, message, **args):
-    return simulate_dm([(name, args)], message)[0]
-
-
-def confirm(name, message, draft):
-    return dm(name, message, job=draft["job"], confirmation=draft["confirmation"])
-
-
-def brief():
-    paper = {
-        "schema_version": 1,
-        "operation": "paper_input",
-        "ok": True,
-        "status": "READY",
-        "item": {
-            "item_key": "PT44BCH3",
-            "title": "Sample",
-            "item_type": "conferencePaper",
-            "venue": "test",
-            "date": "2026",
-        },
-        "pdf": {
-            "attachment_key": "RHWCWQT3",
-            "file_size_bytes": 100,
-            "sha256": "a" * 64,
-        },
-    }
-    body = "## 一句话\n\n这是离线验证用的样例正文，检查跨容器的任务队列、快读卡渲染、人工确认和归档回执。"
-    job = dm("submit_job", "brief", brief={"paper": paper, "body": body})
-    confirm("authorize_job", "compute", job)
-    for _ in range(45):
-        state = dm("get_job", "status", job=job["job"])
-        if state["status"] not in ("running", "queued"):
-            break
-        time.sleep(1)
-    if state["status"] != "ready":
-        raise ValueError
-    draft = dm("preview_change", "preview-card", job=job["job"])
-    if body not in draft["markdown"]:
-        raise ValueError
-    result = confirm("commit_change", "save-card", draft)
-    if result["source"] != "cards/PT44BCH3/card_brief.md":
-        raise ValueError
-
-
-def publish(worker):
-    # Called exclusively by smoke --publish in a fresh project with synthetic data.
-    spec = {
-        "slug": "delta",
-        "title": "三角洲",
-        "goal": "了解案例",
-        "steps": ["阅读资料"],
-    }
-    draft = simulate_dm(
-        [
-            (
-                "preview_change",
-                {"new_topic": spec, "link": {"url": "https://example.org/demo"}},
+        if tool is None:
+            return [item.name for item in (await session.list_tools()).tools]
+        result = await session.call_tool(tool, {"vault": cfg["vault"], **(args or {})})
+        data = result.structured_content
+        if result.is_error or not isinstance(data, dict) or data.get("ok") is not True:
+            code = data.get("error") if isinstance(data, dict) else None
+            raise Problem(
+                code
+                if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code)
+                else "SERVICE_UNAVAILABLE"
             )
-        ],
-        "proposal",
-    )[0]
-    auth = {k: draft[k] for k in ("job", "confirmation")}
-    save = [("commit_change", auth)]
-    if (
-        simulate_dm(save, "proposal", reject=True)[0].get("error")
-        != "CONFIRMATION_REQUIRED"
-    ):
-        raise ValueError
-    result = simulate_dm(save, "approve")[0]
-    if result != simulate_dm([("get_receipt", {"job": draft["job"]})], "verify")[0]:
-        raise ValueError
-    inbox = Path("/tmp/inbox")
-    inbox.mkdir(mode=0o700)
-    with tempfile.TemporaryDirectory(dir=inbox) as td:
-        source = Path(td) / "河流.txt"
-        source.write_bytes(b"sample")
-        uploaded = dm("upload_file", "upload", path=str(source))
-        draft = dm(
-            "preview_change", "draft-file", topic="river", attachment=uploaded["job"]
-        )
-        saved = confirm("commit_change", "save-file", draft)
+        return data
+
+
+def _load_client():
+    """Load the mounted desktop or gateway client export."""
+    return transfer.credentials(CLIENT_PATH)
+
+
+def _load_gateway():
+    """Load the mounted trusted gateway export without printing it.
+
+    Returns:
+        The validated gateway mapping with subject and gateway token.
+    """
+    try:
+        gateway = json.loads(GATEWAY_PATH.read_bytes())
         if (
-            saved["material"] != "方向/河流/materials/河流.txt"
-            or source.read_bytes() != b"sample"
+            not isinstance(gateway, dict)
+            or set(gateway) != {"gateway_token", "subject_id"}
+            or not all(
+                isinstance(gateway[key], str)
+                and re.fullmatch("[0-9a-f]{64}", gateway[key])
+                for key in gateway
+            )
         ):
             raise ValueError
-    if worker:
-        brief()
-    return result
+    except (OSError, TypeError, ValueError, KeyError):
+        raise ValueError("INVALID_GATEWAY") from None
+    return gateway
 
 
-def check(role):
-    cfg = json.loads(Path("/client/client.json").read_bytes())
+class GatewayClient:
+    """Simulated trusted gateway holding one client and one subject.
+
+    Every exchange mints a distinct message identifier below the same
+    session, so previews and independent approvals never share a message.
+    """
+
+    def __init__(self, cfg, context, gateway):
+        """Bind the client export, TLS context and gateway export.
+
+        Args:
+            cfg: Client config with vault and token.
+            context: TLS context pinning the service certificate.
+            gateway: Gateway mapping with subject_id and gateway_token.
+        """
+        self.cfg = cfg
+        self.context = context
+        self.gateway = gateway
+        self.session = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+        self.counter = 0
+
+    def new_message(self, label="call"):
+        """Mint the next distinct 64-hex message identifier for this session.
+
+        Args:
+            label: Human-readable step name mixed into the identifier.
+
+        Returns:
+            A new message identifier, never reused within this run.
+        """
+        self.counter += 1
+        return hashlib.sha256(
+            f"mylibrary-check:{self.session}:{self.counter}:{label}".encode()
+        ).hexdigest()
+
+    def headers(self, label="call", *, message=None):
+        """Build the four trusted headers for one independent message.
+
+        Args:
+            label: Step name used when minting a fresh message.
+            message: Existing message identifier to reuse, if any.
+
+        Returns:
+            The subject, session, message and gateway headers.
+        """
+        return {
+            "X-MyLibrary-Subject": self.gateway["subject_id"],
+            "X-MyLibrary-Session": self.session,
+            "X-MyLibrary-Message": message or self.new_message(label),
+            "X-MyLibrary-Gateway": self.gateway["gateway_token"],
+        }
+
+    def call_with_message(self, tool, args, label=None, *, message=None):
+        """Call one MCP tool and return its result with the message used.
+
+        Args:
+            tool: Tool name to call.
+            args: Business arguments without the vault field.
+            label: Step name for a freshly minted message.
+            message: Message identifier to inject instead of minting one.
+
+        Returns:
+            A pair of the structured result and the message identifier.
+        """
+        message = message or self.new_message(label or tool)
+        data = asyncio.run(
+            _mcp(self.cfg, self.context, self.headers(message=message), tool, args)
+        )
+        return data, message
+
+    def call(self, tool, args=None, label=None, *, message=None):
+        """Call one MCP tool under a fresh independent message.
+
+        Args:
+            tool: Tool name to call.
+            args: Business arguments without the vault field.
+            label: Step name for the minted message.
+            message: Message identifier to inject instead of minting one.
+
+        Returns:
+            The structured tool result.
+        """
+        return self.call_with_message(tool, args or {}, label, message=message)[0]
+
+    def tools(self, label="tools-list"):
+        """List the tools visible to this gateway client.
+
+        Args:
+            label: Step name for the minted message.
+
+        Returns:
+            The visible tool names.
+        """
+        return asyncio.run(_mcp(self.cfg, self.context, self.headers(label), None))
+
+    def approve(self, job, action, confirmation, label="approve"):
+        """Record one independent approval over the separate approvals API.
+
+        Args:
+            job: Previewed task identifier.
+            action: ``commit_change`` or ``authorize_job``.
+            confirmation: Token returned by the preview being approved.
+            label: Step name for the minted approval message.
+
+        Returns:
+            The decoded approval response.
+        """
+        body = json.dumps(
+            {
+                "vault": self.cfg["vault"],
+                "job": job,
+                "action": action,
+                "confirmation": confirmation,
+            }
+        ).encode()
+        headers = {
+            "Authorization": "Bearer " + self.cfg["token"],
+            "Content-Type": "application/json",
+            **self.headers(label),
+        }
+        with closing(
+            http.client.HTTPSConnection(HOST, context=self.context, timeout=30)
+        ) as conn:
+            conn.request("POST", "/v1/approvals", body, headers)
+            response = conn.getresponse()
+            data = json.loads(response.read(64 * 1024))
+        if (
+            response.status != 200
+            or not isinstance(data, dict)
+            or data.get("ok") is not True
+            or data.get("api_version") != 1
+            or data.get("vault") != self.cfg["vault"]
+        ):
+            code = data.get("error") if isinstance(data, dict) else None
+            raise Problem(
+                code
+                if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code)
+                else "SERVICE_UNAVAILABLE"
+            )
+        return data
+
+
+def _gateway_client():
+    """Build a simulated gateway from the mounted client and gateway files."""
+    cfg, context = _load_client()
+    return GatewayClient(cfg, context, _load_gateway())
+
+
+def _read_summary(cfg, context, headers_for):
+    """Run the read-only sample calls and build the shared summary shape.
+
+    Args:
+        cfg: Client config with vault and token.
+        context: TLS context pinning the service certificate.
+        headers_for: Callable mapping a tool name to exchange headers.
+
+    Returns:
+        The ``ok``/``api_version``/``total``/``checks`` summary mapping.
+    """
     sample = cfg["vault"] == "sample"
-    if role in ("publish", "worker") and sample:
-        return publish(role == "worker")
-    if role == "pc":
-        rows = asyncio.run(pc(cfg, SAMPLE if sample else SAMPLE[:1]))
-    elif role == "daoyuan" and sample:
-        rows = simulate_dm()
-    else:
+    calls = SAMPLE if sample else SAMPLE[:1]
+    tools = asyncio.run(_mcp(cfg, context, headers_for(None), None))
+    if not {name for name, _ in SAMPLE} <= set(tools):
         raise ValueError
+    rows = [
+        asyncio.run(_mcp(cfg, context, headers_for(name), name, args))
+        for name, args in calls
+    ]
     if not all(
         row["ok"] and row["vault"] == cfg["vault"] and row["api_version"] == 1
         for row in rows
@@ -217,12 +300,211 @@ def check(role):
     }
 
 
+def pc_check():
+    """Verify the mounted local desktop client with read-only MCP calls."""
+    cfg, context = _load_client()
+    return _read_summary(cfg, context, lambda _name: {})
+
+
+def gateway_check():
+    """Verify the mounted simulated gateway with read-only MCP calls."""
+    client = _gateway_client()
+    return _read_summary(
+        client.cfg,
+        client.context,
+        lambda name: client.headers(name or "gateway-tools"),
+    )
+
+
+def multi_check():
+    """Verify the second gateway sees only four read tools and no writes."""
+    client = _gateway_client()
+    if set(client.tools("multi-list")) != {
+        "list_topics",
+        "get_topic",
+        "get_topic_route",
+        "search_topics",
+    }:
+        raise ValueError
+    client.call("list_topics", {}, label="multi-read")
+    attempt = {
+        "new_topic": {
+            "slug": "multi-isolation",
+            "title": "隔离验证",
+            "goal": "验证无写入权限",
+            "steps": ["阅读资料"],
+        },
+        "link": {"url": "https://example.org/demo"},
+    }
+    try:
+        client.call("preview_change", attempt, label="multi-write")
+    except Problem as exc:
+        if str(exc) not in {"FORBIDDEN", "INVALID_REQUEST", "UNKNOWN_TOOL"}:
+            raise ValueError from None
+    else:
+        raise ValueError
+    return {"ok": True, "isolated": True}
+
+
+def _preview(client, args, label):
+    """Preview one change and return its draft with the message used."""
+    return client.call_with_message("preview_change", args, label=label)
+
+
+def _saved_commit(client, draft, label):
+    """Approve one preview independently, then commit it with a new message."""
+    client.approve(
+        draft["job"], "commit_change", draft["confirmation"], label + "-approve"
+    )
+    saved = client.call(
+        "commit_change",
+        {"job": draft["job"], "confirmation": draft["confirmation"]},
+        label=label + "-commit",
+    )
+    if saved.get("status") != "saved":
+        raise ValueError
+    return saved
+
+
+def brief(client):
+    """Run the synthetic paper brief through approval and the Worker."""
+    ready = client.call("check_worker", {}, label="worker-doctor")
+    if ready.get("status") != "online":
+        raise ValueError
+    paper = {
+        "schema_version": 1,
+        "operation": "paper_input",
+        "ok": True,
+        "status": "READY",
+        "item": {
+            "item_key": "PT44BCH3",
+            "title": "Sample",
+            "item_type": "conferencePaper",
+            "venue": "test",
+            "date": "2026",
+        },
+        "pdf": {
+            "attachment_key": "RHWCWQT3",
+            "file_size_bytes": 100,
+            "sha256": "a" * 64,
+        },
+    }
+    body = "## 一句话\n\n这是离线验证用的样例正文，检查跨容器的任务队列、快读卡渲染、人工确认和归档回执。"
+    consent, _message = client.call_with_message(
+        "submit_job", {"brief": {"paper": paper, "body": body}}, label="brief-submit"
+    )
+    job, confirmation = consent["job"], consent["confirmation"]
+    client.approve(job, "authorize_job", confirmation, "brief-approve")
+    client.call(
+        "authorize_job",
+        {"job": job, "confirmation": confirmation},
+        label="brief-authorize",
+    )
+    state = {}
+    for _ in range(45):
+        state = client.call("get_job", {"job": job}, label="brief-status")
+        if state.get("status") not in ("running", "queued"):
+            break
+        time.sleep(1)
+    if state.get("status") != "ready":
+        raise ValueError
+    draft, _message = _preview(client, {"job": job}, "brief-preview")
+    if body not in draft["markdown"]:
+        raise ValueError
+    saved = _saved_commit(client, draft, "brief-save")
+    if saved.get("source") != "cards/PT44BCH3/card_brief.md":
+        raise ValueError
+    return saved
+
+
+def publish(client, *, worker=False):
+    """Exercise preview, independent approval, commit and file archive."""
+    spec = {
+        "slug": "delta",
+        "title": "三角洲",
+        "goal": "了解案例",
+        "steps": ["阅读资料"],
+    }
+    draft, preview_message = _preview(
+        client,
+        {"new_topic": spec, "link": {"url": "https://example.org/demo"}},
+        "topic-preview",
+    )
+    try:
+        client.call(
+            "commit_change",
+            {"job": draft["job"], "confirmation": draft["confirmation"]},
+            label="topic-commit-same-message",
+            message=preview_message,
+        )
+    except Problem as exc:
+        if str(exc) != "CONFIRMATION_REQUIRED":
+            raise ValueError from None
+    else:
+        raise ValueError
+    saved = _saved_commit(client, draft, "topic-save")
+    receipt = client.call("get_receipt", {"job": draft["job"]}, label="topic-receipt")
+    if receipt != saved:
+        raise ValueError
+    inbox = Path("/tmp/inbox")
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=inbox) as folder:
+        source = Path(folder) / "河流.txt"
+        source.write_bytes(b"sample")
+        uploaded = transfer.transfer(
+            client.cfg,
+            client.context,
+            source,
+            client.headers("file-upload"),
+            inbox=inbox,
+        )
+        if uploaded.get("status") != "uploaded" or not uploaded.get("job"):
+            raise ValueError
+        draft, _message = _preview(
+            client, {"attachment": uploaded["job"]}, "file-preview"
+        )
+        saved = _saved_commit(client, draft, "file-save")
+        if (
+            saved.get("material") != "方向/河流/materials/河流.txt"
+            or source.read_bytes() != b"sample"
+        ):
+            raise ValueError
+    if worker:
+        return brief(client)
+    return saved
+
+
+def check(role):
+    """Dispatch one container probe role to its isolated verification.
+
+    Args:
+        role: ``pc``, ``gateway``, ``multi``, ``publish`` or ``worker``.
+
+    Returns:
+        The role-specific summary mapping printed by the CLI entry point.
+    """
+    if role == "pc":
+        return pc_check()
+    if role == "gateway":
+        return gateway_check()
+    if role == "multi":
+        return multi_check()
+    if role in ("publish", "worker"):
+        client = _gateway_client()
+        if client.cfg["vault"] != "sample":
+            raise ValueError
+        return publish(client, worker=role == "worker")
+    raise ValueError
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "health":
             health()
         else:
-            print(json.dumps(check(sys.argv[1])))
-    except Exception as exc:  # noqa: BLE001 - never print credentials from SDK exceptions
+            print(json.dumps(check(sys.argv[1]), ensure_ascii=False))
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 - never print credentials from SDK exceptions
         print("CHECK_FAILED", type(exc).__name__, file=sys.stderr)
         sys.exit(2)

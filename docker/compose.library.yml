@@ -48,15 +48,7 @@ services:
     command: ["python","-m","hydrolitagent.library_service.check","pc"]
     volumes:
       - <<: *ro
-        source: ${LIBRARY_HOME:?}/pc
-        target: /client
-  daoyuan:
-    <<: *client
-    profiles: [tools]
-    command: ["python","-m","hydrolitagent.library_service.check","daoyuan"]
-    volumes:
-      - <<: *ro
-        source: ${LIBRARY_HOME:?}/daoyuan
+        source: ${LIBRARY_HOME:?}/clients/desktop
         target: /client
 
 networks:
