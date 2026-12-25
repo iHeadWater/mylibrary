@@ -50,7 +50,7 @@ description: 将公开网页整理为带证据引用的结构化笔记：本地�
 - `web_note` 与 `link`、`attachment`、计算来源 `job` 互斥；必须同时给 `topic` 或 `new_topic`，二者只能选一个。
 - `coverage` 为 `full`、`abstract`、`excerpt` 或 `title`。只有标题（`title`）时不能发布正文，省略 `note`/`passages`；不得从标题推断内容。
 - 笔记写入 `sources/web/<来源标识>.md`，登记链接与文件引用；相同内容可追加另一主题，不同内容拒绝覆盖。引用校验不代表事实核查。
-- 原始证据业务参数上限 1 MiB。预览/提交遵循 `mylibrary-archive` 的独立批准流程；模型不批准、不伪造 `confirmation`，也不直接调用 `/v1/files` 或 `/v1/approvals`。
+- 原始证据业务参数上限 1 MiB。预览/提交遵循 `mylibrary-archive` 的独立批准流程；模型不批准、不伪造 `confirmation`，也不直接调用 `/v1/files` 或 `/v1/approvals`。长网页预览支持用 `read_preview` 按 `next` 的 `offset` 逐页读取（每页 5,500 字符，来自同一份脱敏文本）；归档写权限即可读取自己的归档预览，不需要启用 Worker。
 
 ## 返回与边界
 

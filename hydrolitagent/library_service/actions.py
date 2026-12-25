@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import stat
 import tempfile
 import time
 import weakref
@@ -18,6 +19,8 @@ from hydrolitagent.storage.drive import Drive
 from hydrolitagent.storage.local import Local
 from hydrolitagent.topics.config import TopicsError, is_redirected
 from hydrolitagent.worker import contract as api
+
+PREVIEW_PAGE = 5500
 
 
 class SampleDrive(Drive):
@@ -538,6 +541,7 @@ class Actions:
             raise Problem("CONFIRMATION_REQUIRED")
         path = self.path(key)
         if "result" in task and "writes" not in task:
+            self._clear_completed_started(path, task)
             return describe(key, task)
         if "result" not in task:
             if not ("proposal" in task or "catalog_files" in task):
@@ -578,6 +582,38 @@ class Actions:
         if task.get("preserved") and task["result"].get("original"):
             self.drop_verified_copy(task["preserved"], scope)
         return describe(key, self.load(key, scope))
+
+    def _clear_completed_started(self, path, task):
+        """Remove only this completed task's empty private transfer marker."""
+        result = task.get("result")
+        if (
+            not isinstance(result, dict)
+            or not result
+            or result.get("cleanup_pending")
+            or task.get("cleanup_origin")
+            or task.get("writes")
+            or task.get("proposal")
+        ):
+            return
+        flag = path.with_suffix(".started")
+        try:
+            info = flag.lstat()
+        except OSError:
+            return
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size != 0
+            or flag.is_symlink()
+            or is_redirected(flag)
+            or flag.resolve() != flag
+            or flag.parent != self.state
+        ):
+            return
+        try:
+            flag.unlink()
+        except OSError:
+            return
 
     def drop_verified_copy(self, key, scope):
         try:
@@ -639,6 +675,7 @@ def describe(key, task):
         for k in ("file_info", "link", "images", "source", "media")
         if k in task
     }
+    route = query.redact(task["route"])
     return {
         **extras,
         "job": key,
@@ -647,6 +684,6 @@ def describe(key, task):
         "choices": task["choices"],
         "files": task["files"],
         "similar": task["similar"],
-        "markdown": task["route"][:5500],
-        "next": 5500 if len(task["route"]) > 5500 else None,
+        "markdown": route[:PREVIEW_PAGE],
+        "next": PREVIEW_PAGE if len(route) > PREVIEW_PAGE else None,
     }

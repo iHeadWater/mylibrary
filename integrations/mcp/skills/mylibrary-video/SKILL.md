@@ -21,7 +21,7 @@ description: 通过 MyLibrary 共享 MCP 服务把 YouTube/B 站单条视频、�
    - 已备份原片：先经宿主完成上传、独立备份同意和 `preserve_file`，再 `submit_job` 传 `{"preserved":"<上传任务号>"}`。备份、可能计费的计算、最终归档分别确认。
    - 快读卡：宿主提供 READY `paper_input` 题录和正文，包装为 `{"brief":{"paper":{...},"body":"..."}}`；本服务不提取 PDF、不写 Zotero。桌面元数据中的 `pdf.local_path` 只在 READY 题录的确切位置被丢弃，不会用于文件读取。
 3. **计算授权**：`needs_consent` 时向用户说明来源、节点、数据范围、可能发送到云端模型的内容和费用风险。等待独立批准后，由原会话调用 `authorize_job` 传原 `job` 与 `confirmation`；模型不得自批或伪造确认。失败重试需新的独立批准，不自动重试或重复计费。
-4. **查询与看稿**：`get_job` 查进度；`ready` 后用 `read_preview`（按 `next` 的 `offset`）读完整文稿，用 `read_image` 加从 1 开始的序号读取经哈希校验的图片。`failed` / `interrupted` 时报告错误、尝试次数和可能的费用，先核对再决定是否重新申请。停止中任务等实际结果，不要重复提交。
+4. **查询与看稿**：`get_job` 查进度；`ready` 后用 `read_preview`（按 `next` 的 `offset`，每页 5,500 字符）读完整文稿，用 `read_image` 加从 1 开始的序号读取经哈希校验的图片。计算草稿需要 `worker.execute` 且只能读自己的任务；归档预览属于 `archive.write` 任务，两者不能互读。`failed` / `interrupted` 时报告错误、尝试次数和可能的费用，先核对再决定是否重新申请。停止中任务等实际结果，不要重复提交。
 5. **预览归档**：`preview_change` 传 `job`、目标 `topic` 或 `new_topic`，以及 `{"summary":"依据正文","reason":"与本主题关系","limits":"证据边界"}`；快读卡预览只传 `job`。已有完整笔记追加另一主题时改用原 `url` 或本地 `video_id`，复用完整笔记、逐字稿和图片，只新增本主题解读。核对预览、来源、图片数、目录、路线、相似项和拟写文件。
 6. **独立批准与提交**：主人另行明确批准后，原会话用 `commit_change` 传原 `job` 与 `confirmation`。`saved` 后用 `get_receipt` 与只读工具回查；`cleanup_pending` 时仅用 `release_job` 传原 `job` 解除 Worker 保留。
 7. **取消与恢复**：`cancel_job` 取消未发布任务；`stopping` 继续查询。`pending_change` 可查本会话未完成发布；不会泄露其他会话任务。`REMOTE_CHANGED`、`UNFINISHED_UPLOAD` 等应停止并报告，不覆盖、不清日志、不自动重放计费。

@@ -69,8 +69,9 @@ MCP 使用 Streamable HTTP（`stateless_http=true`、`json_response=true`）。�
 - **只读主题**（`topics.read`）：`list_topics`、`get_topic`、`search_topics`、`get_topic_route`。
 - **只读笔记**（`notes.read`）：`read_web_note`、`read_video_note`、`list_recent_videos`。
 - **归档**（`archive.write`）：`preview_change`、`commit_change`、`pending_change`、`get_receipt`、`preserve_file`。附件上传走 `/v1/files`，不是 MCP 工具。
-- **计算**（`worker.execute`）：`check_worker`、`submit_job`、`authorize_job`、`read_preview`、`read_image`、`release_job`；`get_job`、`cancel_job` 按原任务类别鉴权。
-- 未启用发布时，`/mcp` 不发现或执行写入工具；未启用 Worker 时，不发现计算工具，且权限集合中 `worker.execute` 被移除。
+- **计算**（`worker.execute`）：`check_worker`、`submit_job`、`authorize_job`、`read_image`、`release_job`；`get_job`、`cancel_job` 按原任务类别鉴权。
+- **任务依赖预览**（`archive.write` 或 `worker.execute`）：`read_preview` 对任一任务权限的调用方可见，但执行时按任务归属 scope 与任务记录的 `required` 权限核对：`archive.write` 可读取自己的长归档预览（即使未启用 Worker），`worker.execute` 可读取自己的计算草稿；两类权限不能互读，纯 `topics.read`/`notes.read` 不发现该工具。未启用发布（无 publisher）时不暴露。归档预览与 `next` 从同一份脱敏文本分页计算。
+- 未启用发布时，`/mcp` 不发现或执行写入工具；未启用 Worker 时，不发现计算工具，且权限集合中 `worker.execute` 被移除（`read_preview` 仍可按任务依赖规则供归档写客户端读取自己的归档预览）。
 - `record_approval` 和 `approve` **从不**出现在 MCP 工具列表。
 
 CallToolResult 形状：
@@ -190,7 +191,7 @@ CallToolResult 形状：
 - 同一批准消息只能批准一个任务的一个阶段；跨任务/跨阶段重用会在记录时直接拒绝（`APPROVAL_EVENT_REUSED`）。
 - 有效期为预览创建后一小时（`[0, 3600]` 秒）；过期、未来时间戳或无效时间戳拒绝（`CONFIRMATION_EXPIRED` / `INVALID_APPROVAL`）。晚批准不会延长已过期预览。
 - 本地客户端由宿主 `approve --job` 记录批准；`Actions.approve` 与首次执行同样检查任务原始 `created` 与当前时间，过期批准不能执行，未首次执行的本地批准也受同一小时限制。
-- 已开始的局部发布重试、已完成回执的重复请求、已启动 Worker 任务的幂等重放不触发重复计费或重复提交；它们只验证原绑定并回放已批准结果。
+- 已开始的局部发布重试、已完成回执的重复请求、已启动 Worker 任务的幂等重放不触发重复计费或重复提交；它们只验证原绑定并回放已批准结果。已完成且原请求成功授权的提交重放会清理自身对应、上下文匹配的私有空普通 `.started` 标记，不重写库、不清理其他任务标记、不丢弃未完成任务。
 - 本地批准过期或无效返回 `APPROVAL_REQUIRED` / `CONFIRMATION_EXPIRED`；网关缺少批准记录返回 `APPROVAL_REQUIRED`。
 
 成功返回服务结果（`ok=true`）；只写批准记录，绝不写知识库或发起计费请求。

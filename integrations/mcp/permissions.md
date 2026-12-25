@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | `topics.read` | 读取主题列表、详情、路线、搜索 | `list_topics`、`get_topic`、`search_topics`、`get_topic_route` |
 | `notes.read` | 读取已登记网页/视频笔记与最近视频 | `read_web_note`、`read_video_note`、`list_recent_videos` |
-| `archive.write` | 上传附件、归档预览/提交/回执、原片备份、未完成发布 | `upload_file`（HTTP `/v1/files`）、`preserve_file`、`preview_change`、`commit_change`、`pending_change`、`get_receipt` |
-| `worker.execute` | 检查节点、申请/批准计算、读取 Worker 草稿与配图、释放保留 | `check_worker`、`submit_job`、`authorize_job`、`read_preview`、`read_image`、`release_job`；`get_job` / `cancel_job` 按任务类别 |
+| `archive.write` | 上传附件、归档预览/提交/回执、原片备份、未完成发布 | `upload_file`（HTTP `/v1/files`）、`preserve_file`、`preview_change`、`commit_change`、`pending_change`、`get_receipt`；`read_preview` 读取自己的归档预览时按任务类别需要 |
+| `worker.execute` | 检查节点、申请/批准计算、读取 Worker 草稿与配图、释放保留 | `check_worker`、`submit_job`、`authorize_job`、`read_image`、`release_job`；`read_preview` 读取计算草稿时按任务类别需要；`get_job` / `cancel_job` 按任务类别 |
 
 工具的发现和执行使用同一套权限判断；读取类型和写入类型权限不可互相替代。**归档权限（`archive.write`）与读取权限（`topics.read` / `notes.read`）是不同授权**：归档不包含读取主题或笔记，`worker.execute` 也不授予归档。
 
@@ -22,18 +22,22 @@
 | 普通只读主题 | `topics.read` |
 | 读取网页/视频笔记、最近视频 | `notes.read` |
 | `upload_file`、链接/附件/网页笔记的预览与提交、回执 | `archive.write` |
+| `read_preview`（归档预览） | 调用方具备 `archive.write`，且任务记录要求为归档任务；未启用 Worker 也可读自己的归档预览 |
+| `read_preview`（Worker 计算草稿） | 调用方具备 `worker.execute`，且任务记录要求为 Worker 任务；归档权限不能读取计算草稿，计算权限不能读取归档预览 |
 | `submit_job`（URL / 快读卡） | `worker.execute` |
 | `submit_job`（`preserved` 已备份文件） | `archive.write` + `worker.execute` |
 | `preview_change`（对 Worker 结果/草稿） | `archive.write` + `worker.execute`（另需对应读取权限） |
 | `preview_change`（复用已存视频笔记 `url`/`video_id`） | `archive.write` + `notes.read` |
 | `authorize_job`（已备份文件/原片计算） | `archive.write` + `worker.execute` |
 | `authorize_job`（URL / 快读卡） | `worker.execute` |
-| 提交 Worker 结果、读取其预览/配图/释放 | `archive.write` + `worker.execute` 或 `worker.execute`（按任务存储要求） |
+| 提交 Worker 结果、读取其配图/释放 | `archive.write` + `worker.execute` 或 `worker.execute`（按任务存储要求） |
 | `get_job` / `cancel_job` | 按原任务类别：任务记录保存的权限 |
 | `get_receipt` 重放 Worker 结果回执 | 任务记录保存的 `archive.write` + `worker.execute` |
 | `POST /v1/approvals` | 该动作权限，加上任务记录要求的权限；仅具完整可信网关上下文 |
 
 任务创建时由服务端把所需的权限写入任务记录（不取自请求数据），执行、重启后查询、取消、回执和部分发布续传都会重新核对当前权限。权限被撤销后旧任务不能继续执行；撤销权限不会删除用户数据或恢复日志。
+
+`read_preview` 是任务依赖工具：只对拥有 `archive.write` 或 `worker.execute` 的调用方发现，不向纯 `topics.read` / `notes.read` 暴露；执行时按任务归属 scope 和任务记录的 `required` 权限核对，并受部署开关约束（未启用 Worker 时移除 `worker.execute`，但没有 publisher 时完全不暴露该工具）。归档客户端读取自己的长网页/归档预览无需启用计算，也不能藉此访问 Worker 设施；已结束、取消或不可预览的任务明确拒绝；预览页与 `next` 从同一份脱敏文本计算，分页可准确拼接。
 
 ## 3. 客户端注册表
 
@@ -96,7 +100,7 @@
 - 预览/查询/状态查询消息与批准消息分离；已用于请求、预览或其他任务的消息不能批准新任务。
 - 一个批准事件绑定原任务、动作、预览摘要、预览消息、创建时间和确认消息，默认一小时有效；不能跨任务或阶段复用。
 - 同一库的写入由单一发布服务串行化。存在未完成的部分发布时，其他会话只得到忙碌状态（如 `UNFINISHED_UPLOAD`），看不到他人任务信息。
-- 已在进行的局部发布恢复只重放已批准的相同字节；已完成回执的重复请求返回原回执；已启动的 Worker 任务不会因幂等重放重复提交或二次计费。
+- 已在进行的局部发布恢复只重放已批准的相同字节；已完成回执的重复请求返回原回执；已启动的 Worker 任务不会因幂等重放重复提交或二次计费。已完成回执的合法原请求重放只清理该任务自身、上下文匹配的私有空普通 `.started` 标记，不重写库、不清理其他任务标记、不丢弃未完成任务。
 
 ## 5. 模型侧边界
 

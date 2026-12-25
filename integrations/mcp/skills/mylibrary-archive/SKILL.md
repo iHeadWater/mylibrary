@@ -28,7 +28,7 @@ description: 通过 MyLibrary 共享 MCP 服务预览并提交主题、链接、
 - **附件**：先得到宿主上传任务号，再 `preview_change` 传 `topic`/`new_topic` 和 `attachment`。已存在的不同内容不会覆盖；相同内容幂等。取消上传任务会释放暂存件。
 - **网页笔记**：按宿主读取到的网页证据（`schema_version=1`、`source`、`note`，coverage 可为 full/abstract/excerpt；只有标题时不能发布正文）构造 `web_note`，与 `link`、`attachment`、`job` 互斥，配 `topic` 或 `new_topic`。最多 1 MiB 业务参数；同一来源相同内容可追加主题，不同内容拒绝覆盖。笔记保存到 `sources/web/<来源标识>.md`。
 - **视频与快读卡**：用 `mylibrary-video` 技能。Worker 计算、原片备份和最终归档分别确认；不自行下载、解码、抽帧、转写或调用模型。
-- **预览与提交**：核对标题、真实主题目录、路线、相似项、来源、解读、图片数和拟写文件；展示受限预览并让主人查看。主人独立批准后用 `commit_change` 传原 `job` 与 `confirmation`。`saved` 后用 `get_receipt` 与只读工具回查；`cleanup_pending` 时仅用 `release_job` 传原 `job` 重试解除保留。
+- **预览与提交**：核对标题、真实主题目录、路线、相似项、来源、解读、图片数和拟写文件；展示受限预览并让主人查看。归档预览较长时可用 `read_preview` 按 `next` 的 `offset` 逐页读取（每页 5,500 字符，来自同一份脱敏文本；归档预览只需 `archive.write`，不要求启用计算 Worker，也不能读取 Worker 计算草稿）。主人独立批准后用 `commit_change` 传原 `job` 与 `confirmation`。`saved` 后用 `get_receipt` 与只读工具回查；`cleanup_pending` 时仅用 `release_job` 传原 `job` 重试解除保留。已完成回执的合法原请求重放只返回原回执并清理该任务自己的空普通 `.started` 标记，不重写库、不清理其他任务标记。
 - **恢复**：请求断线时用 `get_job` 或 `pending_change` 查原会话任务；`clear` 只表示没有中断发布。对已批准的 `incomplete` 可用原参数续传；`REMOTE_CHANGED`、`UNFINISHED_UPLOAD`、`SOURCE_CONFLICT`、`INDEX_CONFLICT` 等应停止并报告，禁止清日志、强推覆盖、换库或自动重复写入。其他会话只返回忙碌，不泄露其任务。
 
 ## 安全边界
