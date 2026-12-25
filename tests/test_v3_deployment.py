@@ -111,8 +111,10 @@ def _fake_host_stack(home, monkeypatch, response):
     )
     monkeypatch.setattr(host, "_worker_service", lambda: mini)
     monkeypatch.setattr(host, "preflight", lambda _home: {"vault": "sample"})
-    monkeypatch.setattr(host.os, "getuid", lambda: 1000, raising=False)
-    monkeypatch.setattr(host.os, "getgid", lambda: 1000, raising=False)
+    if not hasattr(host.os, "getuid"):
+        monkeypatch.setattr(host.os, "getuid", lambda: 1000, raising=False)
+    if not hasattr(host.os, "getgid"):
+        monkeypatch.setattr(host.os, "getgid", lambda: 1000, raising=False)
     calls = []
 
     def fake_compose(args, *, env, check, stdout=None):
