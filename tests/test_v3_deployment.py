@@ -1,7 +1,10 @@
 """V3 deployment boundaries and the shared streamed attachment transport."""
 
+import hashlib
 import importlib
 import inspect
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -34,16 +37,33 @@ def test_public_library_compose_keeps_desktop_read_only_and_gateway_separate():
         assert service["read_only"] is True
         assert service["cap_drop"] == ["ALL"]
         assert "ports" not in service and "docker.sock" not in str(service)
+    assert cfg["networks"]["access"]["internal"] is True
+
+
+def test_pc_port_is_explicit_loopback_only():
+    cfg = compose("compose.library-pc.yml")
+    service = cfg["services"]["mylibrary"]
+    assert service["ports"] == ["127.0.0.1:8766:8766"]
+    assert "pc_port" in service["networks"]
+    assert cfg["networks"]["pc_port"] == {}
 
 
 def test_worker_overlay_requires_explicit_api_enablement():
     cfg = compose("compose.library-worker.yml")
-    api = cfg["services"]["mylibrary"]
+    services = cfg["services"]
+    assert set(services) == {"mylibrary", "publisher"}
+    api = services["mylibrary"]
     assert api["environment"]["MYLIBRARY_WORKER"] == "1"
-    assert api["build"]["dockerfile"] == "docker/Dockerfile.library"
-    worker = cfg["services"].get("worker")
-    assert worker is not None
-    assert "8765" in str(worker)
+    assert "build" not in api and "ports" not in api
+    assert "LIBRARY_WORKER_CLIENT" not in api.get("environment", {})
+    assert "/publish/worker.json" not in str(api)
+    publisher = services["publisher"]
+    assert publisher["networks"] == ["worker"]
+    (worker_client,) = publisher["volumes"]
+    assert worker_client["target"] == "/publish/worker.json"
+    assert worker_client["read_only"] is True
+    assert worker_client["bind"]["create_host_path"] is False
+    assert cfg["networks"]["worker"]["external"] is True
     assert "docker.sock" not in str(cfg)
 
 
@@ -61,9 +81,8 @@ def test_synthetic_smoke_gateways_have_only_their_client_and_gateway_mounts():
         assert mounts["/gateway"]["source"].endswith(f"/gateway/{name}")
         assert service["networks"] == ["access"]
         assert "ports" not in service and "docker.sock" not in str(service)
-    assert services["gateway-a"]["environment"]["MYLIBRARY_GATEWAY_SUBJECT"] == services[
-        "gateway-b"
-    ]["environment"]["MYLIBRARY_GATEWAY_SUBJECT"]
+    for service in services.values():
+        assert "MYLIBRARY_GATEWAY_SUBJECT" not in service.get("environment", {})
 
 
 def test_worker_image_and_context_do_not_copy_or_import_legacy_scripts():
@@ -84,9 +103,16 @@ def test_worker_image_and_context_do_not_copy_or_import_legacy_scripts():
     if not host.is_file():
         pytest.fail("QA-03 RED: neutral worker host entry point is missing")
     host_text = host.read_text(encoding="utf-8")
-    assert "scripts.hermes_video_preflight" not in host_text
+    assert "HERMES_" in host_text
+    assert "/opt/data/profiles" in host_text
     assert "/opt/data/profiles/daoyuan" not in host_text
-    assert "HERMES_" not in host_text
+    library_image = (ROOT / "docker/Dockerfile.library").read_text(encoding="utf-8")
+    assert "hydrolitagent/daoyuan" not in library_image
+    assert "scripts/daoyuan_library.py" not in library_image
+    assert "scripts/hermes_video_preflight.py" not in library_image
+    worker_ignore_text = ignore.read_text(encoding="utf-8")
+    assert "hydrolitagent/daoyuan" in worker_ignore_text
+    assert "scripts/daoyuan" in worker_ignore_text
 
 
 def transfer_api():
@@ -94,6 +120,15 @@ def transfer_api():
         return importlib.import_module("hydrolitagent.library_service.transfer")
     except ModuleNotFoundError as exc:
         pytest.fail(f"QA-03 RED: shared streamed transfer module is missing: {exc}")
+
+
+def gateway_headers():
+    return {
+        "X-MyLibrary-Subject": "1" * 64,
+        "X-MyLibrary-Session": "2" * 64,
+        "X-MyLibrary-Message": "3" * 64,
+        "X-MyLibrary-Gateway": "4" * 64,
+    }
 
 
 def test_shared_transfer_contract_keeps_desktop_request_and_gateway_inbox_inputs():
@@ -132,7 +167,85 @@ def test_gateway_upload_requires_explicit_inbox_and_rejects_outside_path(
             {"vault": "sample", "token": "a" * 64},
             object(),
             outside,
-            {"X-MyLibrary-Subject": "b" * 64},
+            gateway_headers(),
+            inbox=inbox,
+        )
+
+
+def test_gateway_inbox_file_streams_with_four_trusted_headers_and_digest(
+    tmp_path, monkeypatch
+):
+    transfer = transfer_api()
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    source = inbox / "synthetic.txt"
+    raw = b"temporary upload body"
+    source.write_bytes(raw)
+    observed = {}
+
+    class Response:
+        status = 200
+
+        def read(self, _size=-1):
+            return json.dumps(
+                {"ok": True, "api_version": 1, "vault": "sample", "job": "a" * 20}
+            ).encode()
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def request(self, method, target, body, headers):
+            blocks = []
+            while True:
+                block = body.read(5)
+                if not block:
+                    break
+                blocks.append(block)
+            observed.update(method=method, target=target, headers=dict(headers), raw=b"".join(blocks))
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transfer.http.client, "HTTPSConnection", Connection)
+    result = transfer.transfer(
+        {"vault": "sample", "token": "a" * 64},
+        object(),
+        source,
+        gateway_headers(),
+        inbox=inbox,
+    )
+    assert result["ok"] is True
+    assert observed["method"] == "POST" and observed["target"] == "/v1/files"
+    assert observed["raw"] == raw
+    assert all(observed["headers"][key] == value for key, value in gateway_headers().items())
+    assert observed["headers"]["Content-Length"] == str(len(raw))
+    assert observed["headers"]["X-Content-SHA256"] == hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_gateway_inbox_rejects_symlinked_file_without_network(tmp_path, monkeypatch):
+    transfer = transfer_api()
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"synthetic")
+    link = inbox / "linked.txt"
+    link.symlink_to(outside)
+
+    def no_network(*_args, **_kwargs):
+        pytest.fail("transfer reached network with a symlinked inbox file")
+
+    monkeypatch.setattr(transfer.http.client, "HTTPSConnection", no_network)
+    with pytest.raises(Problem):
+        transfer.transfer(
+            {"vault": "sample", "token": "a" * 64},
+            object(),
+            link,
+            gateway_headers(),
             inbox=inbox,
         )
 
