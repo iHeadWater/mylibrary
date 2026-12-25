@@ -1,22 +1,10 @@
-"""Green characterization of behavior ADR 0010 keeps for the V3 migration.
+"""Portable characterization of behavior retained by the shared library.
 
-Baseline commit 9b9df4952c944354a023d6c90d37ed80de039e94. These tests pin
-public, platform-portable behavior that existing suites only cover indirectly:
-
-- stable source identity (`capture.source.canonical` / `source_id`, reused by
-  the future `web_note` preview),
-- topic queries against non-default (`--path` registered) locations with
-  paginated route pages and redaction-before-paging,
-- note evidence rules and content-conflict refusal in `capture.archive`,
-- one-note-per-video identity resolution.
-
-Everything runs against disposable synthetic vaults; no user vault, network,
-model call or real credentials is involved. Deliberately duplicated coverage
-stays out: video URL identification (`tests/test_youtube_sources.py`), query
-parity and pagination (`tests/test_daoyuan_topics.py`,
-`tests/test_library_service.py`) are cited in tests/library_v2_matrix.md
-instead of being re-tested here.
+Tests cover stable source identity, custom topic paths, paginated and
+redacted routes, note evidence, conflicts, and unique video-note identity.
+Every case uses disposable sample data and performs no network or model call.
 """
+
 
 from pathlib import Path
 

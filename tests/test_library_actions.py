@@ -427,7 +427,7 @@ def worker(library, monkeypatch, tmp_path):
 
 def finish_video(worker, library=None):
     pytest.importorskip("numpy")
-    from test_daoyuan_node import make_work
+    from test_worker_node import make_work
 
     pipeline = v2("hydrolitagent.worker.pipeline", "import_video")
 
@@ -593,7 +593,7 @@ def test_local_video_backed_up_before_separate_compute_consent(library, worker):
     assert (library.vault / saved["original"]).read_bytes() == clip
     pipeline = v2("hydrolitagent.worker.pipeline", "read", "dump", "import_video")
     pytest.importorskip("numpy")
-    from test_daoyuan_node import make_work
+    from test_worker_node import make_work
 
     work = make_work(worker.root / key, spec["id"], spec["title"])
     meta = pipeline.read(work / "meta.json")

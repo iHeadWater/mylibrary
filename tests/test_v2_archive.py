@@ -1,23 +1,10 @@
-"""QA-01 T03 RED: frozen archive interfaces for query, creation, notes, state.
+"""Public archive query, topic creation, note, and state interfaces.
 
-Owner: archive. Frozen interface (do not narrow when implementing):
-
-- ``hydrolitagent.archive.query.run(reader, op, args)`` — the read-only topic
-  projection currently living in ``hydrolitagent.daoyuan.query`` (list / show /
-  route / search with pagination, per-page summary and redact-before-paging),
-  running over ``hydrolitagent.storage.local.Local``.
-- ``hydrolitagent.archive.creation.specification`` — same behavior as
-  ``hydrolitagent.daoyuan.creation.specification``.
-- ``hydrolitagent.archive.notes.source`` — same behavior as
-  ``hydrolitagent.daoyuan.notes.source``.
-- ``hydrolitagent.archive.state.save`` / ``load`` — same behavior as
-  ``hydrolitagent.daoyuan.workflow.save`` / ``load``.
-
-Retired phone video generation flows stay out of the new package and are not
-tested here. Old imports in QA-00 suites are intentionally untouched. Every
-test asserts real behavior; missing modules fail loudly, never at collection.
-No network, no rclone, no skips.
+The tests use the shared reader and archive modules with disposable sample
+vaults. Missing modules fail their individual test without breaking collection.
+No real vault, network, rclone service, or paid call is used.
 """
+
 
 import importlib
 import subprocess

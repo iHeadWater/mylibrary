@@ -1,22 +1,9 @@
-"""QA-01 T01 RED: frozen storage/common interfaces the V3 split must provide.
+"""Shared storage, validation, and common error contracts.
 
-Owner: storage. Frozen interface (do not narrow when implementing):
-
-- ``hydrolitagent.common``: ``Problem``, ``clean`` — same semantics as the
-  current ``scripts.hermes_video_preflight`` helpers, without depending on it.
-- ``hydrolitagent.storage.validation``: ``safe_path``, ``entries``,
-  ``drive_flags`` — same signatures and constraints as today.
-- ``hydrolitagent.storage.drive``: ``Drive``, ``checked``, ``topic_folder``,
-  ``digest``, ``MANIFEST``, ``CATALOG``, ``MIB`` — same as
-  ``hydrolitagent.daoyuan.drive`` (constructor validation only is tested here;
-  no subprocess/network is allowed or exercised).
-- ``hydrolitagent.storage.local``: ``Local`` — same signature and constraints
-  as ``hydrolitagent.library_service.catalog.Local`` (marker, list_files,
-  retrieve, single-link regular files only).
-
-Every test below makes real behavior assertions; a missing module or member
-fails that test loudly instead of breaking collection. No skips, no network.
+All filesystem tests use temporary directories. Drive behavior is tested
+through a local backend or mocked command boundary, never a real remote.
 """
+
 
 import dataclasses
 import hashlib

@@ -1,37 +1,10 @@
-"""QA-02A T07 RED: frozen hydrolitagent.worker package for the compute node.
+"""Worker package and compute-node protocol contracts.
 
-Owner: worker. The new package splits the compute node out of the retiring
-``hydrolitagent.daoyuan`` remote stack and must keep the existing protocol and
-function signatures while raising ``hydrolitagent.common.Problem``:
-
-- ``contract`` — JOB (20-hex), HASH (64-hex), ``VERSION == "3d791f3.1"``
-  (pinned literally, no retired package imports), ``valid_spec`` (bool),
-  ``fingerprint``.
-- ``node`` — ``Service(root, token)`` over a temp jobs directory: submit
-  idempotency, scope ownership, and the verified retirement semantics that a
-  cancelled job stays cancelled when the same job is re-submitted (no restart
-  of cancelled work, ``claim`` stays empty). Restart, retry and RPC use an
-  independent fresh job.
-- ``pipeline`` — ``assert_node`` (dedicated-node flag, no gateway env).
-- ``runner`` — ``environment(root, spec)`` (credential isolation for briefs,
-  PYTHONPATH = repository root), ``run_one`` spawns the new entry only; the
-  controlled spawn test pins synthetic preflight/disk conditions instead of
-  probing real models or free disk.
-- ``transport`` — independent HTTPS ``Client(state, job, scope)`` with
-  ``MINI_ORIGIN``: missing config is ``NODE_NOT_CONFIGURED`` everywhere; an
-  available config is accepted only where the POSIX permission checks can be
-  verified, and explicitly ``INVALID_NODE_CONFIG`` on Windows (never relax
-  worker config permissions for testability). The protocol (offline node,
-  version mismatch, video availability) is exercised with a synthetic HTTPS
-  connection double; on Windows the caller object is built with
-  ``object.__new__(Client)`` plus non-sensitive fields instead of relaxing
-  any check.
-- ``reader`` — the escaping preview renderer.
-
-Everything runs against pytest ``tmp_path`` directories with synthetic specs.
-No network, video, paid call or real node. No skips; missing modules fail
-their own tests via importlib without breaking collection.
+The package provides an isolated task queue, verified file transfers, and a
+controlled subprocess entry. Tests use synthetic jobs and do not run paid
+models or external media services.
 """
+
 
 import http.client
 import importlib

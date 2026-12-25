@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from hydrolitagent.daoyuan.worker import node, pipeline
+from hydrolitagent.worker import node, pipeline
 from hydrolitagent.literature.video_notes import assemble, online
-from scripts.hermes_video_preflight import Problem
+from hydrolitagent.common import Problem
 
 JOB = "a" * 20
 SCOPE = "b" * 64
@@ -160,6 +160,36 @@ def test_real_pc_import_and_manifest(tmp_path):
     assert transcript["name"] == "transcript.json"
 
 
+def test_worker_archive_preserves_verified_video_note_crlf_without_rclone(tmp_path):
+    from hydrolitagent.literature.video_notes import assemble
+    from hydrolitagent.worker.delivery import prepare_video
+
+    meta = {"id": KEY, "title": "Synthetic video", "duration": 12}
+    work = tmp_path / "work"
+    work.mkdir()
+    assemble.write_note(
+        work,
+        meta,
+        [{"title": "Section", "from": 0, "to": 11}],
+        ["Synthetic transcript text."],
+        [],
+        ["Synthetic full transcript text."],
+        blocks=1,
+        shots=[],
+    )
+    markdown = (work / "note.md").read_text(encoding="utf-8")
+    info = {
+        "id": KEY,
+        "title": meta["title"],
+        "files": [{"name": "note.md"}, {"name": "transcript.json"}],
+        "timeline": [],
+    }
+    expected = prepare_video({}, info, markdown)
+    assert prepare_video({}, info, markdown.replace("\n", "\r\n")) == expected
+    with pytest.raises(Problem, match="INVALID_PC_NOTE"):
+        prepare_video({}, info, markdown.replace(KEY, "youtube-OTHER123456"))
+
+
 @pytest.mark.parametrize(
     "damage", ["frame", "coverage", "transcript", "layout", "source"]
 )
@@ -218,8 +248,8 @@ def test_subtitles_sent_to_pc_as_valid_file(tmp_path, monkeypatch):
     )
 
 
-def test_guard_rejects_agent_and_never_echoes_keys(monkeypatch):
-    monkeypatch.setenv("HERMES_HOME", "/opt/data/profiles/daoyuan")
+def test_guard_rejects_gateway_context_and_never_echoes_keys(monkeypatch):
+    monkeypatch.setenv("HERMES_SESSION_ID", "")
     with pytest.raises(Problem, match="DEDICATED_NODE_REQUIRED"):
         pipeline.assert_node()
 
@@ -326,7 +356,7 @@ def test_isolated_child_real_brief(service, monkeypatch, tmp_path):
     from test_brief_cards import KEY as paper
     from test_brief_cards import VALID_BODY, _paper_input
 
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     monkeypatch.setenv("MYLIBRARY_DEDICATED_NODE", "1")
     monkeypatch.setenv("MYLIBRARY_NODE_TOKEN", "secret")
@@ -351,7 +381,7 @@ def test_isolated_child_real_brief(service, monkeypatch, tmp_path):
 def test_runner_checks_platform_before_claim_and_timeout_before_launch(
     service, monkeypatch
 ):
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     monkeypatch.setenv("MYLIBRARY_DEDICATED_NODE", "1")
     monkeypatch.setattr(runner, "TIMEOUT", -1)
