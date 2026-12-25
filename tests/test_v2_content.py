@@ -209,6 +209,34 @@ def test_content_read_web_note_pages_topics_and_snapshot(vault, published, commo
         content.read(reader, "read_web_note", {"url": "https://example.org/never-published"})
 
 
+def test_content_read_web_note_requires_both_refs_for_same_topic(vault, common):
+    from hydrolitagent.capture.source import source_id
+    from hydrolitagent.topics import cli
+    from hydrolitagent.topics.config import Ref, render_refs
+
+    content = v2("hydrolitagent.archive.content", "read")
+    local = v2("hydrolitagent.storage.local", "Local")
+    note_rel = "sources/web/" + source_id(URL) + ".md"
+    note = vault / note_rel
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("# Registered body\n", encoding="utf-8")
+    link = Ref("link", URL, "Flood")
+    file_ref = Ref("file", note_rel, "Flood note")
+    refs = vault / "topics/flood/refs.toml"
+    reader = local.Local(vault.resolve())
+    for present in (link, file_ref):
+        refs.write_text(render_refs([present]), encoding="utf-8")
+        assert cli.build(vault, topic="flood")["ok"]
+        with pytest.raises(common.Problem):
+            content.read(reader, "read_web_note", {"url": URL})
+    refs.write_text(render_refs([link, file_ref]), encoding="utf-8")
+    assert cli.build(vault, topic="flood")["ok"]
+    page = content.read(reader, "read_web_note", {"url": URL})
+    assert page["source"] == note_rel
+    assert page["topics"] == ["flood"]
+    assert "Registered body" in page["markdown"]
+
+
 def test_content_read_redacts_sensitive_urls_across_page_boundary(vault, common):
     from hydrolitagent.capture import archive
     from hydrolitagent.topics import search
@@ -262,6 +290,49 @@ def test_content_read_video_note_url_or_video_id_exclusive(vault, common):
     ):
         with pytest.raises(common.Problem):
             content.read(reader, "read_video_note", bad)
+
+
+def test_content_read_video_note_transfers_only_registered_note(
+    vault, monkeypatch, common
+):
+    from hydrolitagent.topics import cli
+    from hydrolitagent.topics.config import Ref, render_refs
+
+    content = v2("hydrolitagent.archive.content", "read")
+    local = v2("hydrolitagent.storage.local", "Local")
+    key = "youtube-Ab_cd-0123Z"
+    target = video_note_file(vault, "Target（youtube-Ab_cd-0123Z）", key=key)
+    unrelated = video_note_file(
+        vault, "Unrelated（BV1REx46NEc4）", key="BV1REx46NEc4"
+    )
+    assert cli.main(
+        ["add", "flood", "https://youtu.be/Ab_cd-0123Z", "--vault", str(vault), "--json"]
+    ) == 0
+    (vault / "topics/radar/refs.toml").write_text(
+        render_refs([Ref("video", "BV1REx46NEc4", "Unrelated")]), encoding="utf-8"
+    )
+    assert cli.build(vault, topic="radar")["ok"]
+    target_rel = target.relative_to(vault).as_posix()
+    unrelated_rel = unrelated.relative_to(vault).as_posix()
+    reader = local.Local(vault.resolve())
+    transferred = []
+    original = local.Local.retrieve
+
+    def record(self, root, files, wanted):
+        transferred.extend(set(files).intersection(wanted))
+        return original(self, root, files, wanted)
+
+    monkeypatch.setattr(local.Local, "retrieve", record)
+    page = content.read(reader, "read_video_note", {"video_id": key})
+    assert page["source"] == target_rel
+    assert page["topics"] == ["flood"]
+    assert target.stem in page["markdown"]
+    assert target_rel in transferred
+    assert unrelated_rel not in transferred
+    duplicate = video_note_file(vault, "Target copy（youtube-Ab_cd-0123Z）", key=key)
+    assert duplicate.exists()
+    with pytest.raises(common.Problem):
+        content.read(reader, "read_video_note", {"video_id": key})
 
 
 def test_content_list_recent_videos_local_newest_first_pagination(vault, common):
