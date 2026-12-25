@@ -14,18 +14,25 @@ from pathlib import Path
 from hydrolitagent.common import Problem
 from hydrolitagent.storage.drive import digest
 from hydrolitagent.worker import contract as api
+from hydrolitagent.literature import video_notes
+from hydrolitagent.literature.video_notes import (
+    assemble,
+    download,
+    frames,
+    local,
+    online,
+    outline,
+    proofread,
+)
+from hydrolitagent.literature.video_notes.naming import folder_name
 
 
 def assert_node():
-    gateway_profiles = (
-        Path("/opt/data/profiles"),
-        Path("/opt/data/profiles/daoyuan"),
-    )
     if (
         sys.platform != "linux"
         or os.getenv("MYLIBRARY_DEDICATED_NODE") != "1"
         or any(k.startswith("HERMES_") for k in os.environ)
-        or any(path.exists() for path in gateway_profiles)
+        or Path("/opt/data/profiles").exists()
     ):
         raise Problem("DEDICATED_NODE_REQUIRED")
 
@@ -34,17 +41,17 @@ def preflight():
     assert_node()
     pins = {
         "cloud": "b32959bfa89e36903a13673cca161969cf869722cdc07f767ffd965d5986f5dd",
-        "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796",
+        "asr": "d89ef9cb70541f83e4185cb2826e095248241d0d635104265acev1",
         "__main__": "109c7271fa9ea16c67864b6c026586ee7a6b59605f88a2622e0bf146be0a0db3",
     }
-    try:
-        from hydrolitagent.literature import video_notes
-        for name, expected in pins.items():
-            path = Path(video_notes.__file__).with_name(name + ".py")
-            if api.fingerprint(path.read_bytes()) != expected:
-                raise Problem("PC_VERSION_MISMATCH")
-    except (OSError, ImportError):
-        raise Problem("PC_VERSION_MISMATCH") from None
+    asr_name = "d89ef9cb70541f83e4185cb2826e095248241d0d635104265ace7d719a1c2796"
+    pins["asr"] = asr_name
+    if any(
+        api.fingerprint(Path(video_notes.__file__).with_name(name + ".py").read_bytes())
+        != h
+        for name, h in pins.items()
+    ):
+        raise Problem("PC_VERSION_MISMATCH")
     if find_spec("faster_whisper") is not None:
         raise Problem("LOCAL_MODEL_FORBIDDEN")
     if not all(shutil.which(name) for name in ("ffmpeg", "ffprobe")) or not all(
@@ -52,8 +59,7 @@ def preflight():
     ):
         raise Problem("NODE_TOOLS_MISSING")
     if not all(
-        os.getenv(key, "").strip()
-        for key in ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY")
+        os.getenv(k, "").strip() for k in ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY")
     ):
         raise Problem("MODEL_NOT_CONFIGURED")
     if (
@@ -76,6 +82,106 @@ def read(path):
 def stamp(seconds):
     millis = round(seconds * 1000)
     return f"{millis // 3600000:02}:{millis // 60000 % 60:02}:{millis // 1000 % 60:02},{millis % 1000:03}"
+
+
+def prepare(root, spec):
+    work = root / "work"
+    work.mkdir(exist_ok=True)
+    key = spec["id"]
+    try:
+        for cached in work.glob("*.json"):
+            data = read(cached)
+            if cached.name == "meta.json" and data.get("id") != key:
+                raise ValueError
+            if cached.name == "transcript.json" and not data:
+                raise ValueError
+        if (root / "track.srt").exists() and read(
+            root / "track.sha.json"
+        ) != api.fingerprint((root / "track.srt").read_bytes()):
+            raise ValueError
+    except (OSError, ValueError, AttributeError):
+        raise Problem("INVALID_CHECKPOINT") from None
+    # PC caches media before it can know whether a process will be interrupted.
+    # Recreate audio, uncaptioned frames and output copies on an authorized retry.
+    for folder in ("audio-chunks", "images"):
+        if (work / folder).exists():
+            shutil.rmtree(work / folder)
+    done = frames.load_done(work)
+    verified = {frames.frame_paths(work, t) for t in done}
+    for shot in (work / "frames").glob("*.jpg"):
+        if shot not in verified:
+            shot.unlink()
+    if any(not path.is_file() or path.stat().st_size == 0 for path in verified):
+        raise Problem("INVALID_CHECKPOINT")
+    args = ["--work-dir", str(work), "--cloud", "on"]
+    meta = work / "meta.json"
+    if spec["kind"] == "file":
+        path = root / ("input" + spec["ext"])
+        info = local.probe(path)
+        if (
+            not info["has_video"]
+            or not 0 < info["duration"] <= online.MAX_DURATION
+            or not frames.frame_times(info["duration"])
+        ):
+            raise Problem("UNSUPPORTED_DURATION")
+        data = local.meta_for(path, title=spec["title"], info=info)
+        if data["id"] != key:
+            raise Problem("UPLOAD_MISMATCH")
+        data.update(source_path=str(path), original_path=path.name)
+        dump(meta, data)
+        return ["run", str(path), *args, "--no-subs"]
+    subs = root / "track.srt"
+    if meta.exists():
+        duration = read(meta).get("duration")
+        if (
+            type(duration) not in (int, float)
+            or not 0 < duration <= online.MAX_DURATION
+            or not frames.frame_times(duration)
+        ):
+            raise Problem("UNSUPPORTED_DURATION")
+    else:
+        try:
+            metadata = download.metadata(key)
+            online.check_metadata(key, metadata)
+            duration = metadata.get("duration")
+            if (
+                type(duration) not in (int, float)
+                or not 0 < duration <= online.MAX_DURATION
+                or not frames.frame_times(duration)
+            ):
+                raise Problem("UNSUPPORTED_DURATION")
+            result = online.capture(key, lambda _: metadata)
+        except online.SourceError as exc:
+            if str(exc) != "NO_TRANSCRIPT":
+                raise Problem(str(exc)) from None
+        else:
+            text = "\n\n".join(
+                f"{i}\n{stamp(c['start'])} --> {stamp(c['end'])}\n{c['text']}"
+                for i, c in enumerate(result["cues"], 1)
+            )
+            staged = root / "track.partial"
+            staged.write_text(text + "\n", encoding="utf8")
+            dump(root / "track.sha.json", api.fingerprint(staged.read_bytes()))
+            os.replace(staged, subs)
+        dump(
+            meta,
+            dict(
+                id=key,
+                title=metadata["title"].strip(),
+                duration=duration,
+                uploader=metadata.get("uploader"),
+                webpage_url=online.watch_url(key),
+                platform=online.platform(key),
+                description=(metadata.get("description") or "")[:500],
+                chapters=[
+                    dict(start=round(c["start_time"], 1), title=c.get("title") or "")
+                    for c in (metadata.get("chapters") or [])
+                ],
+            ),
+        )
+    if subs.exists():
+        args.extend(["--subs", str(subs)])
+    return ["run", online.watch_url(key), *args]
 
 
 class Progress:
@@ -106,15 +212,22 @@ class Progress:
     def write(self, text):
         if text.startswith(("[cloud] 视觉调用失败", "[2] 云端转写失败")):
             raise Problem("CLOUD_FALLBACK_BLOCKED")
-        match = re.match(r"\[([0-8])\]", text)
-        if match and match[1] != self.stage:
-            self.record()
-            self.stage = match[1]
-            self.phase = (
-                "source", "media", "transcript", "correction", "chapters",
-                "body", "vision", "layout", "assembly",
-            )[int(self.stage)]
-            (self.root / "stage").write_text(self.stage, encoding="ascii")
+        if m := re.match(r"\[([0-8])\]", text):
+            if m[1] != self.stage:
+                self.record()
+                self.stage = m[1]
+                self.phase = (
+                    "source",
+                    "media",
+                    "transcript",
+                    "correction",
+                    "chapters",
+                    "body",
+                    "vision",
+                    "layout",
+                    "assembly",
+                )[int(self.stage)]
+                (self.root / "stage").write_text(self.stage, encoding="ascii")
         return len(text)
 
     def flush(self):
@@ -129,12 +242,14 @@ def publish(root, spec, title, paths, timeline):
         if path.is_symlink() or not 0 < path.stat().st_size <= api.MAX_ASSET:
             raise Problem("INCOMPLETE_NOTE")
         data = path.read_bytes()
-        rows.append(dict(
-            name=name,
-            bytes=len(data),
-            sha256=api.fingerprint(data),
-            md5=digest(data),
-        ))
+        rows.append(
+            dict(
+                name=name,
+                bytes=len(data),
+                sha256=api.fingerprint(data),
+                md5=digest(data),
+            )
+        )
         (out / name).write_bytes(data)
     info = dict(
         version=api.VERSION,
@@ -145,6 +260,89 @@ def publish(root, spec, title, paths, timeline):
         timeline=timeline,
     )
     dump(root / "manifest.json", api.validate_manifest(spec, info))
+
+
+def import_video(root, spec):
+    from PIL import Image
+    from hydrolitagent.literature.video_notes import __main__ as pc
+
+    work = root / "work"
+
+    def load(name):
+        return read(work / (name + ".json"))
+
+    try:
+        meta = load("meta")
+        summary = load("run")
+        sections = load("outline")["sections"]
+        segs = load("transcript")
+        polished = load("polished")
+        blocks = proofread.merge_blocks(polished)
+        bodies = load("bodies")
+        full = load("full")
+        layout = load("layout")
+        text = (work / "note.md").read_text(encoding="utf8")
+        frames = [f"f{item['t']:04d}.jpg" for sec in layout for item in sec["items"]]
+        if not (
+            meta["id"] == spec["id"]
+            and len(segs) == len(polished) > 0
+            and len(blocks) == summary["blocks"]
+            and outline.covers_all(sections, len(blocks))
+            and len(sections) == len(bodies) == summary["sections"] == len(layout) > 0
+            and [s["section"] for s in layout] == list(range(1, len(layout) + 1))
+            and all(b.strip() for b in bodies)
+            and full
+            and all(p.strip() for p in full)
+            and text.endswith(assemble.build_full(full))
+            and len(frames) == summary["images"] > 0
+            and sorted(frames)
+            == sorted(
+                m[1].removeprefix("images/") for m in assemble.EMBED.finditer(text)
+            )
+            and text.count("*图｜") == len(frames)
+            and (work / "note.html").stat().st_size > 0
+            and all(
+                (work / "images" / f).read_bytes() == (work / "frames" / f).read_bytes()
+                for f in set(frames)
+            )
+        ):
+            raise ValueError
+        for name in set(frames):
+            path = work / "images" / name
+            if path.stat().st_size > api.MAX_ASSET:
+                raise ValueError
+            with Image.open(path, formats=("JPEG",)) as image:
+                if image.width * image.height > 16_000_000:
+                    raise ValueError
+                image.load()
+        timeline = [
+            dict(title=s["title"], second=int(blocks[s["from"] - 1]["start"]))
+            for s in sections
+        ]
+    except (ValueError, KeyError, TypeError, OSError, IndexError):
+        raise Problem("INCOMPLETE_NOTE") from None
+    vault = root / "staging"
+    if vault.exists():
+        shutil.rmtree(vault)
+    if pc.main(
+        [
+            "import",
+            "--work-dir",
+            str(work),
+            "--vault",
+            str(vault),
+            "--into-vault",
+            "--quiet",
+        ]
+    ):
+        raise Problem("IMPORT_FAILED")
+    album = folder_name(meta)
+    paths = {
+        "note.md": vault / "sources/videos" / (album + ".md"),
+        "transcript.json": work / "transcript.json",
+    }
+    paths.update({f: vault / "media/videos" / album / f for f in sorted(set(frames))})
+    publish(root, spec, meta["title"], paths, timeline)
 
 
 def brief(root, spec):
@@ -171,115 +369,6 @@ def brief(root, spec):
     )
 
 
-def prepare(root, spec):
-    work = root / "work"
-    work.mkdir(exist_ok=True)
-    key = spec["id"]
-    try:
-        for cached in work.glob("*.json"):
-            data = read(cached)
-            if cached.name == "meta.json" and data.get("id") != key:
-                raise ValueError
-            if cached.name == "transcript.json" and not data:
-                raise ValueError
-        if (root / "track.srt").exists() and read(
-            root / "track.sha.json"
-        ) != api.fingerprint((root / "track.srt").read_bytes()):
-            raise ValueError
-    except (OSError, ValueError, AttributeError):
-        raise Problem("INVALID_CHECKPOINT") from None
-    for folder in ("audio-chunks", "images"):
-        if (work / folder).exists():
-            shutil.rmtree(work / folder)
-    if spec["kind"] == "brief":
-        return []
-    args = ["--work-dir", str(work), "--cloud", "on"]
-    meta = work / "meta.json"
-    if spec["kind"] == "file":
-        path = root / ("input" + spec["ext"])
-        from hydrolitagent.literature.video_notes import local
-        info = local.probe(path)
-        if not info["has_video"]:
-            raise Problem("UNSUPPORTED_DURATION")
-        data = local.meta_for(path, title=spec["title"], info=info)
-        if data["id"] != key:
-            raise Problem("UPLOAD_MISMATCH")
-        data.update(source_path=str(path), original_path=path.name)
-        dump(meta, data)
-        return ["run", str(path), *args, "--no-subs"]
-    subs = root / "track.srt"
-    if subs.exists():
-        args.extend(["--subs", str(subs)])
-    return ["run", f"https://www.youtube.com/watch?v={key}", *args]
-
-
-def import_video(root, spec):
-    from PIL import Image
-
-    from hydrolitagent.literature.video_notes import __main__ as pc
-    from hydrolitagent.literature.video_notes import assemble, proofread
-    from hydrolitagent.literature.video_notes.naming import folder_name
-    work = root / "work"
-
-    def load(name):
-        return read(work / (name + ".json"))
-
-    try:
-        meta = load("meta")
-        summary = load("run")
-        sections = load("outline")["sections"]
-        segs = load("transcript")
-        polished = load("polished")
-        blocks = proofread.merge_blocks(polished)
-        bodies = load("bodies")
-        full = load("full")
-        layout = load("layout")
-        text = (work / "note.md").read_text(encoding="utf8")
-        frames = [f"f{item['t']:04d}.jpg" for section in layout for item in section["items"]]
-        if not (
-            meta["id"] == spec["id"]
-            and len(segs) == len(polished) > 0
-            and len(blocks) == summary["blocks"]
-            and len(sections) == len(bodies) == summary["sections"] == len(layout) > 0
-            and text.endswith(assemble.build_full(full))
-            and len(frames) == summary["images"] > 0
-            and (work / "note.html").stat().st_size > 0
-        ):
-            raise ValueError
-        for name in set(frames):
-            path = work / "images" / name
-            if path.stat().st_size > api.MAX_ASSET:
-                raise ValueError
-            with Image.open(path, formats=("JPEG",)) as image:
-                if image.width * image.height > 16_000_000:
-                    raise ValueError
-                image.load()
-        timeline = [
-            dict(title=section["title"], second=int(blocks[section["from"] - 1]["start"]))
-            for section in sections
-        ]
-    except (ValueError, KeyError, TypeError, OSError, IndexError):
-        raise Problem("INCOMPLETE_NOTE") from None
-    vault = root / "staging"
-    if vault.exists():
-        shutil.rmtree(vault)
-    if pc.main([
-        "import", "--work-dir", str(work), "--vault", str(vault),
-        "--into-vault", "--quiet",
-    ]):
-        raise Problem("IMPORT_FAILED")
-    album = folder_name(meta)
-    paths = {
-        "note.md": vault / "sources/videos" / (album + ".md"),
-        "transcript.json": work / "transcript.json",
-    }
-    paths.update({
-        frame: vault / "media/videos" / album / frame
-        for frame in sorted(set(frames))
-    })
-    publish(root, spec, meta["title"], paths, timeline)
-
-
 def execute(root, spec):
     assert_node()
     if spec["kind"] == "brief":
@@ -293,7 +382,9 @@ def execute(root, spec):
             try:
                 if pc.main(args):
                     raise Problem("PC_RUN_FAILED")
-            except SystemExit:
+            except SystemExit as exc:
+                if "--cloud on" in str(exc):
+                    raise Problem("MODEL_UNAVAILABLE") from None
                 raise Problem("PC_RUN_FAILED") from None
             except subprocess.CalledProcessError:
                 raise Problem("MEDIA_UNAVAILABLE") from None

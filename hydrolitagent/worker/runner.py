@@ -154,3 +154,11 @@ def main():
             service.expire()
             if not run_one(service):
                 time.sleep(2)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Problem as exc:
+        print(json.dumps(dict(ok=False, error=str(exc))))
+        sys.exit(2)

@@ -70,7 +70,7 @@ def serve(service, env, start, headers):
         if method == "GET" and not index and not authorized:
             start("200 OK", headers + [("Content-Type", kind)])
             return [page('<h1>MyLibrary 私密预览</h1><form method="post">'
-                         '<p>输入道元私聊中的一次性查看码</p>'
+                         '<p>输入私聊中的一次性查看码</p>'
                          '<input name="code" type="password" autocomplete="off" required>'
                          " <button>查看笔记</button></form>")]
         if not row:

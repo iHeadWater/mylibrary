@@ -3,6 +3,7 @@ import json
 import re
 
 from hydrolitagent.common import Problem, clean
+from hydrolitagent.literature.video_notes.online import BV, YOUTUBE
 
 MIB = 1024**2
 MAX_FILE = 2 * 1024 * MIB
@@ -22,8 +23,7 @@ def valid_spec(spec):
     match spec.get("kind"):
         case "video":
             return set(spec) == {"id", "kind"} and bool(
-                re.fullmatch(r"BV[A-Za-z0-9]{10}", key)
-                or re.fullmatch(r"youtube-[A-Za-z0-9_-]{11}", key)
+                BV.fullmatch(key) or YOUTUBE.fullmatch(key)
             )
         case "file":
             return (

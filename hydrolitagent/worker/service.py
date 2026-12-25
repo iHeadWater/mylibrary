@@ -87,7 +87,10 @@ def probe(action):
             raise Problem("SMOKE_FAILED")
         result["sample"] = "ready"
     if action == "verify":
-        if client.call("status")["status"] != "ready":
+        if (
+            client.call("status")["status"] != "ready"
+            or "离线启动测试" not in client.asset(0).decode("utf8")
+        ):
             raise Problem("SMOKE_FAILED")
         result["restored"] = True
     print(json.dumps(result))
