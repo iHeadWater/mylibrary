@@ -87,7 +87,6 @@ packages = ["hydrolitagent"]
 # （templates / prompts / schemas / examples / config）随包分发，无需额外声明。
 
 [tool.pytest.ini_options]
-# 两套测试已并为一套：hydrolitagent 的与平台的一起放在仓库根 tests/。
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"

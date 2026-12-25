@@ -50,7 +50,7 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 ## Documentation
 
 - [User guide](docs/user-guide/index.md) — choose a workflow from ingest to evidence, content and video
-- [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 17 features
+- [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 16 features
 - [MCP Server tools](docs/user-guide/mcp-tools.md) — the 12 Zotero tools, their arguments and return shapes
 - [Generic MCP library access](docs/user-guide/library-mcp.md) — permissions, trusted gateway headers, independent approvals, uploads and Worker tools
 - [Library service and deployment](docs/user-guide/library-service.md) · [Archive, Worker and migration](docs/user-guide/library-archive.md)

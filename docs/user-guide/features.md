@@ -1,6 +1,6 @@
 # 功能手册
 
-这页把 mylibrary 的 17 个功能按 **能做什么 → 怎么开始 → 得到什么** 展开，方便逐项查阅。想先看实际工作流，读[使用指南](index.md)；第一次使用，先完成[前提与配置](../getting-started/installation.md)。所有命令都从仓库根执行；默认产物根是 `outputs/`，实际位置可以用下面的命令查看：
+这页把 mylibrary 的 16 个功能按 **能做什么 → 怎么开始 → 得到什么** 展开，方便逐项查阅。想先看实际工作流，读[使用指南](index.md)；第一次使用，先完成[前提与配置](../getting-started/installation.md)。所有命令都从仓库根执行；默认产物根是 `outputs/`，实际位置可以用下面的命令查看：
 
 ```bash
 uv run hydrolitagent paths --json
@@ -13,7 +13,7 @@ uv run hydrolitagent paths --json
 | 论文与知识资产 | [论文下载并入库](#ingest) · [Zotero 查询](#zotero) · [文献卡与快读卡](#cards) · [主题池](#themes) · [Obsidian 阅读层](#reading-layer) |
 | 内容生产 | [周度文献综述](#weekly-review) · [公众号周报与配图](#wechat) · [论文动画课](#paper-video) · [B 站投稿](#bilibili) · [视频笔记](#video-notes) |
 | 素材、采集与统计 | [主题素材库](#topics) · [网页笔记与采集](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) |
-| 运行维护与实验工具 | [运行与模型自查](#runtime-checks) · [知识图谱](#graph) · [论文复现](#repro) |
+| 运行维护与实验工具 | [运行与模型自查](#runtime-checks) · [知识图谱](#graph) |
 
 ## 论文、文献卡与主题
 
@@ -678,29 +678,3 @@ uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
 **详细**
 
 [模块架构](../development/architecture.md)
-
-### 17. 运行论文复现 {#repro}
-
-**功能**
-
-仓库保留了两个论文复现目录，用来复现论文中的数据和结果，不属于日常文献流水线。
-
-**步骤**
-
-- `equation_from_data/`：数据驱动发现地质科学控制方程示例，按目录内 `readme.md` 运行；它说明当前代码仍有需要修的已知问题。
-- `google_floodhub/`：Google FloodHub 论文的流域数据展示。先安装额外依赖，再按 readme 放置数据：
-
-  ```bash
-  uv pip install pandas hydrodataset hydrodatasource
-  uv run python google_floodhub/paper_data.py
-  ```
-
-  数据默认从 `<repo>/datasets` 读取，结果写到 `<repo>/results`，可用 `HYDRO_DATASET_DIR` / `HYDRO_RESULT_DIR` 覆盖。
-
-**结果**
-
-- 复现代码在各自目录下输出数据/结果；这两份代码不属于 `hydrolitagent` 包的核心依赖，失败时先看各自 readme 和依赖。
-
-**截图**
-
-![equation_from_data 当前在已知问题处失败](../assets/screenshots/features/17-repro-terminal.png){width=820}
