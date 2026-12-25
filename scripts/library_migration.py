@@ -27,7 +27,7 @@ _ACTIONS = {"preserve_file", "authorize_job", "commit_change"}
 
 def on_legacy_node():
     return any(name.startswith("HERMES_") for name in os.environ) or Path(
-        "/opt/data/profiles/daoyuan"
+        "/opt/data/profiles"
     ).exists()
 
 
