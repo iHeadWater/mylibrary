@@ -6,24 +6,31 @@
 [主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
 抽帧配图 → 排版。
 
-## 手机上使用道元
+## 只下载，或启动独立服务
 
-可以在[同一台 Mac mini 的专用容器](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_mini.md)或[另一台 Linux 主机](https://github.com/iHeadWater/mylibrary/blob/dfef5ea06c2c3fcbcd133eb91a4a70f73514dd2b/scripts/daoyuan_worker.md)部署视频服务。在仓库根目录运行 `python3 scripts/daoyuan_service.py smoke`，用离线快读卡验证服务启动和重启恢复。测试不会调用模型或访问知识库。
+安装 FFmpeg（含 ffprobe）。YouTube 还需要 PATH 中有 Node.js 22+ 或 Deno 2.3+。仓库锁定的 `video-notes` 依赖包含 yt-dlp 及匹配的 EJS 组件。下面两条命令无需模型密钥或知识库，第一条仅检查本机，第二条实际下载媒体。
 
-接入道元后，在本人飞书私聊提交视频。服务运行下文同一套 PC 程序，能取得媒体时可在没有字幕的情况下通过云端转写生成图文笔记。先确认计算授权，同机模式在私聊里核对正文、时间点和图注，选择或新建主题并确认归档后，在 Obsidian 查看配图。附件与本地文件需先确认原片备份。服务离线时停止，道元容器不下载或解析视频。
+```sh
+uv run --locked --extra video-notes hydrolitagent video setup --json
+uv run --locked --extra video-notes hydrolitagent video download "https://youtu.be/X4SyCMN4P8Y" --json
+```
+
+`download` 默认最高 720p，支持 `--max-height` 和 `--work-dir`。返回 `media.mp4` 的位置和经 ffprobe 核实的元数据。之后用原链接执行 `video run` 复用缓存。如果指定过工作目录，两条命令都传入相同的 `--work-dir`。运行完整笔记前确认可向已配置的模型发送相应数据。导入是单独操作。
+
+需要给 AI 调用或容器化运行时，参见[独立视频服务](video-service.md)。
 
 ## YouTube 链接和字幕
 
-PC 和道元将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
+同一条视频的短链、watch 链接与 Shorts 共用 `youtube-<视频 ID>`。下面命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
 
 ```bash
 uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk"
 uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
 ```
 
-`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题。道元的兼容模式用字幕整理章节和解读，缺少字幕时经本人选择可只存链接。确认归档前可以同时预览新主题。
+`fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若没有可用字幕，可提供同片 SRT/VTT 和标题。完整图文模式可在获得媒体后进行语音转写。
 
-下文的完整 `run` 流程在 PC 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免与道元重复建档。
+下文的完整 `run` 流程在 PC 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免重复建档。
 
 ## 前提
 
