@@ -54,71 +54,48 @@ def write_v2_home(home, binding=None):
     return server
 
 
-def local_task(home, label, *, commit=False, partial=False):
-    from hydrolitagent.library_service.actions import Actions
-    from hydrolitagent.library_service.catalog import Library
-    from hydrolitagent.library_service.context import Caller
-    from hydrolitagent.library_service import changes
-    from hydrolitagent.archive import state as archive_state
+def v1_saved_receipt():
+    """Exact durable receipt shape written by the V1 workflow.publish path."""
+    return {
+        "scope": "a" * 64,
+        "confirmation": "b" * 64,
+        "choice": 1,
+        "result": {"status": "saved", "topic": "river", "source": "sources/demo.md"},
+        "created": 1_700_000_000,
+        "reply": "c" * 64,
+    }
 
-    root = home / "sample"
-    state = home / "journal/state"
-    engine = Actions(Library.local(root, "sample", "a" * 32), state)
 
-    def caller(message):
-        return Caller(
-            "pc",
-            "local",
-            "b" * 64,
-            "c" * 64,
-            hashlib.sha256(message.encode()).hexdigest(),
-            frozenset({"topics.read", "notes.read", "archive.write", "worker.execute"}),
-        )
-
-    draft = engine.execute(
-        caller(label + "-preview"),
-        "preview_change",
-        {
-            "vault": "sample",
-            "topic": "river",
-            "link": {"url": "https://example.org/" + label, "title": label},
-        },
-    )
-    if not commit and not partial:
-        return draft["job"]
-    engine.approve(draft["job"], draft["confirmation"])
-    if commit:
-        result = engine.execute(
-            caller(label + "-commit"),
-            "commit_change",
-            {
-                "vault": "sample",
-                "job": draft["job"],
-                "confirmation": draft["confirmation"],
-            },
-        )
-        assert result["status"] == "saved"
-        return draft["job"]
-    task_path = engine.path(draft["job"])
-    task = archive_state.load(task_path)
-    result, writes = changes.writes(engine.drive, root, task)
-    task.update(writes=writes, result=result, choice=1, reply=caller(label + "-commit").message_id)
-    task.pop("proposal", None)
-    archive_state.save(task_path, task)
-    task_path.with_suffix(".started").touch()
-    return draft["job"]
+def write_v1_record(home, key, task):
+    path = home / "journal/state" / f"{key}.json"
+    path.write_text(json.dumps(task), encoding="utf-8")
+    path.chmod(0o600)
+    return path
 
 
 def active_worker_task(home):
     from hydrolitagent.worker.node import Service
 
-    jobs = home.parent / "mylibrary-mini/disk/jobs"
+    worker_home = home.parent / "mylibrary-mini"
+    disk = worker_home / "disk"
+    jobs = disk / "jobs"
     jobs.mkdir(parents=True, mode=0o700)
+    volume_id = "d" * 32
+    (worker_home / "volume-id").write_text(volume_id, encoding="ascii")
+    (jobs / ".volume").write_text(volume_id, encoding="ascii")
+    for directory in (worker_home, disk, jobs):
+        directory.chmod(0o700)
+    (worker_home / "volume-id").chmod(0o600)
+    (jobs / ".volume").chmod(0o600)
     service = Service(jobs.resolve(), "d" * 64)
     key = "e" * 20
     service.call(key, "f" * 64, "submit", {"kind": "video", "id": "youtube-X4SyCMN4P8Y"})
     assert service.claim()[0] == key
-    return service, key
+    (jobs / "jobs.sqlite").chmod(0o600)
+    (jobs / key).chmod(0o700)
+    for path in (jobs / key).rglob("*"):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    return worker_home, service, key
 
 
 def invoke(host, monkeypatch, home, *args):
@@ -205,13 +182,14 @@ def test_server_settings_reject_ambiguous_drive_binding(tmp_path, data):
     server = write_v2_home(tmp_path / "home", research_binding())
     remote = tmp_path / "rclone.conf"
     remote.write_text(data, encoding="utf-8")
+    remote.chmod(0o600)
     with pytest.raises(Problem):
         settings.load_server(server, remote)
 
 
 def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, monkeypatch):
-    if os.name != "posix" or not shutil.which("openssl"):
-        pytest.skip("host provisioning requires POSIX private modes and local openssl")
+    if not shutil.which("openssl"):
+        pytest.skip("temporary host certificate generation requires local openssl")
     host = module("scripts.library_service", "main", "provision")
     home = tmp_path.resolve() / "private"
     host.provision(home)
@@ -291,8 +269,8 @@ def test_host_cli_uses_mock_home_and_sys_argv_for_client_lifecycle(tmp_path, mon
 def test_gateway_export_is_separate_and_read_only_client_has_no_write_tools(
     tmp_path, monkeypatch
 ):
-    if os.name != "posix" or not shutil.which("openssl"):
-        pytest.skip("host provisioning requires POSIX private modes and local openssl")
+    if not shutil.which("openssl"):
+        pytest.skip("temporary host certificate generation requires local openssl")
     host = module("scripts.library_service", "main", "provision")
     home = tmp_path.resolve() / "private"
     host.provision(home)
@@ -331,8 +309,6 @@ def test_gateway_export_is_separate_and_read_only_client_has_no_write_tools(
 def test_tls_client_export_verifies_only_its_temporary_server_certificate(
     tmp_path, monkeypatch
 ):
-    if os.name != "posix":
-        pytest.skip("POSIX private-mode assertions")
     host = module("scripts.library_service", "provision")
     if not shutil.which("openssl"):
         pytest.skip("temporary TLS certificate generation requires local openssl")
@@ -403,11 +379,10 @@ def test_preflight_rejects_unsafe_mounts_credentials_and_mixed_binding(
         client_path.write_text(json.dumps(export), encoding="utf-8")
         client_path.chmod(0o600)
     elif damage == "mixed-vault":
-        settings_path = home / "server/settings.json"
-        settings = json.loads(settings_path.read_bytes())
-        settings["vault"] = "research"
-        settings_path.write_text(json.dumps(settings), encoding="utf-8")
-        settings_path.chmod(0o600)
+        export = json.loads(client_path.read_bytes())
+        export["vault"] = "research"
+        client_path.write_text(json.dumps(export), encoding="utf-8")
+        client_path.chmod(0o600)
     else:
         hardlink = home / "clients/desktop/second-link.json"
         os.link(client_path, hardlink)
@@ -424,6 +399,7 @@ def test_readonly_and_publisher_authorization_and_journal_binding_are_separate(
         "[gdrive]\ntype=drive\nscope=drive.readonly\ntoken=fake-read\n",
         encoding="utf-8",
     )
+    publish.chmod(0o600)
     with pytest.raises(Problem):
         settings.check_remote(publish, write=True)
     publish.write_text(
@@ -471,10 +447,12 @@ def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
         '[gdrive]\ntype=drive\nscope=drive.readonly\ntoken={"access_token":"same-access","refresh_token":"same-refresh"}\n',
         encoding="utf-8",
     )
+    read_config.chmod(0o600)
     publish_config.write_text(
         '[gdrive]\ntype=drive\nscope=drive\ntoken={"access_token":"same-access","refresh_token":"same-refresh"}\n',
         encoding="utf-8",
     )
+    publish_config.chmod(0o600)
     assert settings.check_remote(read_config).intersection(
         settings.check_remote(publish_config, write=True)
     )
@@ -482,6 +460,7 @@ def test_read_and_publish_drive_grants_must_be_distinct(tmp_path):
         '[gdrive]\ntype=drive\nscope=drive\ntoken={"access_token":"write-access","refresh_token":"write-refresh"}\n',
         encoding="utf-8",
     )
+    publish_config.chmod(0o600)
     assert not settings.check_remote(read_config).intersection(
         settings.check_remote(publish_config, write=True)
     )
@@ -586,7 +565,15 @@ def old_v1_home(tmp_path):
             path.chmod(0o700)
         elif path.is_file():
             path.chmod(0o600)
-    completed_job = local_task(home, "completed", commit=True)
+    completed_job = "1" * 20
+    completed = v1_saved_receipt()
+    write_v1_record(home, completed_job, completed)
+    approval_message = "f" * 64
+    approval_file = state / f"grant-{approval_message}"
+    approval_file.write_text(
+        json.dumps([completed_job, completed["confirmation"]]), encoding="utf-8"
+    )
+    approval_file.chmod(0o600)
     for path in home.rglob("*"):
         if path.is_dir() and not path.is_symlink():
             path.chmod(0o700)
@@ -604,17 +591,43 @@ def test_v1_fixture_has_owner_binding_and_real_completed_task_shape(tmp_path):
     assert "schema_version" not in server
     assert server["pc_token"] == "1" * 64 and server["phone_token"] == "2" * 64
     assert task["result"] and task["confirmation"] and "writes" not in task
-    pending = local_task(home, "unconfirmed-shape")
-    pending_task = json.loads((home / "journal/state" / f"{pending}.json").read_bytes())
+    pending = "2" * 20
+    pending_task = {
+        "scope": "2" * 64,
+        "created": 1_700_000_001,
+        "marker": "a" * 32,
+        "choices": [{"slug": "river"}],
+        "preview_message": "3" * 64,
+        "confirmation": "4" * 64,
+        "proposal": {"result": {"topic": "river"}, "files": {}},
+    }
+    write_v1_record(home, pending, pending_task)
     assert pending_task["proposal"] and pending_task["confirmation"]
     assert "result" not in pending_task and "approved" not in pending_task
-    partial = local_task(home, "partial-shape", partial=True)
+    partial = "5" * 20
+    partial_task = {
+        "scope": "6" * 64,
+        "created": 1_700_000_002,
+        "marker": "a" * 32,
+        "confirmation": "7" * 64,
+        "choice": 1,
+        "result": {"status": "saved", "topic": "river"},
+        "writes": {"topics/river/refs.toml": "YWJj"},
+        "reply": "8" * 64,
+    }
+    write_v1_record(home, partial, partial_task)
     partial_task_path = home / "journal/state" / f"{partial}.json"
-    partial_task = json.loads(partial_task_path.read_bytes())
+    partial_started = partial_task_path.with_suffix(".started")
+    partial_started.write_text("in-progress", encoding="ascii")
+    partial_started.chmod(0o600)
     assert partial_task["writes"] and partial_task["result"]
     assert partial_task_path.with_suffix(".started").is_file()
-    worker, worker_job = active_worker_task(home)
+    worker_home, worker, worker_job = active_worker_task(home)
     assert worker.call(worker_job, "f" * 64, "status")["status"] == "running"
+    assert (worker_home / "disk/jobs/jobs.sqlite").is_file()
+    assert (worker_home / "volume-id").read_text(encoding="ascii") == (
+        worker_home / "disk/jobs/.volume"
+    ).read_text(encoding="ascii")
     if os.name == "posix":
         assert (home / "journal").stat().st_mode & 0o777 == 0o700
         assert (home / "journal/state").stat().st_mode & 0o777 == 0o700
@@ -635,7 +648,9 @@ def test_real_v1_layout_dry_run_is_read_only_and_migration_preserves_pc_token(tm
     assert result["schema_version"] == 2
     desktop = json.loads((home / "clients/desktop/client.json").read_bytes())
     assert desktop["token"] == "1" * 64
-    assert desktop["ca_pem"].encode() == old_certificate
+    assert desktop["ca_pem"].replace("\r\n", "\n").encode() == (
+        old_certificate.decode("ascii").replace("\r\n", "\n").encode()
+    )
     assert (home / "server/server.crt").read_bytes() == old_certificate
     assert not completed_path.exists()
     archived = [
@@ -659,11 +674,17 @@ def test_migration_rollback_uses_saved_matching_backup(tmp_path):
     host = module("scripts.library_service", "migrate", "rollback")
     home, _ = old_v1_home(tmp_path)
     original = json.loads((home / "server/settings.json").read_bytes())
-    original_files = {
-        path.relative_to(home): path.read_bytes()
-        for path in home.rglob("*")
-        if path.is_file()
-    }
+    active_names = ("server", "pc", "daoyuan", "journal", "sample")
+
+    def active_files():
+        return {
+            path.relative_to(home): path.read_bytes()
+            for name in active_names
+            for path in (home / name).rglob("*")
+            if path.is_file()
+        }
+
+    original_files = active_files()
     host.migrate(home)
     before_rollback = {
         path.relative_to(home): path.read_bytes()
@@ -679,15 +700,14 @@ def test_migration_rollback_uses_saved_matching_backup(tmp_path):
     } == before_rollback
     assert host.rollback(home)["status"] == "rolled_back"
     assert json.loads((home / "server/settings.json").read_bytes()) == original
-    assert {
-        path.relative_to(home): path.read_bytes()
-        for path in home.rglob("*")
-        if path.is_file()
-    } == original_files
+    assert active_files() == original_files
+    assert (home / "archive/v1").is_dir() and (home / "archive/v2").is_dir()
+    assert not (home / "journal/state/approvals.sqlite3").exists()
+    assert not (home / "journal/state/messages").exists()
 
 
 @pytest.mark.parametrize(
-    "state", ["unknown", "partial", "pending", "busy", "binding-mismatch"]
+    "state", ["unknown", "partial", "unconfirmed", "processing", "binding-mismatch"]
 )
 def test_migration_blocks_unknown_busy_partial_or_mismatched_state(tmp_path, state):
     host = module("scripts.library_service", "migrate")
@@ -695,15 +715,53 @@ def test_migration_blocks_unknown_busy_partial_or_mismatched_state(tmp_path, sta
     journal = home / "journal"
     state_dir = journal / "state"
     if state == "unknown":
-        mystery = state_dir / "mystery.json"
-        mystery.write_text("{}", encoding="utf-8")
-        mystery.chmod(0o600)
+        write_v1_record(
+            home,
+            "9" * 20,
+            {"scope": "9" * 64, "created": 1_700_000_003, "marker": "a" * 32, "mystery": True},
+        )
     elif state == "partial":
-        local_task(home, "partial-write", partial=True)
-    elif state == "pending":
-        local_task(home, "unconfirmed", commit=False)
-    elif state == "busy":
-        service, worker_job = active_worker_task(home)
+        task = {
+            "scope": "2" * 64,
+            "created": 1_700_000_004,
+            "marker": "a" * 32,
+            "confirmation": "3" * 64,
+            "choice": 1,
+            "result": {"status": "saved", "topic": "river"},
+            "writes": {"topics/river/refs.toml": "YWJj"},
+            "reply": "4" * 64,
+        }
+        write_v1_record(home, "2" * 20, task)
+        started = state_dir / ("2" * 20 + ".started")
+        started.write_text("in-progress", encoding="ascii")
+        started.chmod(0o600)
+    elif state == "unconfirmed":
+        write_v1_record(
+            home,
+            "3" * 20,
+            {
+                "scope": "3" * 64,
+                "created": 1_700_000_005,
+                "marker": "a" * 32,
+                "choices": [{"slug": "river"}],
+                "preview_message": "4" * 64,
+                "confirmation": "5" * 64,
+                "proposal": {"result": {"topic": "river"}, "files": {}},
+            },
+        )
+    elif state == "processing":
+        write_v1_record(
+            home,
+            "4" * 20,
+            {
+                "scope": "4" * 64,
+                "created": 1_700_000_006,
+                "marker": "a" * 32,
+                "remote": {"kind": "video", "id": "youtube-X4SyCMN4P8Y"},
+                "confirmation": "5" * 64,
+                "granted": "6" * 64,
+            },
+        )
     else:
         binding_file = journal / "binding.json"
         binding_file.write_text(
@@ -715,8 +773,17 @@ def test_migration_blocks_unknown_busy_partial_or_mismatched_state(tmp_path, sta
     with pytest.raises(Problem):
         host.migrate(home)
     assert {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
-    if state == "busy":
-        assert service.call(worker_job, "f" * 64, "status")["status"] == "running"
+
+
+def test_worker_drain_check_rejects_real_active_synthetic_job_without_docker(tmp_path):
+    from scripts.library_migration import check_worker_drained
+
+    home = tmp_path.resolve() / "v1-home"
+    home.mkdir(mode=0o700)
+    worker_home, service, job = active_worker_task(home)
+    with pytest.raises(Problem, match="TASKS_NOT_DRAINED"):
+        check_worker_drained(worker_home)
+    assert service.call(job, "f" * 64, "status")["status"] == "running"
 
 
 def test_legacy_upgrade_client_action_is_removed(tmp_path, monkeypatch):

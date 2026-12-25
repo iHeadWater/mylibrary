@@ -113,8 +113,27 @@ def test_worker_image_and_context_do_not_copy_or_import_legacy_scripts():
     assert "scripts/daoyuan_library.py" not in library_image
     assert "scripts/hermes_video_preflight.py" not in library_image
     worker_ignore_text = ignore.read_text(encoding="utf-8")
-    assert "hydrolitagent/daoyuan" in worker_ignore_text
-    assert "scripts/daoyuan" in worker_ignore_text
+    assert worker_ignore_text.splitlines()[0] == "**"
+    worker_allowed = [line for line in worker_ignore_text.splitlines() if line.startswith("!")]
+    assert "!hydrolitagent/worker/**" in worker_allowed
+    assert "!hydrolitagent/storage/**" in worker_allowed
+    assert "!hydrolitagent/**" not in worker_allowed
+    assert not any(
+        line.startswith(("!hydrolitagent/daoyuan", "!scripts/"))
+        for line in worker_allowed
+    )
+    library_ignore = (ROOT / "docker/Dockerfile.library.dockerignore").read_text(
+        encoding="utf-8"
+    )
+    assert library_ignore.splitlines()[0] == "**"
+    library_allowed = [line for line in library_ignore.splitlines() if line.startswith("!")]
+    assert "!hydrolitagent/library_service/*.py" in library_allowed
+    assert "!hydrolitagent/archive/*.py" in library_allowed
+    assert "!hydrolitagent/**" not in library_allowed
+    assert not any(
+        line.startswith(("!hydrolitagent/daoyuan", "!scripts/"))
+        for line in library_allowed
+    )
     for compose_name in ("compose.worker-mini.yml", "compose.worker.yml"):
         cfg = compose(compose_name)
         build = next(service["build"] for service in cfg["services"].values() if "build" in service)
@@ -154,6 +173,26 @@ def test_shared_transfer_contract_keeps_desktop_request_and_gateway_inbox_inputs
     assert signature.parameters["headers"].default is None
     assert signature.parameters["request_id"].kind is inspect.Parameter.KEYWORD_ONLY
     assert signature.parameters["inbox"].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_desktop_upload_without_request_id_is_rejected_before_connection(
+    tmp_path, monkeypatch
+):
+    transfer = transfer_api()
+    source = tmp_path / "synthetic.txt"
+    source.write_bytes(b"temporary body")
+    connected = []
+
+    def no_connection(*_args, **_kwargs):
+        connected.append(True)
+        pytest.fail("desktop transfer opened a connection without a request id")
+
+    monkeypatch.setattr(transfer.http.client, "HTTPSConnection", no_connection)
+    with pytest.raises(Problem):
+        transfer.transfer(
+            {"vault": "sample", "token": "a" * 64}, object(), source
+        )
+    assert not connected
 
 
 def test_gateway_upload_requires_explicit_inbox_and_rejects_outside_path(
@@ -290,6 +329,101 @@ def test_streamed_upload_uses_v1_files_and_refuses_mid_transfer_change(
         )
     assert observed["method"] == "POST" and observed["target"] == "/v1/files"
     assert observed["headers"]["X-MyLibrary-Request"] == "desktop-upload-1"
+
+
+def test_publish_file_preview_and_multi_client_write_share_synthetic_identity(
+    tmp_path, monkeypatch
+):
+    from hydrolitagent.library_service import check
+
+    shared_message = "5" * 64
+    shared_session = "6" * 64
+    subject = "7" * 64
+    cfg_a = {"vault": "sample", "token": "1" * 64}
+    cfg_b = {"vault": "sample", "token": "2" * 64}
+    client_a = check.GatewayClient(
+        cfg_a, object(), {"gateway_token": "3" * 64, "subject_id": subject}
+    )
+    client_b = check.GatewayClient(
+        cfg_b, object(), {"gateway_token": "4" * 64, "subject_id": subject}
+    )
+    client_a.session = client_b.session = shared_session
+    original_a = client_a.new_message
+    original_b = client_b.new_message
+    client_a.new_message = lambda label="call": (
+        shared_message if label == "topic-preview" else original_a(label)
+    )
+    client_b.new_message = lambda label="call": (
+        shared_message if label == "multi-write" else original_b(label)
+    )
+    monkeypatch.setattr(check, "_gateway_client", lambda: client_b)
+    original_path = Path
+    monkeypatch.setattr(
+        check,
+        "Path",
+        lambda value: tmp_path / "inbox" if str(value) == "/tmp/inbox" else original_path(value),
+    )
+    events = []
+    topic_saved = {"status": "saved", "topic": "delta"}
+    topic_draft = {"job": "a" * 20, "confirmation": "b" * 64}
+    file_draft = {"job": "c" * 20, "confirmation": "d" * 64}
+
+    async def fake_mcp(cfg, _context, headers, tool=None, args=None):
+        events.append((cfg["token"], tool, dict(headers), dict(args or {})))
+        if tool is None:
+            return ["list_topics", "get_topic", "get_topic_route", "search_topics"]
+        if cfg["token"] == cfg_b["token"] and tool == "preview_change":
+            raise Problem("FORBIDDEN")
+        if tool == "preview_change":
+            return topic_draft if "new_topic" in (args or {}) else file_draft
+        if tool == "commit_change" and headers["X-MyLibrary-Message"] == shared_message:
+            raise Problem("CONFIRMATION_REQUIRED")
+        if tool == "get_receipt":
+            return topic_saved
+        return {"ok": True, "vault": "sample", "api_version": 1}
+
+    monkeypatch.setattr(check, "_mcp", fake_mcp)
+    monkeypatch.setattr(check.GatewayClient, "approve", lambda *_args, **_kwargs: None)
+
+    class StopAfterFilePreview(Exception):
+        pass
+
+    def saved_commit(_client, _draft, label):
+        if label == "topic-save":
+            return topic_saved
+        raise StopAfterFilePreview
+
+    monkeypatch.setattr(check, "_saved_commit", saved_commit)
+
+    def fake_transfer(_cfg, _context, path, headers, *, inbox):
+        assert Path(path).is_relative_to(inbox)
+        assert set(headers) == {
+            "X-MyLibrary-Subject",
+            "X-MyLibrary-Session",
+            "X-MyLibrary-Message",
+            "X-MyLibrary-Gateway",
+        }
+        return {"status": "uploaded", "job": "e" * 20}
+
+    monkeypatch.setattr(check.transfer, "transfer", fake_transfer)
+    with pytest.raises(StopAfterFilePreview):
+        check.publish(client_a)
+    assert check.multi_check() == {"ok": True, "isolated": True}
+    topic_preview = next(
+        event for event in events if event[0] == cfg_a["token"] and event[1] == "preview_change"
+        and "new_topic" in event[3]
+    )
+    file_preview = next(
+        event for event in events if event[0] == cfg_a["token"] and event[1] == "preview_change"
+        and "attachment" in event[3]
+    )
+    multi_write = next(
+        event for event in events if event[0] == cfg_b["token"] and event[1] == "preview_change"
+    )
+    assert topic_preview[2]["X-MyLibrary-Message"] == multi_write[2]["X-MyLibrary-Message"] == shared_message
+    assert topic_preview[2]["X-MyLibrary-Session"] == multi_write[2]["X-MyLibrary-Session"] == shared_session
+    assert file_preview[3]["attachment"] == "e" * 20
+    assert file_preview[3]["topic"] == "river"
 
 
 def test_transfer_client_module_has_no_legacy_script_dependency():
