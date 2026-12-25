@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from hydrolitagent.common import Problem
 from hydrolitagent.library_service import auth, settings
@@ -281,10 +283,71 @@ def _restricted_host():
     return bool(os.environ.get("MYLIBRARY_DEDICATED_NODE")) or migration.on_legacy_node()
 
 
-def run(home, action, *, pc=False, build=True, publish=False, worker=False, multi_client=False):
+def _remote_worker_client(path):
+    code = "INVALID_NODE_CONFIG"
+    path = Path(path)
+    if not path.is_absolute():
+        raise Problem(code)
+    data = settings.read_json(path, maximum=2048, code=code)
+    if (
+        not isinstance(data, dict)
+        or data.keys() != {"origin", "token"}
+        or not isinstance(data["origin"], str)
+        or not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?", data["origin"])
+        or not isinstance(data["token"], str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{40,128}", data["token"])
+    ):
+        raise Problem(code)
+    origin = urlsplit(data["origin"])
+    name = origin.hostname.removesuffix(".")
+    try:
+        port = origin.port
+    except ValueError:
+        raise Problem(code) from None
+    if (
+        port == 0
+        or name in {"api", "mylibrary-api", "mylibrary-mini", "localhost"}
+        or name.endswith(".localhost")
+    ):
+        raise Problem(code)
+    if re.fullmatch(r"[0-9.]+", name):
+        try:
+            address = ipaddress.IPv4Address(name)
+        except ValueError:
+            raise Problem(code) from None
+        if address.is_loopback or address.is_unspecified:
+            raise Problem(code)
+    elif not name or any(
+        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in name.split(".")
+    ):
+        raise Problem(code)
+    return path
+
+
+def _local_reader(home):
+    records, _ = settings.registry_records(home / "server")
+    readers = {
+        record["id"] for record in records
+        if record["type"] == "local" and record["enabled"]
+        and auth.TOPICS_READ in record.get("permissions", (auth.TOPICS_READ,))
+    }
+    return clients.DESKTOP if clients.DESKTOP in readers else min(readers, default=None)
+
+
+def run(
+    home, action, *, pc=False, build=True, publish=False, worker=False,
+    multi_client=False, worker_client=None,
+):
     if os.name != "posix" or _restricted_host():
         raise Problem("RUN_ON_DOCKER_HOST")
+    if worker_client is not None and (action != "up" or not publish or not worker):
+        raise Problem("INVALID_REQUEST")
     with clients.deployment_lock(home):
+        if worker_client is not None:
+            return stack(
+                home, action, pc, build, publish, None, multi_client, worker_client=worker_client,
+            )
         if action == "smoke" and worker:
             with sample_worker(home, build) as network:
                 return stack(home, action, pc, build, publish, network, multi_client)
@@ -292,11 +355,17 @@ def run(home, action, *, pc=False, build=True, publish=False, worker=False, mult
         return stack(home, action, pc, build, publish, network, multi_client)
 
 
-def stack(home, action, pc, build, publish, worker, multi_client=False):
+def stack(home, action, pc, build, publish, worker, multi_client=False, *, worker_client=None):
     smoke = action == "smoke"
+    if worker_client is not None:
+        if action != "up" or not publish:
+            raise Problem("INVALID_REQUEST")
+        worker_client = _remote_worker_client(worker_client)
     project = PROJECT + ("-test-" + secrets.token_hex(5) if smoke else "")
     mini = _worker_service()
     env = _docker_env(mini, home)
+    for key in ("LIBRARY_PROBE_ID", "LIBRARY_WORKER_CLIENT", "LIBRARY_WORKER_NETWORK"):
+        env.pop(key, None)
     env.update(LIBRARY_HOME=str(home), LIBRARY_UID=str(os.getuid()), LIBRARY_GID=str(os.getgid()))
     base = ["docker", "compose", "-p", project, "-f", str(ROOT / "docker/compose.library.yml")]
 
@@ -315,12 +384,15 @@ def stack(home, action, pc, build, publish, worker, multi_client=False):
         return {"ok": True, "status": "stopped"}
 
     cfg = preflight(home)
+    reader = _local_reader(home)
+    if reader is not None:
+        env["LIBRARY_PROBE_ID"] = reader  # The registry loader validates every path component.
     if "remote" in cfg:
         overlay("drive")
     if pc:
         overlay("pc")
     if smoke:
-        if cfg["vault"] != "sample":
+        if cfg["vault"] != "sample" or reader is None:
             raise Problem("INVALID_SMOKE_CONFIG")
         overlay("smoke")
     if publish:
@@ -328,7 +400,10 @@ def stack(home, action, pc, build, publish, worker, multi_client=False):
         overlay("publish")
         if "remote" in cfg:
             overlay("publish-drive")
-        if worker:
+        if worker_client is not None:
+            env["LIBRARY_WORKER_CLIENT"] = str(worker_client)
+            overlay("worker-remote")
+        elif worker:
             path = home.parent / "mylibrary-mini/client/worker.json"
             settings.private(path, code="INVALID_NODE_CONFIG")
             env.update(LIBRARY_WORKER_CLIENT=str(path), LIBRARY_WORKER_NETWORK=worker)
@@ -357,6 +432,12 @@ def stack(home, action, pc, build, publish, worker, multi_client=False):
             mutation = probe("gateway-a", "worker" if worker else "publish")
             if mutation.get("ok") is not True or mutation.get("status") != "saved":
                 raise Problem("PUBLISH_FAILED")
+        if reader is None:
+            compose(
+                "exec", "-T", "mylibrary", "python", "-m",
+                "hydrolitagent.library_service.check", "health", capture=True,
+            )
+            return {"ok": True, "api_version": 1, "check": "health_only"}
         result = probe("pc")
         if result.get("ok") is not True or result.get("api_version") != 1:
             raise Problem("CHECK_FAILED")
@@ -396,6 +477,7 @@ def _parser():
         command.add_argument("--worker", action="store_true")
         if name == "up":
             command.add_argument("--pc", action="store_true")
+            command.add_argument("--worker-client", type=Path)
         else:
             command.add_argument("--multi-client", action="store_true")
     actions.add_parser("approve").add_argument("--job", required=True)
@@ -422,6 +504,11 @@ def main():
     parser = _parser()
     opt = parser.parse_args()
     action = opt.action
+    worker_client = getattr(opt, "worker_client", None)
+    if worker_client is not None and (
+        not opt.worker or not opt.publish or not worker_client.is_absolute()
+    ):
+        parser.error("--worker-client requires up --publish --worker and an absolute path")
     if getattr(opt, "worker", False) and not opt.publish:
         parser.error("--worker requires --publish")
     if _restricted_host():
@@ -489,6 +576,7 @@ def main():
     return run(
         HOME, action, pc=getattr(opt, "pc", False), build=not getattr(opt, "no_build", False),
         publish=getattr(opt, "publish", False), worker=getattr(opt, "worker", False),
+        worker_client=worker_client,
     )
 
 

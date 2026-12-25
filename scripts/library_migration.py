@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from hydrolitagent.common import Problem, clean
@@ -23,6 +23,10 @@ _V1_GATEWAY = {"client.json", "daoyuan_library.py", "hermes_video_preflight.py"}
 _GRANTS = ("rclone.conf", "publish.conf")
 _STATE_CODE = "UNKNOWN_JOURNAL_STATE"
 _ACTIONS = {"preserve_file", "authorize_job", "commit_change"}
+_PUBLICATION_RECEIPT_FIELDS = {
+    "scope", "confirmation", "choice", "result", "created", "reply",
+    "required", "preview_message", "marker", "backup_marker", "vault", "job", "status",
+}
 
 
 def on_legacy_node():
@@ -132,6 +136,72 @@ def _classify(task, binding):
     raise Problem(_STATE_CODE)
 
 
+def _finished_publication(task, key, binding):
+    if task is None or task.keys() - _PUBLICATION_RECEIPT_FIELDS:
+        return False
+    result = task.get("result")
+    created = task.get("created")
+    return (
+        isinstance(result, dict)
+        and is_hex(result.get("publish_version"), 64)
+        and is_hex(task.get("confirmation"), 64)
+        and type(task.get("choice")) is int
+        and task["choice"] == 1
+        and type(created) in (int, float)
+        and 0 <= created < 2**53
+        and clean(task.get("reply"), 256)
+        and all(
+            receipt.get("status", "saved") == "saved"
+            and receipt.get("job", key) == key
+            and receipt.get("vault", binding["vault"]) == binding["vault"]
+            and receipt.get("marker", binding["marker"]) == binding["marker"]
+            for receipt in (task, result)
+        )
+        and not result.keys() & {"pending", "writes", "cleanup_origin", "cleanup_pending"}
+        and any(clean(result.get(field), 2048) for field in (
+            "source", "topic", "index", "material", "record", "note", "link",
+        ))
+    )
+
+
+@contextmanager
+def _offline_runner(lock, code):
+    if not clients.present(lock):
+        yield
+        return
+    with settings.open_private(lock, code=code) as stream:
+        if stream.read(1):
+            raise Problem(code)
+        if os.name == "posix":
+            import fcntl
+
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Problem("TASKS_NOT_DRAINED") from None
+        yield  # Closing the descriptor releases any lock.
+
+
+def _worker_heartbeat(path, code):
+    data = settings.read_json(path, maximum=4096, code=code)
+    if (
+        not isinstance(data, dict)
+        or data.get("status") != "online"
+        or not clean(data.get("version"), 64)
+        or data.get("endpoints_called") is not False
+        or type(data.get("video_configured")) is not bool
+    ):
+        raise Problem(code)
+    fields = {"status", "version", "endpoints_called", "video_configured"}
+    if not data["video_configured"]:
+        fields.add("reason")
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", reason):
+            raise Problem(code)
+    if data.keys() != fields:
+        raise Problem(code)
+
+
 def check_worker_drained(root):
     """Inspect the stopped local Worker in place without mounting or opening it writable."""
     if not clients.present(root):
@@ -149,29 +219,34 @@ def check_worker_drained(root):
     ).strip() != volume:
         raise Problem(code)
     db_file = jobs / "jobs.sqlite"
+    lock = jobs / "runner.lock"
+    heartbeat = jobs / "heartbeat.json"
     entries = {path.name for path in jobs.iterdir()} - {".volume", db_file.name}
+    if not entries and not clients.present(db_file):
+        return  # A provisioned volume whose services have never started.
+    settings.private(db_file, code=code)
+    entries -= {lock.name, heartbeat.name}
     if any(not is_hex(entry, 20) for entry in entries):
         raise Problem(code)
-    if not clients.present(db_file):
-        if entries:
-            raise Problem(code)
-        return
-    settings.private(db_file, code=code)
-    try:
-        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-            if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                raise Problem(code)
-            visited = set()
-            for job, status, pinned in db.execute("SELECT job, status, pinned FROM jobs"):
-                if not is_hex(job, 20) or status not in ("cancelled", "expired") or pinned != 0:
-                    raise Problem("TASKS_NOT_DRAINED")
-                if job in entries:
-                    settings.private(jobs / job, directory=True, code=code)
-                visited.add(job)
-            if entries - visited:
-                raise Problem(code)
-    except sqlite3.Error:
-        raise Problem(code) from None
+    with _offline_runner(lock, code):
+        if clients.present(heartbeat):
+            _worker_heartbeat(heartbeat, code)
+        try:
+            uri = db_file.as_uri() + "?mode=ro&immutable=1"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise Problem(code)
+                visited = set()
+                for job, status, pinned in db.execute("SELECT job, status, pinned FROM jobs"):
+                    if not is_hex(job, 20) or status not in ("cancelled", "expired") or pinned != 0:
+                        raise Problem("TASKS_NOT_DRAINED")
+                    if job in entries:
+                        settings.private(jobs / job, directory=True, code=code)
+                    visited.add(job)
+                if entries - visited:
+                    raise Problem(code)
+        except sqlite3.Error:
+            raise Problem(code) from None
 
 
 def _approval_db(path):
@@ -228,7 +303,11 @@ def _state(directory, binding, *, legacy):
         if re.fullmatch(r"[a-f0-9]{20}\.json", name):
             continue
         if re.fullmatch(r"[a-f0-9]{20}\.started", name):
-            raise Problem("UNFINISHED_PUBLICATION")
+            code = "UNFINISHED_PUBLICATION"
+            if not _finished_publication(jobs.get(path.stem), path.stem, binding):
+                raise Problem(code)
+            settings.read_private(path, maximum=0, code=code)
+            continue
         if re.fullmatch(r"[a-f0-9]{20}\.(?:submit|request)", name):
             if path.stem not in jobs or not is_hex(_state_json(path), 64):
                 raise Problem(_STATE_CODE)
