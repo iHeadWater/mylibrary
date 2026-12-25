@@ -95,6 +95,15 @@ def _fake_host_stack(home, monkeypatch, response):
     if os.name == "posix":
         assert home_info.st_mode & 0o077 == 0
         assert home_info.st_uid == os.getuid()
+        from hydrolitagent.library_service import settings
+
+        try:
+            settings.private(home, directory=True)
+        except Problem:
+            pytest.fail(
+                f"synthetic host directory is not private: mode={home_info.st_mode & 0o777:o} "
+                f"owner={home_info.st_uid} current={os.getuid()} resolved={home.resolve(strict=True)}"
+            )
     mini = SimpleNamespace(
         PROJECT="mylibrary-mini",
         compose_env=lambda _home, smoke: {"LIBRARY_PROBE_ID": "untrusted-env"},
