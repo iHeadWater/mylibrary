@@ -808,6 +808,7 @@ def test_worker_drain_accepts_clean_database_and_valid_old_heartbeat(tmp_path, m
 
     service = Service(jobs.resolve(), "b" * 64)
     assert (jobs / "jobs.sqlite").is_file()
+    (jobs / "jobs.sqlite").chmod(0o600)
     lock = worker_home / "runner.lock"
     lock.touch(mode=0o600)
 
@@ -843,6 +844,7 @@ def test_worker_drain_rejects_missing_or_invalid_heartbeat(tmp_path, damage):
     from hydrolitagent.worker.node import Service
 
     Service(jobs.resolve(), "b" * 64)
+    (jobs / "jobs.sqlite").chmod(0o600)
     for directory in (worker_home, worker_home / "disk", jobs):
         directory.chmod(0o700)
     heartbeat = jobs / "heartbeat.json"
