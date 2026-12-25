@@ -215,7 +215,6 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 | `tests/` | pytest 测试（原平台测试已并入这一套） |
 | `证据卡/`、`主题/`、`运行记录/`、`文献链接/` | 科研产物（**路径可配**，默认在此，不入 Git） |
 | `_legacy/` | 专利/项目 Excel 统计（论文部分已迁至 `hydrolitagent/scholars/`） |
-| `equation_from_data/`、`google_floodhub/` | 论文复现 |
 
 ## 知识图谱
 
