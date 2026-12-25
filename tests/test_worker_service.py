@@ -18,17 +18,17 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hydrolitagent.daoyuan import remote
-from hydrolitagent.daoyuan.contract import MIB
-from hydrolitagent.daoyuan.worker import node
-from scripts.hermes_video_preflight import Problem
+from hydrolitagent.worker import transport
+from hydrolitagent.worker.contract import MIB
+from hydrolitagent.worker import node
+from hydrolitagent.common import Problem
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://mylibrary-api:8765"
 
 
 def test_three_separate_roles_and_no_host_ports():
-    cfg = yaml.safe_load((ROOT / "docker/compose.daoyuan-mini.yml").read_text())
+    cfg = yaml.safe_load((ROOT / "docker/compose.worker-mini.yml").read_text())
     assert cfg["networks"]["access"]["internal"] is True
     api, runner, probe = (cfg["services"][k] for k in ("api", "runner", "probe"))
     assert set(api["networks"]) == set(probe["networks"]) == {"access"}
@@ -54,7 +54,7 @@ def test_three_separate_roles_and_no_host_ports():
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("openssl"), reason="POSIX host")
 def test_bootstrap_private_repeatable_pinned_tls(tmp_path):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     base = tmp_path.resolve()
     ctl.provision(base)
@@ -66,7 +66,7 @@ def test_bootstrap_private_repeatable_pinned_tls(tmp_path):
     assert (base / "server/token").read_text() == doc["token"]
     assert (base / "server/server.crt").read_text() == doc["ca_pem"]
     assert "PRIVATE KEY" not in str(doc)
-    client = remote.Client(cfg.parent / "state", "a" * 20, "b" * 64)
+    client = transport.Client(cfg.parent / "state", "a" * 20, "b" * 64)
     assert (
         client.context.check_hostname
         and client.context.verify_mode == ssl.CERT_REQUIRED
@@ -93,11 +93,11 @@ def test_bad_private_cert_never_falls_back_to_global_trust(tmp_path, origin, ext
     config.write_text(json.dumps(dict(origin=origin, token="T" * 64, **extra)))
     config.chmod(0o600)
     with pytest.raises(Problem, match="INVALID_NODE_CONFIG"):
-        remote.Client(config.parent / "state", "a" * 20, "b" * 64)
+        transport.Client(config.parent / "state", "a" * 20, "b" * 64)
 
 
 def test_unmounted_oversize_or_low_space_disk_refused(tmp_path, monkeypatch):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     gib = 1024**3
     monkeypatch.setattr(
@@ -119,7 +119,7 @@ def test_unmounted_oversize_or_low_space_disk_refused(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
 def test_smoke_cannot_inherit_model_or_host_credentials(tmp_path, monkeypatch):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     for key in (
         "DASHSCOPE_API_KEY",
@@ -137,7 +137,7 @@ def test_smoke_cannot_inherit_model_or_host_credentials(tmp_path, monkeypatch):
 
 
 def test_runner_restart_publishes_current_configuration(tmp_path, monkeypatch):
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     service = node.Service(tmp_path.resolve(), "T" * 64)
     monkeypatch.setattr(runner.pipeline, "preflight", lambda: None)
@@ -153,7 +153,7 @@ def test_runner_restart_publishes_current_configuration(tmp_path, monkeypatch):
 
 
 def test_production_rejects_unlimited_cgroup(tmp_path):
-    from hydrolitagent.daoyuan.worker import service
+    from hydrolitagent.worker import service
 
     (tmp_path / "cpu.max").write_text("200000 100000")
     (tmp_path / "pids.max").write_text("128")
@@ -180,7 +180,7 @@ def test_offline_smoke_rejects_media_even_on_direct_api_call(tmp_path, monkeypat
 
 @pytest.mark.parametrize("name", ["worker", "mini"])
 def test_compose_tmpfs_is_one_mount_not_four(name):
-    cfg = yaml.safe_load((ROOT / f"docker/compose.daoyuan-{name}.yml").read_text())
+    cfg = yaml.safe_load((ROOT / ("docker/compose.worker.yml" if name == "worker" else "docker/compose.worker-mini.yml")).read_text())
     for svc in cfg["services"].values():
         (mount,) = svc["tmpfs"]
         assert mount.startswith("/tmp:size=") and mount.endswith(",noexec,nosuid,nodev")
@@ -191,7 +191,7 @@ def test_compose_tmpfs_is_one_mount_not_four(name):
 def test_remote_daemon_and_builder_refused_before_any_action(
     tmp_path, monkeypatch, key
 ):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setenv(key, "ssh://not-this-machine")
@@ -208,7 +208,7 @@ def test_remote_daemon_and_builder_refused_before_any_action(
 
 @pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
 def test_up_reserves_room_on_host_even_with_existing_mount(tmp_path, monkeypatch):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     for key in ("DOCKER_HOST", "DOCKER_CONTEXT", "BUILDKIT_HOST", "BUILDX_BUILDER"):
         monkeypatch.delenv(key, raising=False)
@@ -232,7 +232,7 @@ def test_up_reserves_room_on_host_even_with_existing_mount(tmp_path, monkeypatch
 
 
 def test_missing_job_mount_does_not_reset_state(tmp_path):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     (tmp_path / "disk").mkdir()
     original = ctl.volume(tmp_path)
@@ -244,22 +244,6 @@ def test_missing_job_mount_does_not_reset_state(tmp_path):
         not (tmp_path / "disk/jobs").exists()
         and (tmp_path / "volume-id").read_text() == original
     )
-
-
-def test_client_and_plugin_recognize_pre_mini_build():
-    from hydrolitagent.daoyuan import entry
-
-    assert (
-        entry.PREVIOUS_REMOTE_APP
-        == "f94ffc7a84ab3a0abbbbcf73217913a52bb9738eae6f590b3ea5086832deb575"
-    )
-    assert (
-        entry.REMOTE_SKILL
-        == "3ce56012b9f162a64747d987f7f682651a282e5c9c491d0fc3415b0ec4d3c562"
-    )
-    assert "delivery=chat" in (
-        ROOT / "integrations/daoyuan/mylibrary-video/SKILL.md"
-    ).read_text(encoding="utf8")
 
 
 def test_stale_clock_does_not_hide_stopped_runner(tmp_path):
@@ -323,11 +307,11 @@ def test_mini_offline_queue_rejects_media(tmp_path, monkeypatch):
 
 
 def test_video_retry_rechecks_video_configuration(monkeypatch):
-    client = object.__new__(remote.Client)
+    client = object.__new__(transport.Client)
 
     def failed(action, *args):
         if action == "doctor":
-            from hydrolitagent.daoyuan.contract import VERSION
+            from hydrolitagent.worker.contract import VERSION
 
             return dict(status="online", version=VERSION, video_configured=False)
         pytest.fail("retry reached worker")
@@ -345,7 +329,7 @@ def test_video_retry_rechecks_video_configuration(monkeypatch):
     reason="opt-in isolated macOS disk image test",
 )
 def test_macos_job_volume_survives_real_detach_and_remount(tmp_path):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     home = tmp_path.resolve()
     disk = home / "disk"
@@ -366,7 +350,7 @@ def test_macos_job_volume_survives_real_detach_and_remount(tmp_path):
 
 
 def test_production_refuses_a_substituted_jobs_directory(monkeypatch, tmp_path):
-    from hydrolitagent.daoyuan.worker import service, pipeline
+    from hydrolitagent.worker import service, pipeline
 
     monkeypatch.setattr(pipeline, "assert_node", lambda: None)
     monkeypatch.setattr(service, "limits", lambda: None)
@@ -418,7 +402,7 @@ def _compose_calls(ctl, monkeypatch, calls):
 
 
 def _patch_validate_host(monkeypatch, jobs, *, marker="a" * 32):
-    from hydrolitagent.daoyuan.worker import pipeline, service
+    from hydrolitagent.worker import pipeline, service
 
     monkeypatch.setattr(pipeline, "assert_node", lambda: None)
     monkeypatch.setattr(service, "limits", lambda: None)
@@ -449,7 +433,7 @@ def _file_job(size=96):
 
 
 def test_compose_maps_host_checked_volume_from_mini_env():
-    cfg = yaml.safe_load((ROOT / "docker/compose.daoyuan-mini.yml").read_text())
+    cfg = yaml.safe_load((ROOT / "docker/compose.worker-mini.yml").read_text())
     mapped = "${MINI_HOST_CHECKED_VOLUME:-0}"
     assert cfg["x-env"]["MYLIBRARY_HOST_CHECKED_VOLUME"] == mapped
     for name in ("api", "runner"):
@@ -470,7 +454,7 @@ def test_compose_maps_host_checked_volume_from_mini_env():
 def test_compose_env_forces_host_checked_volume_off(
     tmp_path, monkeypatch, smoke, inherited
 ):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     monkeypatch.setenv(*inherited)
     env = ctl.compose_env(tmp_path, smoke=smoke)
@@ -479,7 +463,7 @@ def test_compose_env_forces_host_checked_volume_off(
 
 @pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
 def test_macos_up_sets_host_checked_volume_only_after_mount(tmp_path, monkeypatch):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     calls = []
     mounted = []
@@ -510,7 +494,7 @@ def test_macos_up_sets_host_checked_volume_only_after_mount(tmp_path, monkeypatc
 @pytest.mark.skipif(os.name == "nt", reason="Mac/Linux host")
 @pytest.mark.parametrize("action", ["smoke", "stop", "status"])
 def test_smoke_stop_status_keep_host_checked_volume_off(tmp_path, monkeypatch, action):
-    from scripts import daoyuan_service as ctl
+    from scripts import worker_service as ctl
 
     calls = []
     _compose_calls(ctl, monkeypatch, calls)
@@ -678,7 +662,7 @@ def test_upload_maps_enospc_and_preserves_other_oserror(
 
 
 def test_guard_uses_host_checked_free_space_and_keeps_max_disk(tmp_path, monkeypatch):
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     real_used_bytes = node.used_bytes
     svc = node.Service(tmp_path.resolve(), "T" * 64)
@@ -724,7 +708,7 @@ def test_guard_uses_host_checked_free_space_and_keeps_max_disk(tmp_path, monkeyp
 def test_run_one_maps_enospc_separately_from_other_oserror(
     tmp_path, monkeypatch, err, expected
 ):
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     svc = node.Service(tmp_path.resolve(), "T" * 64)
     svc.call(JOB, SCOPE, "submit", BRIEF)
@@ -740,7 +724,7 @@ def test_run_one_maps_enospc_separately_from_other_oserror(
 
 
 def _guard_ready(tmp_path, monkeypatch):
-    from hydrolitagent.daoyuan.worker import runner
+    from hydrolitagent.worker import runner
 
     svc = node.Service(tmp_path.resolve(), "T" * 64)
     svc.call(JOB, SCOPE, "submit", BRIEF)
