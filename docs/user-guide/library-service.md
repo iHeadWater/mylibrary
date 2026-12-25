@@ -76,7 +76,8 @@ python3 -m scripts.library_service stop
 - 首次初始化在私有宿主目录（默认 `~/.local/share/mylibrary-read/`）生成独立 TLS 证书、客户端导出和样例库；已有目录会拒绝覆盖。
 - `up` 默认只读且不发布端口。需要本机桌面客户端访问时加 `--pc`，只把 `127.0.0.1:8766` 映射到回环；其他主机用受信隧道转发到本机同一端口。重建时继续传该参数。
 - 仅桌面客户端使用 `clients/desktop/client.json` 中的 `ca_pem` 作信任证书和 `token` 作 Bearer 凭据；通过受保护的凭据配置提供，不能粘贴到聊天或提交仓库。客户端不能单独信任证书时，不要跳过 TLS 校验。
-- `GET /healthz` 只返回 `{"ok":true,"api_version":1}`。`check` 使用只读客户端实际查库。
+- `GET /healthz` 只返回 `{"ok":true,"api_version":1}`。`up`/`check` 的只读探测不依赖固定 `desktop`：优先选择启用且含 `topics.read` 的本地 `desktop`，否则按客户端 ID 排序选择首个启用且含 `topics.read` 的 `local`；从不使用网关身份探测；宿主按封闭校验后的 ID 显式设置内部 `LIBRARY_PROBE_ID`，不继承外部任意值。
+- 若没有任何可用本地只读客户端，`check` 改走受信 TLS 健康端点，成功只返回 `{"ok":true,"api_version":1,"check":"health_only"}`；这只是健康结果，不代表库查询成功，不会返回或伪报 `total`/权限/页摘要。已有可用授权客户端但查询失败时必须报错，不得降级为 `health_only`。`smoke` 仍使用全部模拟客户端做真实查询。
 - 新目录布局：`server/settings.json`（`schema_version=2` + 库绑定）、`server/clients.json`（客户端摘要注册表）、`server/{server.crt,server.key}`、`clients/<id>/client.json`，以及需要发布时的 `journal/`。服务端不保存明文令牌；`server/clients.json` 可按请求重载。
 
 ### 客户端注册、授权与轮换 {#clients}

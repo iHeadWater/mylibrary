@@ -41,16 +41,17 @@
 | --- | --- |
 | `topics.read` | `list_topics`、`get_topic`、`search_topics`、`get_topic_route` |
 | `notes.read` | `read_web_note`、`read_video_note`、`list_recent_videos` |
-| `archive.write` | `/v1/files` 上传、`preserve_file`、`preview_change`、`commit_change`、`pending_change`、`get_receipt` |
-| `worker.execute` | `check_worker`、`submit_job`、`authorize_job`、`read_preview`、`read_image`、`release_job`；`get_job` / `cancel_job` 按任务类别 |
+| `archive.write` | `/v1/files` 上传、`preserve_file`、`preview_change`、`commit_change`、`pending_change`、`get_receipt`；`read_preview` 读取自己的归档预览时按任务类别需要 |
+| `worker.execute` | `check_worker`、`submit_job`、`authorize_job`、`read_image`、`release_job`；`read_preview` 读取计算草稿时按任务类别需要；`get_job` / `cancel_job` 按任务类别 |
 
 组合与动态权限：
 
 - **归档权限与读取权限是不同授权**：`archive.write` 不包含 `topics.read` / `notes.read`，需要读取时另行授予；`worker.execute` 也不授予归档。
+- `read_preview` 是任务依赖工具：只对拥有 `archive.write` 或 `worker.execute` 的调用方发现，纯 `topics.read`/`notes.read` 看不到；执行时按 scope 和任务记录中的 `required` 权限核对。`archive.write` 客户端即使未启用 Worker 也可读取自己的长网页/归档预览；`worker.execute` 可读取自己的计算草稿；两种权限不能互读，已结束或不可预览任务明确拒绝，无 publisher 时完全不暴露。
 - `submit_job` 带 `preserved`、`preview_change` 使用已备份原片或 Worker 结果时，需要 `archive.write` + `worker.execute`。
 - 复用已存视频笔记（`url` / `video_id`）需要 `archive.write` + `notes.read`。
 - 任务记录保存服务端计算出的最低权限；后续执行、重启查询、取消、回执和续传都重新核对当前权限。权限撤销后旧任务不能继续执行，也不删除用户数据。
-- 未启用发布/Worker 的部署不发现或执行对应工具。
+- 未启用发布/Worker 的部署不发现或执行对应工具（`read_preview` 按上述任务依赖规则处理）。
 
 客户端注册、查看、显式授权、轮换和禁用的命令与安全边界统一见[共享主题查询：客户端注册、授权与轮换](library-service.md#clients)。初始化与迁移已创建 `desktop`，不要再次新增同 ID；额外示例客户端使用不同 ID（如 `reader-2`），网关主体标识通过宿主变量安全引用。默认权限仅 `topics.read`；重复 ID、重复凭据摘要、未知字段/权限或格式错误拒绝整份注册表；无效注册表拒绝服务，不回落旧权限。
 
@@ -71,5 +72,5 @@
 - 普通文件上限 4 MiB；视频上限 2 GiB，并由独立备份同意保护；`POST /v1/files` 通道单次上限 2048 MiB；暂存总量 3 GiB，接收前需至少保留约 1 GiB 可用空间。上传返回附件任务号，再作为 `preview_change` 的 `attachment`。
 - `preview_change` 支持 `new_topic`/`topic` 与 `link`、`attachment`、`web_note` 或 Worker 成果来源；互斥来源不能混用。`web_note` 最多 1 MiB 业务参数，只有标题不能发布正文。预览不改库。
 - MCP 返回 CallToolResult：`content[0].text` 是 JSON 文本，`structuredContent` 是同结果对象（`ok`、`vault`、`api_version` 等），`isError` 标记失败；图片以 `ImageContent` 返回。
-- 分页用 `next` 作为下一次 `offset`；路线与笔记每页 4,000 字符；列表/详情默认 20、上限 50；最近视频默认 5、上限 50 并标明时间依据。失败返回稳定错误码；不要从错误推断空库。
+- 分页用 `next` 作为下一次 `offset`；路线与笔记每页 4,000 字符；列表/详情默认 20、上限 50；最近视频默认 5、上限 50 并标明时间依据。预览 `read_preview` 每页 5,500 字符，从同一份脱敏文本计算页与 `next`，可逐页准确拼接。失败返回稳定错误码；不要从错误推断空库。
 - 请求上限：元数据 MCP 32 KiB，普通发布 MCP 128 KiB，`web_note` 1 MiB + 有界封装。完整错误码与请求/响应示例见 `integrations/mcp/gateway-contract.md`。

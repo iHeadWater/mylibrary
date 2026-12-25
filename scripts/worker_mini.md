@@ -25,7 +25,7 @@ python3 scripts/worker_service.py status
 如果刚用同一版本完成构建，可加 `--no-build`。代码升级后重新执行完整的 `up`，并等待旧任务结束。启动器只管理独立 Worker 项目，不重启宿主其他服务，不挂载聊天平台、Drive、Zotero、代码目录或 Docker socket。
 
 - **无密钥可启动。** `status=online`、`reason=MODEL_NOT_CONFIGURED` 表示服务连通，视频不可用。要启用视频，在宿主的受控环境提供 `DASHSCOPE_API_KEY` 和 `DEEPSEEK_API_KEY` 后再执行 `up`。仅 Worker 接收这两个变量。每次重新执行 `up` 都使用当时的环境；启动器不自动加载仓库 `.env`，也不从其他服务提取凭据。不要把密钥粘贴到聊天、参数或日志中。
-- **视频配置检查。** 预期 `version=3d791f3.1`、`video_configured=true`、`endpoints_called=false`。此时尚未验证云端模型或第三方平台的付费权限。视频任务需要主人独立授权；平台访问、转写或画面理解失败时停止。不要在客户端容器自行下载或处理视频。
+- **视频配置检查。** 预期 `version=3d791f3.1`、`video_configured=true`、`endpoints_called=false`。此时尚未验证云端模型或第三方平台的付费权限。视频任务需要主人独立授权；平台访问、转写或画面理解失败时停止。不要在客户端容器自行下载或处理视频。Mac mini 保留 `runner-health` 的完整卷与资源校验；`standalone-runner-health` 只用于独立 Linux `compose.worker.yml`（见 `scripts/worker.md`）。
 - **同机有资源开销。** 模型推理使用云端接口。Worker 负责下载、音视频处理、截图和渲染，上限为 2 核、4 GiB 内存；API 上限为 1 核、512 MiB 内存，每个容器最多 128 个进程。给 Docker Desktop、macOS 和其他任务留余量；容器限制无法保证其他进程永不受影响。
 - **任务盘。** 首次 `up` 在私有宿主目录下创建最大 8 GiB 的 APFS 稀疏磁盘映像 `jobs.sparseimage`。队列、媒体工作副本和待确认结果共用该容量；镜像层、Docker 日志和 Drive 原件不在任务盘内。启动前核对宿主剩余空间、挂载点、卷标识及容器实际看到的容量和 cgroup v2 限制。任务盘缺失或超限时拒绝处理。勿将任务目录换为无限额的共享文件夹。
 - **macOS Docker Desktop（VirtioFS）容量核对。** 容器内 `statvfs('/jobs')` 会报告宿主卷的总容量，而不是 8 GiB APFS 镜像的大小，不能据此判断任务盘上限。`up` 在 macOS 上先由宿主校验 `check_disk()`（挂载点、卷标识、总容量与可用空间），确认无误后才传入 `MINI_HOST_CHECKED_VOLUME=1`；容器仍强制校验 cgroup v2 资源上限和 `/jobs/.volume` 卷标识，并按 `/jobs` 内实际常规文件字节数对照 7800 MiB 配额计算剩余空间（不跟随符号链接）。Linux 或手动 Compose 部署保持由容器内 `statvfs` 强制执行容量检查。
@@ -37,14 +37,17 @@ python3 scripts/worker_service.py status
 python3 scripts/worker_service.py stop
 ```
 
-## 给宿主/网关的接入信息
+## 网络与凭据边界
 
-服务启动后，专用 Docker 内网只供受信客户端访问；API 使用内网 HTTPS 地址，宿主机不开放端口。`status` 使用临时客户端从同一网络检查。
+同机 Worker 启动后，`mylibrary-mini_access` 是仅由 Worker API 与共享发布服务使用的专用 Docker 内网；API 使用内网 HTTPS 地址 `https://mylibrary-api:8765`，宿主机不开放端口。
 
-1. 在宿主部署配置中，只给受信客户端/网关增加该外部网络，保留其已有网络；不要把 Worker 加入客户端网络，也不要把 Docker socket 授予聊天机器人。
-2. 宿主私有 `worker.json` 或客户端导出文件由部署端只读提供，权限 `0600` 或 `0400`，归运行用户或 root 所有且可读。**每个客户端独享自己的凭据**；不要写入所有 profile 共享的目录，不要输出内容、发到聊天、提交到仓库或挂载整个 `server/`。不要修改系统证书库。证书有效期一年，到期前安排宿主与客户端同步换证。
-3. 客户端通过通用 MCP 接口工作（见 `integrations/mcp/README.md` 和[通用 MCP 接入](../docs/user-guide/library-mcp.md)）：先只读检查，再申请任务、分别取得原片备份/计算/归档同意、看稿和提交。模型不能自行批准，也不能从工具参数指定路径、身份或凭据。
-4. 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；不要安装旧手机直连客户端或使用旧的私有会话入口。
+- **只允许发布容器加入 Worker 网络并加载 `worker.json`**：共享服务宿主执行同机发布 `up --publish --worker` 时，只有 `publisher` 容器加入 `mylibrary-mini_access`，并只读挂载宿主私有 `~/.local/share/mylibrary-mini/client/worker.json` 到 `/publish/worker.json`。运维专用临时 `probe` 服务（tools profile / smoke/status）是例外，也通过该内网执行只读检查。
+- **普通 PC 与网关不接入 Worker 网络**：普通 PC 客户端和网关只连接共享 MCP 服务（`/mcp`），分别使用自己的 `clients/<id>/client.json` 与可信网关的 `gateway/<id>/gateway.json`。它们不加入 `mylibrary-mini_access`，不挂载 `worker.json`，不持有 Worker 令牌或 Worker 网络访问权；查询 API 容器也不加入 Worker 网络。
+- 不要把 Worker 加入客户端/网关网络；不要把 `worker.json` 放进通用客户端导出、共享 profile 目录、聊天、日志或仓库；不要把 Docker socket 授予任何容器或聊天机器人。
+- `worker.json` 必须是宿主私有普通文件（权限 `0600` 或 `0400`，归运行用户或 root 所有且仅该用户可读），内容只含 `origin` 和 `token`；不要输出文件内容或把令牌放进命令行参数、日志和聊天。证书有效期一年，到期前安排宿主与客户端同步换证。
+- 客户端通过通用 MCP 接口工作（见 `integrations/mcp/README.md` 和[通用 MCP 接入](../docs/user-guide/library-mcp.md)）：先只读检查，再申请任务、分别取得原片备份/计算/归档同意、看稿和提交。模型不能自行批准，也不能从工具参数指定路径、身份或凭据。
+- 连接另一台独立 Linux Worker 时不要复用本机 Mini 网络或 `worker.json`；见 `scripts/worker.md` 的 `--worker-client` 远端入口。
+- 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；不要安装旧手机直连客户端或使用旧的私有会话入口。
 
 ## 故障检查
 

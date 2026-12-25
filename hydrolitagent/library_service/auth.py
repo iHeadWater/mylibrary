@@ -170,7 +170,7 @@ _TOOLS = {
     "check_worker": (WORKER_EXECUTE, ""),
     "submit_job": (WORKER_EXECUTE, "url preserved brief request_id"),
     "authorize_job": (WORKER_EXECUTE, "job confirmation"),
-    "read_preview": (WORKER_EXECUTE, "job offset"),
+    "read_preview": (None, "job offset"),
     "read_image": (WORKER_EXECUTE, "job image"),
     "release_job": (WORKER_EXECUTE, "job"),
     "get_job": (None, "job"),

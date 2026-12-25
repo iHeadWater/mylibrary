@@ -19,19 +19,34 @@
 ```sh
 docker compose -f docker/compose.worker.yml config -q
 docker compose -f docker/compose.worker.yml up -d --build
-docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitagent.worker.service runner-health
+docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitagent.worker.service standalone-runner-health
 ```
 
-健康检查使用 `runner-health`；Linux 部署先执行 `docker compose -f docker/compose.worker.yml config -q` 检查语法。
+- 独立 Linux runner 健康检查使用 `standalone-runner-health`：执行专用节点条件检查，核对 `/jobs/heartbeat.json` 是真实、可读且不超过 45 秒的新鲜心跳，不依赖 Mac mini 专属的 `MYLIBRARY_SMOKE` 或卷标记；缺失、过期、未来时间或无效心跳失败。Mac mini 的 `runner-health` 保留完整卷与资源校验，二者不要混用。
+- Linux 部署先执行 `docker compose -f docker/compose.worker.yml config -q` 检查语法。
 
 4. 用独立主机的 HTTPS 反向代理将该域名的 `/v1/` 和 `/read/` 原样转给回环地址 `127.0.0.1:8765`。只向受信发布服务网络开放 `/v1/`，允许授权预览访问 `/read/`。禁用请求体/响应缓存、请求体落盘、访问日志中的授权头及 Cookie；允许流式上传与长超时，文件最大 2 GiB。不要开放明文公网端口。仅限单主人；API 令牌持有者属于受信客户端，不能发给第三方。
-5. 管理员将以下内容作为只读文件提供，必须是普通文件、归运行用户或 root 所有且仅该用户可读（例如 `0600`）。用真实 HTTPS 源站和同一个节点令牌替换示意值；域名后不带路径、查询参数或末尾斜线。它与设置文件和所有模型凭据分开存放。
+5. 管理员将以下内容作为只读文件提供，必须是普通文件、归运行用户或 root 所有且仅该用户可读（例如 `0600`）。用真实 HTTPS 源站和同一个节点令牌替换示意值；域名后不带路径、查询参数或末尾斜线。文件只含 `origin` 和 `token`，使用标准受信 TLS（不提供自签 CA/ca_pem）；它与设置文件和所有模型凭据分开存放。
 
 ```json
 {"origin":"https://worker.example.org","token":"由宿主安全注入的节点令牌"}
 ```
 
 6. 宿主通过通用 MCP 的 `check_worker` 检查 Worker 心跳、版本和视频配置；预期 `version=3d791f3.1`、`video_configured=true`、`endpoints_called=false`。它只检查节点心跳、依赖、版本及配置。付费权限、特定视频是否可访问、Drive 写权限都需另行验证。缺少配置返回 `NODE_NOT_CONFIGURED`。节点离线时保留原任务，禁止客户端自行下载、解析视频或回退本地处理。
+
+## 在共享服务宿主连接远端 Linux Worker
+
+同机 Mac mini 的默认方式是共享服务宿主执行 `up --publish --worker`（不带 `--worker-client`），复用 Mini 的 `mylibrary-mini_access` 网络与 `~/.local/share/mylibrary-mini/client/worker.json`。连接另一台 Linux 主机时，在上面的独立 Worker 部署完成后，在**共享服务宿主**运行显式远端入口：
+
+```sh
+WORKER_CLIENT=/private/worker.json
+python3 -m scripts.library_service up --publish --worker --worker-client "$WORKER_CLIENT"
+```
+
+- `--worker-client` 只接受的宿主持有的绝对路径私有普通文件，内容仅 `origin` 和 `token`；`origin` 须为符合现有 `worker.transport` 校验的标准受信 HTTPS 源站（无用户名、路径、查询串、片段或内网 Mini 别名），不额外注入自签 CA。文件权限、大小和重定向/硬链接均受校验；不要输出文件内容或把令牌放进命令行参数/日志。
+- 显式指定 `--worker-client` 后走 `docker/compose.library-worker-remote.yml` 叠加：Compose 创建独立出站网络 `worker_remote`，只让 `publisher` 加入并只读挂载 `/publish/worker.json`；API 仅设置 `MYLIBRARY_WORKER=1`，不挂载节点令牌，不启动第二个 Worker，不要求外部 Mini 网络。需要本机桌面回环时再给同一条 `up` 命令加 `--pc`。
+- `--worker-client` 仅用于持久 `up --publish --worker`；`smoke` 禁止远端。显式远端模式不会回退使用本机 Mini。
+- 远端 Linux Worker 的排空由管理员在该远端主机另行确认；本机迁移/回退工具不会控制远程机器。详细共享服务手册见[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md)。
 
 ## 工作流边界
 

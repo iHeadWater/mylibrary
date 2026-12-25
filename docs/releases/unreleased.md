@@ -19,9 +19,13 @@
 - 可信网关逐请求注入四个 `X-MyLibrary-*` 头；静态只读网关最多使用四个主题只读工具。
 - 本地客户端用 `request_id` 表示新请求/幂等重发；网关客户端不传 `request_id`，消息号来自可信头。
 - `preview_change` 支持 `web_note`（与链接、附件、计算来源互斥，最多 1 MiB）；读取笔记新增 `read_web_note`、`read_video_note`、`list_recent_videos`。
+- `read_preview` 改为任务依赖：归档写客户端可在未启用 Worker 时读取自己的长归档预览，计算权限可读取自己的 Worker 草稿，两类权限不能互读；预览与 `next` 从同一份脱敏文本分页（每页 5,500 字符）。
+- 宿主探测自动选择启用且含 `topics.read` 的本地 `desktop` 或首个同等权限本地客户端；没有可用本地只读客户端时 `check` 只返回 `{"ok":true,"api_version":1,"check":"health_only"}`（非库查询），有授权却查询失败不降级。`smoke` 仍用全部合成客户端查询。
+- 同机默认 Worker 只让发布容器加入 `mylibrary-mini_access` 并加载 `worker.json`；新增独立远端 Linux Worker 入口 `up --publish --worker --worker-client "$WORKER_CLIENT"`（私有 HTTPS 客户端文件、标准受信 TLS、`compose.library-worker-remote.yml` 的 `worker_remote` 出站网络，不回退 Mini）；Linux runner 使用 `standalone-runner-health`。
+- 迁移停机检查接受合法私有空 `runner.lock` 与有界可解析旧 `heartbeat.json`（心跳不代表已排空），并允许已完成回执的空同 job `.started` 标记归档；真实/预演均不删除文件，其余未知文件、活动任务、非空/链接标记仍拒绝。已完成回执的合法重放会清理自身匹配的私有空普通 `.started` 标记。
 - 默认初始只读；发布与 Worker 显式启用。原片备份、计算与最终归档分别独立批准，一小时有效，批准消息不能跨任务/阶段重用；晚批准不延长已过期预览。
 - 提供 `migrate [--dry-run]` 与 `rollback [--dry-run]`：仅离线迁移，先检查旧服务已停并排空旧任务/备份，保留原桌面令牌与 TLS，旧手机凭据作废，旧回执/批准只归档不重放；遇未完成发布、活跃计算、未知/损坏记录或绑定不符阻止切换，不自动删日志或替用户放弃任务。重复迁移不覆盖备份，回退不覆盖知识库、不并行运行两个发布端。
-- 本机 Windows 只读服务保持四个主题只读工具；Docker 宿主机入口使用 `scripts/worker_service.py`、`compose.worker-mini.yml` / `compose.worker.yml` / `Dockerfile.worker` 等隔离 Worker 部署，宿主生命周期由 `scripts/library_service.py` 管理。
+- 本机 Windows 只读服务保持四个主题只读工具；Docker 宿主机入口使用 `scripts/worker_service.py`、`compose.worker-mini.yml` / `compose.worker.yml` / `compose.library-worker-remote.yml` / `Dockerfile.worker` 等隔离 Worker 部署，宿主生命周期由 `scripts/library_service.py` 管理。
 
 ## 迁移提示
 

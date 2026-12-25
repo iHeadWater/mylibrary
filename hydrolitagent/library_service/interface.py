@@ -82,7 +82,7 @@ OPERATIONS = {
     ),
     "get_job": ("查询进度、预览或重试申请。", ("job",), ()),
     "read_preview": (
-        "分页查看草稿。先读完整 Worker 文稿再预览归档。",
+        "分页查看归档预览或已授权的 Worker 草稿。先读完整文稿再预览归档。",
         ("job",),
         ("offset",),
     ),
@@ -91,7 +91,7 @@ OPERATIONS = {
 }
 CREATE = {"submit_job", "preview_change"}
 WORKER_TOOLS = {
-    "check_worker", "submit_job", "authorize_job", "read_preview", "read_image", "release_job",
+    "check_worker", "submit_job", "authorize_job", "read_image", "release_job",
 }
 
 

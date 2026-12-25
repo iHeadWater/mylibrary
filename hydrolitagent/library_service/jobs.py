@@ -4,10 +4,10 @@ import base64
 import secrets
 import time
 
-from hydrolitagent.archive import attachments
+from hydrolitagent.archive import attachments, query
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
-from hydrolitagent.library_service.actions import describe, fingerprint
+from hydrolitagent.library_service.actions import PREVIEW_PAGE, describe, fingerprint
 from hydrolitagent.literature.video_notes import online
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
@@ -301,16 +301,27 @@ def run(engine, caller, scope, tool, data, root):
     if tool == "read_preview":
         if data.keys() - {"job", "offset"}:
             raise Problem("INVALID_REQUEST")
+        if (
+            task.get("cancelled")
+            or task.get("released")
+            or ("result" in task and "writes" not in task)
+        ):
+            raise Problem("INVALID_REQUEST")
         if "route" in task:
+            route = query.redact(task["route"])
             offset = data.get("offset", 0)
-            if type(offset) != int or not 0 <= offset < len(task["route"]):
+            if type(offset) != int or not 0 <= offset < len(route):
                 raise Problem("INVALID_OFFSET")
-            page = task["route"][offset : offset + 5500]
+            page = route[offset : offset + PREVIEW_PAGE]
             return {
                 "job": key,
                 "markdown": page,
-                "next": offset + 5500 if offset + 5500 < len(task["route"]) else None,
+                "next": offset + PREVIEW_PAGE
+                if offset + PREVIEW_PAGE < len(route)
+                else None,
             }
+        if "remote" not in task or not task.get("granted"):
+            raise Problem("INVALID_REQUEST")
         client = worker_client.connection(engine.state, key, task)
         return worker_client.open_preview(key, task, client, data.get("offset", 0))
 
