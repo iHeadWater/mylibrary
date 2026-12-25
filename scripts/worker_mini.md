@@ -44,9 +44,11 @@ python3 scripts/worker_service.py stop
 - **只允许发布容器加入 Worker 网络并加载 `worker.json`**：共享服务宿主执行同机发布 `up --publish --worker` 时，只有 `publisher` 容器加入 `mylibrary-mini_access`，并只读挂载宿主私有 `~/.local/share/mylibrary-mini/client/worker.json` 到 `/publish/worker.json`。运维专用临时 `probe` 服务（tools profile / smoke/status）是例外，也通过该内网执行只读检查。
 - **普通 PC 与网关不接入 Worker 网络**：普通 PC 客户端和网关只连接共享 MCP 服务（`/mcp`），分别使用自己的 `clients/<id>/client.json` 与可信网关的 `gateway/<id>/gateway.json`。它们不加入 `mylibrary-mini_access`，不挂载 `worker.json`，不持有 Worker 令牌或 Worker 网络访问权；查询 API 容器也不加入 Worker 网络。
 - 不要把 Worker 加入客户端/网关网络；不要把 `worker.json` 放进通用客户端导出、共享 profile 目录、聊天、日志或仓库；不要把 Docker socket 授予任何容器或聊天机器人。
-- `worker.json` 必须是宿主私有普通文件（权限 `0600` 或 `0400`，归运行用户或 root 所有且仅该用户可读），内容只含 `origin` 和 `token`；不要输出文件内容或把令牌放进命令行参数、日志和聊天。证书有效期一年，到期前安排宿主与客户端同步换证。
+- 同机 Mini 的 `worker.json` 由 `worker_service.py` 生成，必须是宿主私有普通文件（权限 `0600` 或 `0400`，由运行服务的同一宿主用户持有且仅该用户可读；不要由 root 或其他用户持有，也不要把 root 所有的 `0600` 文件挂载给非 root 服务）。文件**含三个字段** `origin`、`token`、`ca_pem`：`origin` 固定为 `https://mylibrary-api:8765`，`ca_pem` 用于校验 Mini 服务端证书。
+- Mini 证书有效期一年。续期或轮换证书/令牌时，须同步更新服务端证书以及服务端/客户端 `worker.json` 中的 `origin`、`token`、`ca_pem`，两份 `worker.json` 必须一致；缺字段或不匹配会在启动或连接时报 `INVALID_SERVICE_CONFIG` / `INVALID_NODE_CONFIG`。不要输出文件内容或把令牌放进命令行参数、日志和聊天。
+- 只有连接外部 Linux 标准受信 TLS Worker 的 `--worker-client` 文件是**两个字段** `origin` 和 `token`（不含 `ca_pem`）；不要把同机 Mini 的三字段文件删掉 `ca_pem` 后当作远端配置，也不要把二字段文件用于 Mini。
 - 客户端通过通用 MCP 接口工作（见 `integrations/mcp/README.md` 和[通用 MCP 接入](../docs/user-guide/library-mcp.md)）：先只读检查，再申请任务、分别取得原片备份/计算/归档同意、看稿和提交。模型不能自行批准，也不能从工具参数指定路径、身份或凭据。
-- 连接另一台独立 Linux Worker 时不要复用本机 Mini 网络或 `worker.json`；见 `scripts/worker.md` 的 `--worker-client` 远端入口。
+- 连接另一台独立 Linux Worker 时不要复用本机 Mini 网络或三字段 `worker.json`；应按 `scripts/worker.md` 准备二字段 `--worker-client` 文件。
 - 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入可信网关；不要安装旧手机直连客户端或使用旧的私有会话入口。
 
 ## 故障检查

@@ -31,7 +31,7 @@
 - **权限分离**：归档权限（`archive.write`）与读取权限（`topics.read` / `notes.read`）是不同授权，需要读取时另行授予；`worker.execute` 也不授予归档。预览读取 `read_preview` 是任务依赖工具：归档写客户端可读取自己的长归档预览（无需启用 Worker），计算权限可读取自己的 Worker 草稿，两者不能互读；模型只能提交业务参数，**不能输入服务路径、主机路径或库位置**。
 - **客户端注册表**：服务端只保存 `token_sha256` 等摘要，不保存明文令牌。每个请求重新读取注册表并核对当前授权；禁用或轮换后旧凭据立即失效。
 - **查询与发布分离**：只读查询容器只读挂载元数据；发布容器独占可写库和日志；计算节点独占模型凭据和任务盘。Windows 本机查询服务仍只暴露四个只读主题工具。
-- **Worker 网络与远端入口**：同机 Mini 下只有共享服务的 `publisher` 容器加入 `mylibrary-mini_access` 并加载只读 `worker.json`（运维临时 `probe` 例外）；普通 PC 与网关只连接共享 MCP（`/mcp`），使用各自客户端/网关导出，不接入 Worker 网络或持有 Worker 凭据。独立 Linux Worker 可在共享服务宿主用 `up --publish --worker --worker-client "$WORKER_CLIENT"` 显式连接（私有 HTTPS 客户端文件、标准受信 TLS、`compose.library-worker-remote.yml` 的 `worker_remote` 出站网络，不回退 Mini）；详见 `scripts/worker_mini.md`、`scripts/worker.md` 与用户手册。
+- **Worker 网络与远端入口**：同机 Mini 下只有共享服务的 `publisher` 容器加入 `mylibrary-mini_access` 并加载只读三字段 `worker.json`（`origin`、`token`、`ca_pem`，由运行用户持有并仅该用户可读；运维临时 `probe` 例外）；普通 PC 与网关只连接共享 MCP（`/mcp`），使用各自客户端/网关导出，不接入 Worker 网络或持有 Worker 凭据。独立 Linux Worker 可在共享服务宿主用 `up --publish --worker --worker-client "$WORKER_CLIENT"` 显式连接（二字段私有 HTTPS 客户端文件 `origin`、`token`，由运行用户持有，标准受信 TLS、不含 `ca_pem`，`compose.library-worker-remote.yml` 的 `worker_remote` 出站网络，不回退 Mini）；详见 `scripts/worker_mini.md`、`scripts/worker.md` 与用户手册。
 - **接口分工**：
   - `/mcp`：统一的 HTTPS Streamable HTTP MCP 端点。
   - `/v1/files`：唯一的附件上传入口，流式接收字节，不接收主机路径。
