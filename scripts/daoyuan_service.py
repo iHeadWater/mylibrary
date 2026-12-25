@@ -199,6 +199,7 @@ def compose_env(home, *, smoke):
         MINI_UID=str(os.getuid()),
         MINI_GID=str(os.getgid()),
         MINI_OFFLINE=str(smoke).lower(),
+        MINI_HOST_CHECKED_VOLUME="0",
     )
     for name in ("DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"):
         if smoke:
@@ -278,6 +279,8 @@ def run(home, action, *, build):
     if not smoke:
         check_space(home)
         mount_disk(home)
+        if action == "up" and sys.platform == "darwin":
+            env["MINI_HOST_CHECKED_VOLUME"] = "1"
     env["MINI_VOLUME_ID"] = volume(home)
     try:
         compose(

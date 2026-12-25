@@ -1,5 +1,6 @@
 """Single-tenant task journal and private WSGI API. Run behind TLS only."""
 
+import errno
 import hashlib
 import hmac
 import json
@@ -8,6 +9,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import time
 from contextlib import closing, contextmanager
@@ -17,6 +19,43 @@ from hydrolitagent.daoyuan import contract as api
 from scripts.hermes_video_preflight import Problem
 
 from . import pipeline, reader
+
+HOST_VOLUME_QUOTA = 7800 * api.MIB
+
+
+def used_bytes(root):
+    try:
+        root_stat = os.lstat(root)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(root_stat.st_mode):
+        return 0
+    total = 0
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        try:
+            entries = os.scandir(folder)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+                elif stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+    return total
+
+
+def free_space(root, quota=HOST_VOLUME_QUOTA):
+    stat_free = shutil.disk_usage(root).free
+    if os.environ.get("MYLIBRARY_HOST_CHECKED_VOLUME") == "1":
+        return min(stat_free, max(0, quota - used_bytes(root)))
+    return stat_free
 
 
 class Service:
@@ -175,31 +214,40 @@ class Service:
             if row["status"] != "awaiting_upload" or length != spec["size"]:
                 raise Problem("UPLOAD_MISMATCH")
             self.require_media(spec)
-        if shutil.disk_usage(self.root).free < length + 512 * api.MIB:
+        if free_space(self.root) < length + 512 * api.MIB:
             raise Problem("NODE_LOW_SPACE")
-        with tempfile.TemporaryDirectory(dir=self.root / job) as tmp:
-            path = Path(tmp) / "input"
-            sha = hashlib.sha256()
-            with path.open("wb") as dest:
-                while length:
-                    block = stream.read(min(128 * 1024, length))
-                    if not block:
-                        raise Problem("UPLOAD_MISMATCH")
-                    sha.update(block)
-                    dest.write(block)
-                    length -= len(block)
-            if sha.hexdigest() != spec["sha256"]:
-                raise Problem("UPLOAD_MISMATCH")
-            with self.db() as db:
-                if self.get(db, job, scope)["status"] != "awaiting_upload":
+        try:
+            with tempfile.TemporaryDirectory(dir=self.root / job) as tmp:
+                path = Path(tmp) / "input"
+                sha = hashlib.sha256()
+                with path.open("wb") as dest:
+                    while length:
+                        block = stream.read(min(128 * 1024, length))
+                        if not block:
+                            raise Problem("UPLOAD_MISMATCH")
+                        sha.update(block)
+                        dest.write(block)
+                        length -= len(block)
+                if sha.hexdigest() != spec["sha256"]:
                     raise Problem("UPLOAD_MISMATCH")
-                self.require_media(spec)
-                os.replace(path, self.root / job / ("input" + spec["ext"]))
-                db.execute(
-                    "UPDATE jobs SET status='queued',updated=? WHERE job=?",
-                    (time.time(), job),
-                )
-                return self.report(self.get(db, job, scope))
+                with self.db() as db:
+                    if self.get(db, job, scope)["status"] != "awaiting_upload":
+                        raise Problem("UPLOAD_MISMATCH")
+                    self.require_media(spec)
+                    db.execute(
+                        "UPDATE jobs SET status='queued',updated=? WHERE job=?",
+                        (time.time(), job),
+                    )
+                    os.replace(path, self.root / job / ("input" + spec["ext"]))
+                    return self.report(self.get(db, job, scope))
+        except sqlite3.OperationalError as exc:
+            if "disk is full" in str(exc).lower():
+                raise Problem("NODE_LOW_SPACE") from None
+            raise
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise Problem("NODE_LOW_SPACE") from None
+            raise
 
     def asset(self, job, scope, index):
         info = self.call(job, scope, "manifest")
