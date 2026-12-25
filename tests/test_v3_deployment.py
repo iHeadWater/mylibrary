@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,10 +49,33 @@ def test_host_parser_accepts_explicit_remote_worker_client_without_starting_comp
         ["up", "--publish", "--worker", "--worker-client", "/private/worker.json"]
     )
     assert config.worker_client == Path("/private/worker.json")
-    with pytest.raises(SystemExit):
-        host._parser().parse_args(
-            ["up", "--publish", "--worker-client", "/private/worker.json"]
-        )
+
+
+def test_host_main_rejects_invalid_remote_worker_combinations_before_host_calls(
+    tmp_path, monkeypatch, capsys
+):
+    host = importlib.import_module("scripts.library_service")
+    absolute = str(tmp_path.resolve() / "worker.json")
+    cases = (
+        ["up", "--publish", "--worker-client", absolute],
+        ["up", "--worker", "--worker-client", absolute],
+        ["up", "--publish", "--worker", "--worker-client", "relative/worker.json"],
+        ["smoke", "--publish", "--worker", "--worker-client", absolute],
+    )
+    monkeypatch.setattr(
+        host, "run", lambda *args, **kwargs: pytest.fail("invalid args reached host.run")
+    )
+    monkeypatch.setattr(
+        host.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("invalid args reached Compose"),
+    )
+    for arguments in cases:
+        monkeypatch.setattr(sys, "argv", ["library_service", *arguments])
+        with pytest.raises(SystemExit) as stopped:
+            host.main()
+        assert stopped.value.code == 2
+        assert "worker-client" in capsys.readouterr().err
 
 
 def _require_worker_client_stack_keyword(host):
@@ -82,15 +106,33 @@ def test_stack_uses_remote_worker_overlay_and_passes_only_private_client_path(
     worker_client.chmod(0o600)
 
     result = host.stack(
-        home, "check", False, False, True, None, worker_client=worker_client
+        home, "up", False, False, True, None, worker_client=worker_client
     )
     assert result["total"] == 2
-    args, env = next((args, env) for args, env in calls if "run" in args)
-    assert any("compose.library-worker-remote.yml" in arg for arg in args)
+    up_args, up_env = next((args, env) for args, env in calls if "up" in args)
+    probe_args, env = next((args, env) for args, env in calls if "run" in args)
+    assert any("compose.library-worker-remote.yml" in arg for arg in up_args)
+    assert any("compose.library-worker-remote.yml" in arg for arg in probe_args)
     assert env["LIBRARY_WORKER_CLIENT"] == str(worker_client)
     assert "LIBRARY_WORKER_NETWORK" not in env
-    assert "a" * 64 not in str(args) + str(env)
-    assert "worker-mini" not in str(args)
+    assert "a" * 64 not in str(up_args) + str(up_env) + str(probe_args) + str(env)
+    assert "worker-mini" not in str(up_args) + str(probe_args)
+
+
+def test_check_rejects_remote_worker_client_before_compose(tmp_path, monkeypatch):
+    home = tmp_path.resolve() / "home"
+    host, calls = _fake_host_stack(
+        home, monkeypatch, {"ok": True, "api_version": 1, "total": 2}
+    )
+    worker_client = tmp_path.resolve() / "worker-client.json"
+    worker_client.write_text(
+        json.dumps({"origin": "https://worker.example.org:8765", "token": "a" * 64}),
+        encoding="utf-8",
+    )
+    worker_client.chmod(0o600)
+    with pytest.raises(Problem, match="INVALID_REQUEST"):
+        host.stack(home, "check", False, False, True, None, worker_client=worker_client)
+    assert calls == []
 
 
 @pytest.mark.parametrize("config", ["missing", "http"])
@@ -110,9 +152,9 @@ def test_stack_rejects_missing_or_non_https_remote_worker_client_before_compose(
             encoding="utf-8",
         )
         worker_client.chmod(0o600)
-    with pytest.raises(Problem):
+    with pytest.raises(Problem, match="INVALID_NODE_CONFIG"):
         host.stack(
-            home, "check", False, False, True, None, worker_client=worker_client
+            home, "up", False, False, True, None, worker_client=worker_client
         )
     assert calls == []
 
