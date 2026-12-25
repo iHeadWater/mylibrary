@@ -248,7 +248,6 @@ def require_stopped(home):
                 source = Path(source)
                 if source.is_relative_to(home) or home.is_relative_to(source):
                     raise Problem("DEPLOYMENT_RUNNING")
-    migration.check_worker_drained(home.parent / mini.PROJECT)
 
 
 @contextlib.contextmanager
@@ -278,18 +277,22 @@ def sample_worker(home, build):
         compose("down", "--timeout", "5")
 
 
-def run(home, action, *, pc=False, build=True, publish=False, worker=False, multi_client=False, subject=None):
-    if os.name != "posix" or migration.on_legacy_node():
+def _restricted_host():
+    return bool(os.environ.get("MYLIBRARY_DEDICATED_NODE")) or migration.on_legacy_node()
+
+
+def run(home, action, *, pc=False, build=True, publish=False, worker=False, multi_client=False):
+    if os.name != "posix" or _restricted_host():
         raise Problem("RUN_ON_DOCKER_HOST")
     with clients.deployment_lock(home):
         if action == "smoke" and worker:
             with sample_worker(home, build) as network:
-                return stack(home, action, pc, build, publish, network, multi_client, subject)
+                return stack(home, action, pc, build, publish, network, multi_client)
         network = _worker_service().PROJECT + "_access" if worker else None
-        return stack(home, action, pc, build, publish, network, multi_client, subject)
+        return stack(home, action, pc, build, publish, network, multi_client)
 
 
-def stack(home, action, pc, build, publish, worker, multi_client=False, subject=None):
+def stack(home, action, pc, build, publish, worker, multi_client=False):
     smoke = action == "smoke"
     project = PROJECT + ("-test-" + secrets.token_hex(5) if smoke else "")
     mini = _worker_service()
@@ -317,9 +320,8 @@ def stack(home, action, pc, build, publish, worker, multi_client=False, subject=
     if pc:
         overlay("pc")
     if smoke:
-        if not subject or cfg["vault"] != "sample":
+        if cfg["vault"] != "sample":
             raise Problem("INVALID_SMOKE_CONFIG")
-        env.update(LIBRARY_GATEWAY_SUBJECT=subject, MYLIBRARY_GATEWAY_SUBJECT=subject)
         overlay("smoke")
     if publish:
         prepare_publisher(home, cfg)
@@ -353,13 +355,18 @@ def stack(home, action, pc, build, publish, worker, multi_client=False, subject=
             compose("up", "--wait", "--wait-timeout", "90", "--no-build", "--pull", "never", "mylibrary")
         if smoke and publish:
             mutation = probe("gateway-a", "worker" if worker else "publish")
-            if mutation.get("status") != "saved":
+            if mutation.get("ok") is not True or mutation.get("status") != "saved":
                 raise Problem("PUBLISH_FAILED")
         result = probe("pc")
-        if result.get("ok") is not True:
+        if result.get("ok") is not True or result.get("api_version") != 1:
             raise Problem("CHECK_FAILED")
         if smoke:
-            if result != probe("gateway-a") or result != probe("gateway-b") or result.get("total", 0) < 2:
+            expected_total = 3 if publish else 2
+            if (
+                result.get("total") != expected_total
+                or result != probe("gateway-a")
+                or result != probe("gateway-b")
+            ):
                 raise Problem("CLIENT_MISMATCH")
             result["simulated_gateways"] = 2
             if multi_client:
@@ -417,7 +424,7 @@ def main():
     action = opt.action
     if getattr(opt, "worker", False) and not opt.publish:
         parser.error("--worker requires --publish")
-    if migration.on_legacy_node():
+    if _restricted_host():
         raise Problem("RUN_ON_DOCKER_HOST")
     if action == "client":
         return clients.manage(
@@ -446,14 +453,19 @@ def main():
         if not interface.valid_request_id(opt.request_id):
             raise Problem("INVALID_REQUEST")
         with clients.deployment_lock(HOME):
-            preflight(HOME)
+            server_cfg = preflight(HOME)
+            if not clients.present(HOME / "journal"):
+                raise Problem("PUBLISH_DISABLED")
+            prepare_publisher(HOME, server_cfg)
             try:
                 from hydrolitagent.library_service import transfer
             except ImportError:
                 raise Problem("DEPLOYMENT_SUPPORT_UNAVAILABLE") from None
+            cfg, context = transfer.credentials(HOME / "clients/desktop/client.json")
+            caller = settings.load_registry(HOME / "server").authenticate(cfg["token"], ())
+            auth.require_permissions(caller, auth.ARCHIVE_WRITE)
             return transfer.transfer(
-                *transfer.credentials(HOME / "clients/desktop/client.json"),
-                opt.file.absolute(), request_id=opt.request_id,
+                cfg, context, opt.file.absolute(), request_id=opt.request_id,
             )
     if action == "smoke":
         with tempfile.TemporaryDirectory(prefix="mylibrary-read-") as directory:
@@ -472,7 +484,7 @@ def main():
             clients.manage(home, "add", client="gateway-b", kind="gateway", subject=subject)
             return run(
                 home, action, build=not opt.no_build, publish=opt.publish,
-                worker=opt.worker, multi_client=opt.multi_client, subject=subject,
+                worker=opt.worker, multi_client=opt.multi_client,
             )
     return run(
         HOME, action, pc=getattr(opt, "pc", False), build=not getattr(opt, "no_build", False),

@@ -160,7 +160,7 @@ def server_certificate(directory):
     settings.read_private(key, maximum=64 * 1024, code="INVALID_TLS_CONFIG")
     try:
         pem = settings.read_private(cert, maximum=64 * 1024, code="INVALID_TLS_CONFIG")
-        pem = pem.decode("ascii").replace("\r\n", "\n")
+        pem = pem.decode("ascii")
         if (
             pem.count("-----BEGIN CERTIFICATE-----") != 1
             or not pem.strip().startswith("-----BEGIN CERTIFICATE-----")
@@ -203,12 +203,13 @@ def _bindings(home):
     return config, records, server_certificate(server)
 
 
-def _check_client(data, vault, pem, expected):
+def check_client(data, vault, pem, expected):
     if (
         not isinstance(data, dict)
         or data.keys() != {"vault", "token", "ca_pem"}
         or data["vault"] != vault
-        or data["ca_pem"] != pem
+        or not isinstance(data["ca_pem"], str)
+        or data["ca_pem"].replace("\r\n", "\n") != pem.replace("\r\n", "\n")
         or not is_hex(data["token"], 64)
         or not compare_digest(digest(data["token"]), expected)
     ):
@@ -231,7 +232,7 @@ def validate_layout(home):
             exact_folder(parent / name, {file})
             data = settings.read_json(parent / name / file, code="CLIENT_MISMATCH")
             if kind == "clients":
-                _check_client(data, config["vault"], pem, entry["token_sha256"])
+                check_client(data, config["vault"], pem, entry["token_sha256"])
             elif (
                 not isinstance(data, dict)
                 or data.keys() != {"gateway_token", "subject_id"}

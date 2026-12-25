@@ -1,6 +1,6 @@
 # Mac mini 任务盘与隔离 Worker 部署
 
-适合运行多客户端宿主的 Mac mini。MyLibrary 使用独立 Linux 容器：查询/发布服务通过受信内网接收任务，Worker 串行执行视频与快读卡程序。模型凭据只给 Worker；客户端、查询服务和 API 容器都不运行视频处理进程。宿主入口为 `scripts/worker_service.py`，Compose 文件为 `docker/compose.worker-mini.yml`、`docker/compose.worker.yml` 与 `docker/Dockerfile.worker`；实际子命令以当前检出的 `python3 scripts/worker_service.py --help` 为准。通用接入和迁移见 `integrations/mcp/README.md` 与[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md#worker-deployment)。真实宿主与受信网关接入尚未完成，不要把示例或模拟网关当作已上线服务。
+适合运行多客户端宿主的 Mac mini。MyLibrary 使用独立 Linux 容器：查询/发布服务通过受信内网接收任务，Worker 串行执行视频与快读卡程序。模型凭据只给 Worker；客户端、查询服务和 API 容器都不运行视频处理进程。宿主入口为 `scripts/worker_service.py`（子命令 `smoke`、`up`、`status`、`stop`，可用只读 `--help` 查看参数），Compose 文件为 `docker/compose.worker-mini.yml`、`docker/compose.worker.yml` 与 `docker/Dockerfile.worker`。通用接入和迁移见 `integrations/mcp/README.md` 与[共享归档、Worker 与迁移切换](../docs/user-guide/library-archive.md#worker-deployment)。真实宿主与受信网关接入尚未完成，不要把示例或模拟网关当作已上线服务。
 
 ## 先验证能否启动
 

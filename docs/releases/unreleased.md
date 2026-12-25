@@ -1,6 +1,6 @@
 # 未发布候选变更
 
-**状态**：未打 tag、未发布、未上线。本页只记录当前切换候选的破坏性变更与迁移须知；实际发布以 GitHub Release 与 `hatch-vcs` 标签为准。
+**状态**：未打 tag、未发布、未上线。本页只记录当前实现的破坏性变更与迁移须知；实际发布以 GitHub Release 与 `hatch-vcs` 标签为准。
 
 这次切换把共享服务收敛为**通用 MCP 接入**：一个实例绑定一个库，多个客户端按权限读取，写入与计算由独立发布服务和 Worker 显式启用，批准只来自主人本地终端或可信网关的独立确认事件。
 
@@ -21,7 +21,7 @@
 - `preview_change` 支持 `web_note`（与链接、附件、计算来源互斥，最多 1 MiB）；读取笔记新增 `read_web_note`、`read_video_note`、`list_recent_videos`。
 - 默认初始只读；发布与 Worker 显式启用。原片备份、计算与最终归档分别独立批准，一小时有效，批准消息不能跨任务/阶段重用；晚批准不延长已过期预览。
 - 提供 `migrate [--dry-run]` 与 `rollback [--dry-run]`：仅离线迁移，先检查旧服务已停并排空旧任务/备份，保留原桌面令牌与 TLS，旧手机凭据作废，旧回执/批准只归档不重放；遇未完成发布、活跃计算、未知/损坏记录或绑定不符阻止切换，不自动删日志或替用户放弃任务。重复迁移不覆盖备份，回退不覆盖知识库、不并行运行两个发布端。
-- 本机 Windows 只读服务保持四个主题只读工具；Docker 宿主机入口使用中性 `scripts/worker_service.py`、`compose.worker-mini.yml` / `compose.worker.yml` / `Dockerfile.worker` 等隔离 Worker 部署。脚本与 Compose 命令以当前检出的 `--help` 为准。
+- 本机 Windows 只读服务保持四个主题只读工具；Docker 宿主机入口使用 `scripts/worker_service.py`、`compose.worker-mini.yml` / `compose.worker.yml` / `Dockerfile.worker` 等隔离 Worker 部署，宿主生命周期由 `scripts/library_service.py` 管理。
 
 ## 迁移提示
 

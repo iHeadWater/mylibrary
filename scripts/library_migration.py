@@ -27,7 +27,7 @@ _ACTIONS = {"preserve_file", "authorize_job", "commit_change"}
 
 def on_legacy_node():
     return any(name.startswith("HERMES_") for name in os.environ) or Path(
-        "/opt/data/profiles/daoyuan"
+        "/opt/data/profiles"
     ).exists()
 
 
@@ -67,8 +67,7 @@ def _v1_layout(root, home):
     pem = clients.server_certificate(server)
     for folder, key in (("pc", "pc_token"), ("daoyuan", "phone_token")):
         data = settings.read_json(root / folder / "client.json", code="CLIENT_MISMATCH")
-        if data != clients.client_doc(binding["vault"], legacy[key], pem):
-            raise Problem("CLIENT_MISMATCH")
+        clients.check_client(data, binding["vault"], pem, clients.digest(legacy[key]))
     for name in _V1_GATEWAY - {"client.json"}:
         settings.private(root / "daoyuan" / name)
     _validate_sample(home, binding)
@@ -405,6 +404,7 @@ def switch(home, *, dry_run, action):
     """Perform the offline filesystem operation while the caller holds the host lock."""
     if clients.present(home / clients.CLIENT_CHANGE):
         raise Problem("CLIENT_RECOVERY_REQUIRED")
+    check_worker_drained(home.parent / "mylibrary-mini")
     archive = home / "archive"
     if clients.present(archive):
         settings.private(archive, directory=True)
