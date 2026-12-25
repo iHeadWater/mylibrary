@@ -212,9 +212,8 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 | `skills/` | 12 个技能：9 个工具链技能 + `literature-cards` + 两个水利科研技能 |
 | `docs/` | 文档站源码（mkdocs） |
 | `scripts/`、`configs/`、`docker/` | 入口脚本、提示词与路径配置、MCP Server 镜像 |
-| `tests/` | pytest 测试（原平台测试已并入这一套） |
+| `tests/` | pytest 测试 |
 | `证据卡/`、`主题/`、`运行记录/`、`文献链接/` | 科研产物（**路径可配**，默认在此，不入 Git） |
-| `_legacy/` | 专利/项目 Excel 统计（论文部分已迁至 `hydrolitagent/scholars/`） |
 
 ## 知识图谱
 
