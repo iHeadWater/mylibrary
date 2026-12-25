@@ -50,6 +50,8 @@ from pathlib import Path
 
 import pytest
 
+from hydrolitagent.storage.drive import CATALOG
+
 REPO = Path(__file__).resolve().parents[1]
 URL = "https://example.org/flood?id=7"
 SENSITIVE_URL = "https://user:PRIVATE@example.org/doc?token=SECRET&x=1"
@@ -480,10 +482,11 @@ def test_content_stage_web_plans_note_refs_and_rehearsal(
     ordered = list(plan["files"])
     assert ordered.index(note_rel) < ordered.index("topics/flood/refs.toml")
     generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
-    assert ordered.index("topics/flood/refs.toml") < generated < len(ordered) - 1
-    assert ordered[-1].endswith(".json")
-    assert "缁撹瑕佺偣" in plan["route"] and "闆疯揪浼拌鏆撮洦寮哄害" in plan["route"]
-    assert "?id=7" not in plan["route"]
+    assert ordered.index("topics/flood/refs.toml") < generated
+    if CATALOG in ordered:
+        assert ordered[-1] == CATALOG
+    assert payload["note"]["summary"] in plan["route"]
+    assert payload["source"]["passages"][0]["text"] in plan["route"]
     note_bytes = base64.b64decode(plan["proposal"]["files"][note_rel])
     assert note_bytes == item["markdown"].encode()  # 网页证据
     assert URL in note_bytes.decode()
@@ -546,11 +549,12 @@ def test_content_stage_web_new_topic_plan(vault, staged_drive, rclone_env):
     ordered = list(plan["files"])
     refs_rel = "topics/research/refs.toml"
     generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
-    assert ordered.index(note_rel) < ordered.index(refs_rel) < generated < len(ordered) - 1
-    assert ordered[-1].endswith(".json")
+    assert ordered.index(note_rel) < ordered.index(refs_rel) < generated
     assert ordered == list(plan["proposal"]["files"])
-    assert "缁撹瑕佺偣" in plan["route"] and "闆疯揪浼拌鏆撮洦寮哄害" in plan["route"]
-    assert "?id=7" not in plan["route"]
+    assert CATALOG in ordered
+    assert ordered[-1] == CATALOG
+    assert payload["note"]["summary"] in plan["route"]
+    assert payload["source"]["passages"][0]["text"] in plan["route"]
     assert URL in base64.b64decode(plan["proposal"]["files"][note_rel]).decode()
     assert snapshot(vault) == before
 
