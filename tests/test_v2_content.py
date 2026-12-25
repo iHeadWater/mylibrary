@@ -479,6 +479,7 @@ def test_content_stage_web_plans_note_refs_and_rehearsal(
     assert note_rel in plan["files"]  # 来源 ID 位置
     assert "topics/flood/refs.toml" in plan["files"]
     assert list(plan["files"]) == list(plan["proposal"]["files"])
+    assert "?id=7" not in plan["route"]
     ordered = list(plan["files"])
     assert ordered.index(note_rel) < ordered.index("topics/flood/refs.toml")
     generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
@@ -546,6 +547,7 @@ def test_content_stage_web_new_topic_plan(vault, staged_drive, rclone_env):
     note_rel = "sources/web/" + item["source_id"] + ".md"
     assert note_rel in plan["files"]
     assert any(p.startswith("topics/research/") for p in plan["files"])
+    assert "?id=7" not in plan["route"]
     ordered = list(plan["files"])
     refs_rel = "topics/research/refs.toml"
     generated = next(i for i, path in enumerate(ordered) if path.startswith("topics/_generated/"))
