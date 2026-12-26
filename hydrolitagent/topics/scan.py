@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from hydrolitagent.literature.video_notes.links import read_link
+
 from .config import MATERIALS_DIRNAME, Ref, TopicsError, is_redirected, resolve_in_vault
 
 BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
@@ -31,6 +33,7 @@ class VideoNote:
     keys: tuple[str, ...]
     path: Path
     themes: tuple[str, ...] = ()
+    player_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +197,7 @@ def scan_videos(root: Path) -> tuple[VideoNote, ...]:
                 keys=_keys_for(stem, frontmatter),
                 path=path,
                 themes=_themes(frontmatter),
+                player_url=read_link(text),
             )
         )
     return tuple(videos)

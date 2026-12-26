@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from hydrolitagent.literature.video_notes.links import markdown as player_link
+
 from .config import INDEX_FILENAME, Ref, TopicMapping
 from .scan import Material, ResolvedFileRef, VideoNote
 
@@ -181,6 +183,8 @@ def render_topic(
     if assigned:
         for item in assigned:
             detail: list[str] = []
+            if item.video.player_url:
+                detail.append(player_link(item.video.player_url))
             duration = human_duration(item.video.duration_s)
             if duration:
                 detail.append(f"时长 {duration}")

@@ -35,6 +35,7 @@ from . import (
     cloud,
     download,
     frames,
+    links,
     local,
     modes,
     online,
@@ -324,6 +325,40 @@ def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
     return path, True
 
 
+def _link_existing(vault, key, uri, *, write, log):
+    """Update the desktop shortcut without importing a different edition."""
+    from hydrolitagent.topics.publish import atomic_write_text
+    from hydrolitagent.topics.scan import parse_frontmatter, video_paths
+
+    if not uri:
+        print("缺少可用的交互式 note.html", file=sys.stderr)
+        return 2
+    matches = []
+    for path in video_paths(vault, key):
+        original = path.read_bytes().decode("utf-8")
+        if parse_frontmatter(original.removeprefix("\ufeff")).get("source_id") == f"video:{key}":
+            matches.append((path, original))
+    if len(matches) != 1:
+        print("请先核对库内视频笔记，必须恰有一份来源 ID 匹配的笔记", file=sys.stderr)
+        return 2
+    path, original = matches[0]
+    if path.resolve().parent != (vault / "sources/videos").resolve() or path.is_symlink():
+        print("请核对视频笔记路径", file=sys.stderr)
+        return 2
+    updated = links.attach(original, uri)
+    if updated == original:
+        log("交互式视频笔记入口已存在")
+    elif not write:
+        print(f"预演：仅在 {path} 顶部添加或更新本机播放入口，保留正文和配图")
+    elif path.read_bytes() != original.encode("utf-8"):
+        print("原笔记已有新编辑，请重新预演", file=sys.stderr)
+        return 2
+    else:
+        atomic_write_text(path, updated)
+        log(f"已更新 {path} 的本机播放入口")
+    return 0
+
+
 def cmd_import(args) -> int:
     log = make_log(args.quiet)
     work = Path(args.work_dir).expanduser() if args.work_dir else None
@@ -363,10 +398,15 @@ def cmd_import(args) -> int:
     dest_note = vault / VAULT_SOURCES / f"{name}.md"
     media = vault / VAULT_MEDIA / name
     images = sorted((work / "images").glob("*.jpg"))
+    uri = None if getattr(args, "no_html_link", False) else links.player_uri(work)
+    if getattr(args, "link_only", False):
+        return _link_existing(vault, meta["id"], uri, write=args.into_vault, log=log)
 
     if not args.into_vault:
         print(f"预演：会写入 {dest_note}")
         print(f"        和 {len(images)} 张图 → {media}/")
+        if uri:
+            print("        正文顶部加入本机 HTML 文件链接，保留原工作目录以供回看。")
         print("        追加 log.md。确认无误后加 --into-vault 真正执行。")
         return 0
     if online.YOUTUBE.fullmatch(meta.get("id") or ""):
@@ -380,6 +420,8 @@ def cmd_import(args) -> int:
         return 2
 
     text = assemble.to_vault_links(note_text(work), name)
+    if uri:
+        text = links.attach(text, uri)
     dest_note.parent.mkdir(parents=True, exist_ok=True)
     media.mkdir(parents=True, exist_ok=True)
     dest_note.write_text(text, encoding="utf-8")
@@ -515,6 +557,9 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--force", action="store_true", help="覆盖 vault 里已有的同名笔记")
     imp.add_argument("--quiet", action="store_true")
     imp.add_argument("--mode", choices=modes.NAMES, help="只导入指定模式的草稿")
+    link = imp.add_mutually_exclusive_group()
+    link.add_argument("--link-only", action="store_true", help="只为已有同源笔记添加或更新本机 HTML 入口")
+    link.add_argument("--no-html-link", action="store_true", help="导入时不写入本机 HTML 文件链接")
     imp.set_defaults(func=cmd_import)
 
     migrate = sub.add_parser(

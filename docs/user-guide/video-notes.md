@@ -118,6 +118,22 @@ DASHSCOPE_API_KEY=sk-...
 
 多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
 
+### 从 Obsidian 打开播放器
+
+本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，请保留原来的 HTML、图片和视频目录。跨设备访问可继续使用原片链接。
+
+如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
+
+```sh
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only --into-vault
+uv run hydrolitagent topics build --topic <主题标识>
+```
+
+该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。文件链接含本机目录名，会随 Markdown 一同同步。在共享库中导入时可用 `--no-html-link` 省略它。独立 Worker 不会把其临时工作目录写进笔记。
+
+### 导入整份笔记
+
 ```bash
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
 ```

@@ -112,6 +112,8 @@ def redact(value):
     if isinstance(value, _RedactedText):
         return str(value)
     if isinstance(value, str):
+        # Desktop-only playback links can contain private account and folder names.
+        value = re.sub(r'file:///[^\s<>"]+', "[本机文件]", value, flags=re.I)
         # Adjacent Markdown links often have no whitespace between them.
         return re.sub(
             r'https?://(?:(?!https?://|\)[、，,]*\[)[^\s<>"])+',
