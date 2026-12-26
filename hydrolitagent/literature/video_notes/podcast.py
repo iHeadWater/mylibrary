@@ -13,6 +13,9 @@ from .client import data_uri
 from .modes import Draft, save as _save
 
 FRAME_STEP = 30
+LONG_CHARS = 8000
+WINDOW_BLOCKS = 16
+WINDOW_CHARS = 6000
 SKIP_DESCRIPTIONS = (*frames.LOGO_WORDS, "logo", "纯字幕", "黑屏")
 PORTRAIT = ("人", "嘉宾", "主持", "男", "女", "讲者", "访谈", "对谈", "交谈", "发言", "特写")
 
@@ -29,7 +32,28 @@ def _chapter_titles(blocks, chapters):
     return titles
 
 
-def _parse(raw, n):
+def _anchor(section, row, source):
+    """就地验证本节引文。标题本身是原文短语时不必为缺少冗余字段重新请求。"""
+    title = section["title"]
+    quote = row.get("evidence") or title
+    if not isinstance(quote, str):
+        return False
+    phrase = "".join(quote.split())
+    original = " ".join(b["text"] for b in source[section["from"] - 1 : section["to"]])
+    text = "".join(original.split())
+    if len(phrase) < 2 or phrase not in text:
+        return False
+    section["evidence"] = quote.strip()
+    # 已有可信原文时直接修复完全脱节的标题或外来的数字，不重复计费。
+    numbers = r"\d+(?:\.\d+)?"
+    extra = set(re.findall(numbers, title)) - set(re.findall(numbers, original))
+    shared = any(pair in phrase for pair in re.findall(r"(?=(\w{2}))", title))
+    if not title or extra or (not shared and "".join(title.split()) not in text):
+        section["title"] = " ".join(quote.split())[: outline.MAX_TITLE]
+    return True
+
+
+def _parse(raw, n, *, source=None):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -41,14 +65,112 @@ def _parse(raw, n):
     ):
         return []
     sections = outline.tidy_sections(rows, n)
-    return sections if len(sections) == len(rows) and outline.covers_all(sections, n) else []
+    if len(sections) != len(rows) or not outline.covers_all(sections, n):
+        return []
+    if source is not None:
+        for s, row in zip(sections, rows, strict=True):
+            if s["from"] != row["from"] or not _anchor(s, row, source):
+                return []
+    return sections
 
 
-def plan(client, blocks: list[dict], meta: dict, *, log=print) -> list[dict]:
+def _windows(blocks, chapters):
+    """作者章节取最近的块起点。章内均衡分窗，返回零基、右端不含的区间。"""
+    starts = [b["start"] for b in blocks]
+    offsets = {0, len(blocks)}
+    for chapter in chapters:
+        t = chapter["start"]
+        if starts[0] < t < blocks[-1]["end"]:
+            i = bisect_left(starts, t)
+            if i == len(starts) or t - starts[i - 1] < starts[i] - t:
+                i -= 1
+            offsets.add(i)
+    boundaries = sorted(offsets)
+    for first, stop in zip(boundaries, boundaries[1:]):
+        while first < stop:
+            remaining = stop - first
+            size = ceil(remaining / ceil(remaining / WINDOW_BLOCKS))
+            end = first + 1
+            chars = len(blocks[first]["text"])
+            while end < first + size:
+                chars += len(blocks[end]["text"])
+                if chars > WINDOW_CHARS:
+                    break
+                end += 1
+            yield first, end
+            first = end
+
+
+def _local_sections(blocks):
+    """窗口内原文兜底，四块左右一组，不沿用未通过验证的标题。"""
+    n = len(blocks)
+    count = ceil(n / 4)
+    sections = []
+    for i in range(count):
+        a, b = i * n // count, (i + 1) * n // count
+        text = "".join(block["text"] for block in blocks[a:b]).strip()
+        title = re.split(r"(?<=[。！？])", text, maxsplit=1)[0][: outline.MAX_TITLE]
+        sections.append({"from": a + 1, "to": b, "title": title, "evidence": title})
+    return sections
+
+
+def _plan_window(client, blocks, log):
+    n = len(blocks)
+    if n == 1:
+        return _local_sections(blocks)
+    prompt = f"""只依据以下访谈窗口内的真实原文划分独立话题。编号从 1 重新开始。
+优先在话题发生变化时切分，同一问题的问答和追问保持完整。每节以 2 到 5 块为宜，
+不要机械等分。标题须准确概括本节证据，保留原文专名、数值，不得引用其他窗口。
+每节的 evidence 必须从该节 from 到 to 内逐字摘录能支持标题的短语（建议 6 到 24 字）。
+标题应沿用证据中至少一个连续两字以上的关键词，不能出现本节未提及的数值。
+
+{proofread.render(blocks)}
+
+只输出 JSON 对象 {{"sections":[{{"title":"中文小标题","from":1,"to":3,"evidence":"原文短语"}}]}}。
+用局部整数段号按原顺序连续覆盖 1 到 {n}，不得跳段、倒序或重叠。"""
+    for attempt in (1, 2):
+        raw = client.ask(prompt, max_tokens=4096, temperature=0.2, json_mode=True)
+        sections = _parse(raw, n, source=blocks)
+        if sections:
+            return sections
+        log(f"  第 {attempt} 次访谈窗口规划的段号或证据无效")
+        prompt += "\n请重新核对局部段号和标题，每条 evidence 都要能在本节原文中直接找到。"
+    log("  改用窗口内原文标题")
+    return _local_sections(blocks)
+
+
+def _plan_long(client, blocks, chapters, work, log):
+    sections = []
+    for start, end in _windows(blocks, chapters):
+        chunk = blocks[start:end]
+        path = work / f"outline.window.{start + 1}-{end}.json" if work else None
+        local = []
+        if path and path.exists():
+            local = _parse(path.read_text(encoding="utf-8"), len(chunk), source=chunk)
+        if not local:
+            log(f"  访谈规划第 {start + 1}–{end} 块")
+            local = _plan_window(client, chunk, log)
+            if not outline.covers_all(local, len(chunk)):
+                raise ValueError("访谈窗口未完整覆盖")
+            if path:
+                _save(path, {"sections": local})
+        sections.extend(
+            {"from": start + s["from"], "to": start + s["to"], "title": s["title"]} for s in local
+        )
+    if not outline.covers_all(sections, len(blocks)) or not all(s["title"] for s in sections):
+        raise ValueError("访谈窗口拼接后大纲不完整")
+    return sections
+
+
+def plan(
+    client, blocks: list[dict], meta: dict, *, work: Path | None = None, log=print
+) -> list[dict]:
     n = len(blocks)
     if not n:
         raise ValueError("访谈没有可整理的文本块")
     chapters = meta.get("chapters") or []
+    if sum(len(b["text"]) for b in blocks) > LONG_CHARS:
+        return _plan_long(client, blocks, chapters, work, log)
     titles = _chapter_titles(blocks, chapters)
     hints = "\n".join(f"{fmt(c['start'])} {c['title']}" for c in chapters if c.get("title"))
     prompt = f"""请通读长访谈《{meta['title']}》的完整校对稿，按独立话题细分。
@@ -271,7 +393,7 @@ def generate(
         if not sections or not all(s["title"] for s in sections):
             raise ValueError("访谈大纲断点无效")
     else:
-        sections = plan(client, blocks, meta, log=log)
+        sections = plan(client, blocks, meta, work=work, log=log)
         _save(path, {"sections": sections})
     log(f"[4] 访谈共 {len(sections)} 个话题")
     log("[5] 逐节整理访谈正文和全文")

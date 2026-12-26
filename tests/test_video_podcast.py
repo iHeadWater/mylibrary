@@ -143,6 +143,167 @@ def read(work, name):
     return json.loads((work / f"{name}.json").read_text(encoding="utf-8"))
 
 
+def long_blocks(count=221, width=320):
+    blocks = blocks_for(count, count * 60)
+    for i, block in enumerate(blocks, 1):
+        prefix = f"观测站【{i:03}】的读数如何变化？"
+        block["text"] = prefix + "雨" * (width - len(prefix))
+    return blocks
+
+
+class WindowInterview(Interview):
+    """The former whole-transcript prompt gets a perfectly contiguous but drifting plan."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.interrupt = None
+
+    def ask(self, prompt, *, max_tokens, temperature, json_mode=False):
+        if not json_mode:
+            return super().ask(prompt, max_tokens=max_tokens, temperature=temperature)
+        assert max_tokens == 4096
+        self.outlines.append(prompt)
+        rows = re.findall(r"^\[(\d+)\].*?｜观测站【(\d+)】", prompt, re.M)
+        assert [int(n) for n, _ in rows] == list(range(1, len(rows) + 1))
+        ids = [int(i) for _, i in rows]
+        self.calls.append(ids)
+        if len(self.calls) == self.interrupt:
+            raise RuntimeError("规划中断")
+        step = 2 if len(ids) > 18 else 4
+        result = []
+        for i in range(0, len(ids), step):
+            observed = ids[i % 110] if len(ids) > 18 else ids[i]
+            phrase = f"观测站【{observed:03}】"
+            result.append({**section(i + 1, min(i + step, len(ids)), phrase), "evidence": phrase})
+        return json.dumps({"sections": result})
+
+
+def test_long_plan_cannot_drift_into_earlier_topics_with_valid_ranges():
+    blocks = long_blocks()
+    chapters = [
+        {"start": 60 * 97 + 1, "title": "作者后章"},
+        {"start": 0, "title": "作者前章"},
+        {"start": 60 * 97 - 1, "title": "重合章节"},
+    ]
+    client = WindowInterview()
+    result = podcast.plan(client, blocks, {"title": "访谈", "chapters": chapters})
+    assert outline.covers_all(result, len(blocks))
+    assert all(s["title"] in blocks[s["from"] - 1]["text"] for s in result)
+    assert all(set(s) == {"from", "to", "title"} for s in result)
+    assert [i for ids in client.calls for i in ids] == list(range(1, 222))
+    assert all(1 <= len(ids) <= 18 and not (ids[0] <= 97 < ids[-1]) for ids in client.calls)
+    assert 98 in [s["from"] for s in result]
+    for prompt, ids in zip(client.outlines, client.calls, strict=True):
+        assert all(word in prompt for word in ["话题", "evidence", "原文", "标题", "2", "5"])
+        assert [int(i) for i in re.findall(r"观测站【(\d+)】", prompt)] == ids
+
+
+def test_window_character_limit_and_short_input_boundary():
+    short = long_blocks(8, 1000)
+    client = Interview([section(1, 8, "完整对话")])
+    assert podcast.plan(client, short, {"title": "对话"}) == [section(1, 8, "完整对话")]
+    blocks = long_blocks(24, 1000)
+    windows = WindowInterview()
+    podcast.plan(windows, blocks, {"title": "访谈"})
+    assert [i for ids in windows.calls for i in ids] == list(range(1, 25))
+    assert all(len(ids) * 1000 <= 6000 for ids in windows.calls)
+
+
+def test_window_rejects_another_sections_evidence_and_falls_back_locally():
+    blocks = long_blocks(12, 800)
+    chapters = [{"start": 360, "title": "后章"}]
+
+    def anchored(a, b, i):
+        phrase = f"观测站【{i:03}】"
+        return {**section(a, b, phrase), "evidence": phrase}
+
+    swapped = [anchored(1, 3, 5), anchored(4, 6, 1)]
+    corrected = [anchored(1, 3, 1), anchored(4, 6, 4)]
+    client = Interview(swapped, corrected, corrected, corrected)
+    result = podcast.plan(client, blocks, {"title": "访谈", "chapters": chapters})
+    assert len(client.outlines) == 4
+    assert [s["title"] for s in result[:2]] == ["观测站【001】", "观测站【004】"]
+    assert outline.covers_all(result, 12)
+    assert all(s["title"] in blocks[s["from"] - 1]["text"] for s in result[2:])
+    assert result[2]["from"] == 7
+
+
+def test_verified_quote_can_repair_a_drifting_title_without_rebilling():
+    blocks = long_blocks(12, 800)
+    chapters = [{"start": 360, "title": "后章"}]
+    first = [section(1, 3, "观测站【001】"), section(4, 6, "观测站【004】")]
+    later = [
+        {**section(1, 3, "观测站【001】"), "evidence": "观测站【007】的读数如何变化"},
+        {**section(4, 6, "访谈中的其他故事"), "evidence": "观测站【010】的读数如何变化"},
+    ]
+    client = Interview(first, later)
+    result = podcast.plan(client, blocks, {"title": "访谈", "chapters": chapters})
+    assert [s["title"] for s in result] == [
+        "观测站【001】",
+        "观测站【004】",
+        later[0]["evidence"],
+        later[1]["evidence"],
+    ]
+    assert len(client.outlines) == 2
+
+
+def test_oversize_block_and_missing_title_do_not_trigger_extra_requests():
+    blocks = long_blocks(5, 600)
+    blocks[0]["text"] += "长回答。" * 1700
+    evidence = "观测站【002】的读数如何变化"
+    client = Interview([{**section(1, 4, ""), "evidence": evidence}])
+    result = podcast.plan(client, blocks, {"title": "访谈"})
+    assert result == [
+        section(1, 1, "观测站【001】的读数如何变化？"),
+        section(2, 5, evidence),
+    ]
+    assert len(client.outlines) == 1
+    assert "长回答" not in client.outlines[0]
+
+
+def test_reversed_local_ranges_must_be_corrected_before_joining(tmp_path):
+    blocks = long_blocks(12, 800)
+    chapters = [{"start": 360, "title": "后章"}]
+    first = [section(1, 3, "观测站【001】"), section(4, 6, "观测站【004】")]
+    second = [section(1, 3, "观测站【007】"), section(4, 6, "观测站【010】")]
+    client = Interview(first[::-1], first, second)
+    meta = {"title": "访谈", "chapters": chapters}
+    result = podcast.plan(client, blocks, meta, work=tmp_path)
+    assert len(client.outlines) == 3
+    assert [s["from"] for s in result] == [1, 4, 7, 10]
+    assert podcast.plan(Interview(), blocks, meta, work=tmp_path) == result
+    blocks[0]["text"] = blocks[0]["text"].replace("001", "999")
+    revised = Interview([section(1, 3, "观测站【999】"), first[1]])
+    result = podcast.plan(revised, blocks, meta, work=tmp_path)
+    assert len(revised.outlines) == 1
+    assert result[0]["title"] == "观测站【999】"
+
+
+def test_long_outline_resumes_after_interrupted_window(tmp_path, jpeg):
+    blocks = long_blocks(48)
+    meta = prepare(tmp_path, blocks, 48 * 60, jpeg)
+    client = WindowInterview()
+    client.interrupt = 2
+
+    def run():
+        return podcast.generate(tmp_path, tmp_path / "fake.mp4", meta, blocks, client)
+
+    with pytest.raises(RuntimeError, match="规划中断"):
+        run()
+    assert not (tmp_path / "outline.json").exists()
+    assert not list(tmp_path.glob("*.tmp"))
+    first, failed = client.calls
+    draft = run()
+    assert client.calls[2] == failed
+    assert client.calls.count(first) == 1
+    assert [i for ids in client.calls[:1] + client.calls[2:] for i in ids] == list(range(1, 49))
+    assert read(tmp_path, "outline") == {"sections": draft.sections}
+    before = len(client.calls)
+    assert run() == draft
+    assert len(client.calls) == before
+
+
 def test_writing_checkpoints_resume_each_stage(tmp_path):
     client = Interview()
     blocks = blocks_for(3, 180)
