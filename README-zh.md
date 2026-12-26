@@ -20,27 +20,27 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
 ## 为什么是 mylibrary
 
-- **从一篇论文到一套资产**：DOI、arXiv、标题、OpenReview、CNKI 或本地 PDF，进 Zotero，变成[证据卡](docs/user-guide/cards/index.md)、[主题](docs/user-guide/cards/unified-theme-pool.md)、[周报](docs/user-guide/literature.md)和[论文动画课](docs/user-guide/paper-video.md)。
-- **每个判断都有出处**：证据卡带逐字引文、页锚点和覆盖率校验；`PASS` 表示确定性规则通过，不是模型自评，也不替代科学判断。
-- **主题会持续生长**：多张卡聚成候选主题，保留版本、证据引用和定向精读；产物直接变成可阅读的 [Obsidian 阅读层](docs/user-guide/cards/reading-in-obsidian.md)。
-- **本地优先**：Zotero、Markdown、Obsidian；原始文献和卡片都在你手里，可读、可改、可迁移。
-- **agent 和 CLI 都能用**：打开仓库直接对编码助手说话，或运行命令、接入 [MCP 工具](docs/user-guide/mcp-tools.md)。
+- **从论文到作品**。用 DOI、arXiv 编号、标题、OpenReview 链接或本地 PDF [入库](docs/user-guide/paper-pipeline.md)，核对会议论文的作者、会议信息和 PDF，再写[周报](docs/user-guide/literature.md)或做[论文动画课](docs/user-guide/paper-video.md)。
+- **回到原文核对**。[证据卡](docs/user-guide/cards/index.md)保留逐字引文和页码。`PASS` 表示通过了引文、定位和覆盖率等规则，科学判断仍需人来做。
+- **跟踪一个研究问题**。多篇文献聚成[候选主题](docs/user-guide/cards/unified-theme-pool.md)，可以在 [Obsidian](docs/user-guide/cards/reading-in-obsidian.md) 里顺着证据读回原文，也能用[科研品味训练](docs/user-guide/research-taste.md)练习设计关键实验。
+- **把视频变成资料**。下载单集，或从视频生成[带图笔记](docs/user-guide/video-notes.md)，核对后再收入[主题素材库](docs/user-guide/topics.md)。
+- **从不同客户端查同一个库**。可以用编码助手、CLI 或 MCP。Windows 本机服务只读主题，共享服务可按需开放笔记、归档与计算。
 
 ## 快速开始
 
-需要 **Python 3.12–3.14** 和 [uv](https://docs.astral.sh/uv/)。读取 Zotero 里的 PDF 时需要 Zotero Desktop 正在运行；视频功能另需 Node.js 20+ 与 FFmpeg。
+需要 **Python 3.12–3.14** 和 [uv](https://docs.astral.sh/uv/)。先在仓库根目录检查产物路径，再打开一节内置练习。练习无需 Zotero、主题库或模型密钥。
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git
 cd mylibrary
 uv sync --locked
-cp .env.example .env
 uv run hydrolitagent paths --check
+uv run hydrolitagent taste start
 ```
 
-Zotero Web API、模型 API 和视频工具只在用到对应功能时配置。完整步骤见[安装与配置](docs/getting-started/installation.md)，最短路径见[5 分钟上手](docs/getting-started/quickstart.md)。
+看到 `view.question` 就可以开始作答。把仓库交给编码助手，告诉它「按 research-taste 带我练一题，先等我回答」。入库、制卡和视频处理的依赖按需配置，见[安装与配置](docs/getting-started/installation.md)和[5 分钟上手](docs/getting-started/quickstart.md)。
 
-也可以直接在你的编码助手里打开这个仓库，然后说：
+配好 Zotero 后，也可以直接说：
 
 > 「把 10.1038/s41586-024-07145-1 下载并加入 Zotero，然后根据全文做一张证据卡。」
 
@@ -48,10 +48,14 @@ Zotero Web API、模型 API 和视频工具只在用到对应功能时配置。�
 
 ## 文档
 
-- [使用指南](docs/user-guide/index.md) — 按“收论文 → 做证据 → 出内容”讲清楚每条工作流
-- [完整功能手册](docs/user-guide/features.md) — 16 个功能的步骤、产出与示例
-- [MCP Server 工具](docs/user-guide/mcp-tools.md) — 12 个工具的用途、参数与返回
-- [模块架构](docs/development/architecture.md) — 代码结构、数据流与边界
+- [使用指南](docs/user-guide/index.md) · [完整功能手册](docs/user-guide/features.md) — 按目标查看助手请求、命令、产物与截图
+- **研究资料** · [本地网页采集](docs/user-guide/mobile-capture.md) · [学者与机构统计](docs/user-guide/scholars/index.md) · [科研证据卡与人工主题综合](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow)
+- **内容生产** · [公众号周报与配图](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat) · [B 站投稿](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili) · [论文动画课](docs/user-guide/paper-video.md)
+- **连接助手** · [Zotero MCP](docs/user-guide/mcp-tools.md) · [独立视频服务](docs/user-guide/video-service.md) · [Windows 本机与共享主题查询](docs/user-guide/library-service.md)
+- **共享资料** · [通用 MCP 接入与权限](docs/user-guide/library-mcp.md) · [审批归档与迁移](docs/user-guide/library-archive.md)
+- **维护与实验** · [运行自查](docs/user-guide/cards/runtime-maintenance.md) · [知识图谱](https://iheadwater.github.io/mylibrary/user-guide/features/#graph) · [模块架构](docs/development/architecture.md)
+
+本页对应仓库源码。[未发布候选](docs/releases/unreleased.md)中的共享服务默认只读。写入与计算需要单独启用并由本人批准，手机端仍待宿主接入。
 
 ## 开发
 
@@ -65,6 +69,6 @@ uv run pytest
 
 ## 生态与许可证
 
-mylibrary 负责入库之后的文献与内容工作；入库之前的科研情报采集由 [dailyinfo](https://github.com/iHeadWater/dailyinfo) 提供。
+mylibrary 负责论文入库、阅读与内容生产。上游科研情报采集由 [dailyinfo](https://github.com/iHeadWater/dailyinfo) 提供。
 
 欢迎通过 issue 和 PR 参与。项目使用 [GNU Affero General Public License v3.0](LICENSE)。

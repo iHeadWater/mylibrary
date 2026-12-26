@@ -55,8 +55,8 @@ uv run hydrolitagent cards run finalize --theme --run-dir <运行目录> --json
 
 **自动刷新阅读层**：只有走到 `COMPLETED`（主题池已提交）时，`finalize --theme` 才会重建
 `HOME.md` / `cards/` / `reading/themes/`，避免每推进一步都全量扫一遍产物根；中间步骤
-（`NEXT_STEP_READY`）不生成阅读层。`themes-run` 一次跑完并落到 `CANDIDATES_REFINED`
-时也会刷新；`--dry-run` 与 `--migrate-only` 不刷新。结果 JSON 的 `reading_layer` 字段与
+（`NEXT_STEP_READY`）不生成阅读层。`themes-run` 成功返回 `CANDIDATES_REFINED` 或 `NO_CANDIDATES`
+时也会刷新，包括 `--migrate-only`。`--dry-run` 不刷新。结果 JSON 的 `reading_layer` 字段与
 单篇路径相同，失败只降级为 `ok:false`、不会让命令失败。加 `--no-index` 可跳过。
 
 细节：重复 `finalize` 同一份答案不会重复提交；重跑 `prepare` 会接着**当前未完成**的步骤；

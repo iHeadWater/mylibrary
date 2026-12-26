@@ -1,78 +1,54 @@
 # 前提与配置
 
-**先配好这一页，再去用任何一项能力。** 这里是全部**公共前提**的唯一出处 —— 各功能页只写「本页额外需要什么」，不再重复。
+先安装基础依赖。第一次使用可以先跑内置练习，再按任务准备 Zotero、模型或服务凭据。每项功能的操作和产物见[功能手册](../user-guide/features.md)。
 
-想先看仓库现在能做什么、每项功能的完整步骤和产物，见[功能手册](../user-guide/features.md)。
+## 一、安装基础依赖
 
-## 配好之后怎么用
-
-**打开本项目文件夹，用一个编码 agent 让它替你干活。**
-
-「本项目文件夹」就是你 `git clone` 下来的 `mylibrary` 目录。在**这个目录里**开一个编码 agent ——
-任选一个支持终端和本地文件的编码助手 —— 然后**说人话**：
-
-> **Windows 沙箱：** 某些编码助手的 Windows 沙箱可能给工作区目录打 Low 完整性标签，导致写不了仓库外的产物目录
-> （同步盘、GDrive）。配好后先跑 `uv run hydrolitagent paths --check`，
-> 详见[环境排障](troubleshooting.md)。
-
-> 「把 10.1038/s41586-024-07145-1 下载并入库」 · 「把《某某》这篇做成卡」 · 「看看能聚出哪些主题」
-
-**⚠️ 所有操作都要在 `mylibrary` 目录里做。** 命令与产物路径都以它为基准；在别处运行会找不到依赖。
-新开终端先回到这里：
+准备 Git、**Python 3.12–3.14** 和 [uv](https://docs.astral.sh/uv/)。在终端执行：
 
 ```bash
-cd /path/to/mylibrary
-```
-
-## 一、通用（每项能力都要）
-
-| 需要 | 说明 |
-|---|---|
-| **Git** | |
-| **Python 3.12–3.14** | `requires-python = ">=3.12,<3.15"` |
-| **uv** | [安装指引](https://docs.astral.sh/uv/) |
-| **Zotero 桌面版** | 至少运行过一次（生成本地数据库） |
-
-```bash
-git clone git@github.com:iHeadWater/mylibrary.git     # 或 https://github.com/iHeadWater/mylibrary.git
+git clone https://github.com/iHeadWater/mylibrary.git
 cd mylibrary
 uv sync --locked
+uv run hydrolitagent paths --check
+uv run hydrolitagent taste start
 ```
 
-> 本仓库只有**一个包 `hydrolitagent`**。入口是 `uv run hydrolitagent …`；
-> 文献卡与主题卡走子命令组 `uv run hydrolitagent cards …`。默认路径是 PDF→Markdown（Python + PyMuPDF），
-> macOS / Linux / Windows 行为一致，**不需要 Poppler**。
+`paths --check` 检查文献产物根是否可写。`taste start` 读取内置公开课，返回背景、题目和当轮状态。之后的命令都在仓库根目录运行。也可以用编码助手打开这个目录，按[5 分钟上手](quickstart.md)中的例子直接提问。
+
+> Windows 沙箱可能限制对同步盘等外部目录的写入。若 `paths --check` 失败，见[环境排障](troubleshooting.md)。
 
 ## 二、按能力看还要什么
 
 | 你要做的事 | 额外需要 | 凭据放哪 |
 |---|---|---|
-| **读 Zotero 库**（MCP 12 个工具） | Zotero **Web API key** | `.env`：`ZOTERO_API_KEY` · `ZOTERO_LIBRARY_ID` |
-| **下载 + 入 Zotero**（入库） | 上面那条 + **GDrive 论文目录** + Zotero 里对应的「**链接附件根目录**」设置 | `.env`：`GDRIVE_PAPERS_PATH` |
+| **查 Zotero 条目和批注** | [Zotero MCP](../user-guide/mcp-tools.md) 的 10 个 Web API 工具需读权限 | `.env` 中的 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID` |
+| **读本机索引全文和附件文件信息** | 另外 2 个工具需运行 Zotero Desktop 并允许其他应用通信 | 本机设置 `ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119` |
+| **下载 + 入 Zotero**（入库） | Zotero Web API 写权限、论文目录和 Zotero Desktop 中的链接附件根目录 | `.env`：`GDRIVE_PAPERS_PATH` |
 | **机构访问下载 PDF** | **Playwright 浏览器**（首机一次 `uv run playwright install chromium`）+ 任意有订阅的机构会话 | 见 [论文 PDF 下载](../user-guide/download-pdf.md) |
 | **文献卡与主题卡** | Zotero Desktop **正在运行**且**允许其他应用通信**；`direct` 执行者需要 **DeepSeek API key**（或其它 OpenAI 兼容 endpoint）。PDF 由 Python（PyMuPDF）先转换成 Markdown，**不需要 Poppler**；`cards run` 的 `in_session` 路径不需要任何 key | `.env`：`DEEPSEEK_API_KEY`（`direct`）；`in_session` 不需要 —— **都不进 Git** |
 | **深度处理**（精读 / 公众号） | 看产出而定：**智谱**（配图）、**微信公众号**（发布） | `.env`：`ZHIPUAI_API_KEY` · `WECHAT_APPID` + `WECHAT_APPSECRET` 等 |
 | **B 站投稿** | 安装 `ffmpeg` 和 `biliup` 并登录一次 B 站 | 见 [文献深度处理](../user-guide/literature.md) |
 | **论文动画课** | `uv sync --locked --extra paper-video`，另装 Node.js 20+（含 npm）和 FFmpeg（含 FFprobe），再按[论文动画课指南](../user-guide/paper-video.md)运行配置命令 | 默认 Edge 配音无需 API key |
-| **视频笔记** | `uv sync --locked --extra video-notes`，并安装 FFmpeg；可选配置 DashScope 云端 ASR/视觉，否则回退本地 | 见 [视频笔记](../user-guide/video-notes.md) |
+| **视频下载** | `uv sync --locked --extra video-notes`、FFmpeg 和 FFprobe。YouTube 还需 Node.js 22+ 或 Deno 2.3+ | [只下载媒体](../user-guide/video-notes.md#download)无需模型密钥 |
+| **本机视频笔记** | 视频下载依赖、DeepSeek，可选百炼转写与视觉。`--cloud off` 仍会用 DeepSeek | [视频笔记](../user-guide/video-notes.md#models) |
+| **独立视频服务** | 下载依赖，完整图文任务另需 DeepSeek 和百炼。可用 stdio 或 HTTP | [HTTP 私有客户端配置](../user-guide/video-service.md#http) |
 | **扫描件 OCR / 复杂版面** | `uv sync --locked --extra ocr --extra layout`（可选） | 见 [文献卡与主题卡](../user-guide/cards/index.md) |
 | **网页笔记与本地采集** | 本地 CLI `hydrolitagent capture` 保留；共享库可通过通用 MCP `web_note` 归档（未发布候选，真实网关接入尚未完成） | 本地采集不要求 Zotero、Drive 或模型密钥；共享服务凭据由宿主私有提供 |
 | **共享主题/归档 MCP 服务** | 可选：Windows 本机只读服务或 Linux/Docker 只读+显式发布容器；独立 Worker 可选 | 见 [共享主题查询与通用 MCP 接入](../user-guide/library-service.md) · [共享归档与迁移](../user-guide/library-archive.md) |
-| **只做离线校验** | **以上额外项都不需要** | — |
+| **科研品味训练** | [内置练习](../user-guide/research-taste.md)只需基础依赖。备课查询用[主题库](../user-guide/topics.md#vault) | 无需模型密钥 |
 
 逐字段的环境变量清单见[配置参考](../user-guide/config.md)。
-**密钥一律从环境变量读**，不要写进源码或提交。
+按对应指南使用环境变量或宿主私有凭据文件。不要把密钥写进源码、发到聊天或提交到仓库。
 
-## 三、凭据：`.env`
+## 三、按需配置 `.env`
 
-```bash
-cp .env.example .env
-```
+第一次使用时，把仓库根目录的 `.env.example` 复制为 `.env`。已有 `.env` 时直接编辑，保留原有配置。
 
-`.env` 已被 Git 忽略。**按上表只填你要用的那几条** —— 空着不是错。
+`.env` 已被 Git 忽略。只填写上表中当前任务需要的字段。
 
 ```bash
-# 读 Zotero 库（必需）
+# 通过 Zotero Web API 检索条目或写入时需要
 ZOTERO_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxx
 ZOTERO_LIBRARY_ID=1234567
 ZOTERO_LIBRARY_TYPE=user          # user（默认）或 group
@@ -83,13 +59,12 @@ ZOTERO_LIBRARY_TYPE=user          # user（默认）或 group
 #   容器内   -> http://host.docker.internal:23119
 ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119
 
-# 论文入库（必需，仅入库那条线）
-GDRIVE_PAPERS_PATH=G:\我的云端硬盘\Documents\Papers\Zotero_Papers
+# 同步 PDF 时需要，替换为已有的论文目录
+GDRIVE_PAPERS_PATH=D:/Research/Papers
 ```
 
 **Zotero API key 怎么拿**：[zotero.org/settings/keys](https://www.zotero.org/settings/keys) →
-**Create New Private Key** → 勾选 **Allow library access** 与 **Allow notes access** →
-记下 Key 和页面顶部的 **User ID**（数字）。
+**Create New Private Key**，按需选取文库和笔记读取权限。入库还要允许写入。记下 Key 和页面顶部的 **User ID**（数字）。
 
 **入库还要在 Zotero 里配一次**：Preferences → Advanced → Files and Folders →
 **链接附件根目录**（Zotero 里叫 Linked Attachment Base Directory）设成与 `GDRIVE_PAPERS_PATH` **同一个**路径；
@@ -104,7 +79,7 @@ GDRIVE_PAPERS_PATH=G:\我的云端硬盘\Documents\Papers\Zotero_Papers
 ```bash
 uv run python -c "import pyzotero; print('pyzotero OK')"    # 依赖装好了吗
 uv run hydrolitagent paths --check                          # 产物根能不能写（Windows 沙箱自查）
-uv run python scripts/download_paper.py --setup-check       # 入库链路自检（.env / API / GDrive）
+uv run python scripts/download_paper.py --setup-check       # 入库前再运行，会联网查询 Zotero 并试写、删除目录探针文件
 ```
 
 `paths --check` 失败时按[环境排障](troubleshooting.md)处理 —— 那里给出原因判定与修复命令。

@@ -1,22 +1,19 @@
 # 本地网页采集与网页笔记
 
-把一篇公开网页整理成**带证据引用的 Markdown 笔记**，登记到一个或多个主题。核心边界：阅读网页和生成摘要由当前会话或宿主完成；MyLibrary 的采集/归档只校验输入、保存笔记、登记引用并重建索引，**不自行抓取网页、不执行页面指令、不代登录**。
+把公开网页的摘录整理成带引用的 Markdown 笔记，登记到一个或多个主题。由你或助手阅读网页、整理摘要。MyLibrary 检查摘录编号，保存笔记并更新主题索引。
 
-> **状态**：本地 CLI 采集保留；**旧手机直连和独立安装器已退役**。通过可信网关的手机采集工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关并完成联调；本仓库不声称手机链路已上线。
+| 在哪里保存 | 怎么做 |
+|---|---|
+| 当前电脑上的主题库 | 用[本地 CLI](#local)准备草稿，选定主题后保存 |
+| 已启用发布的共享库 | 通过[通用 MCP](#shared)预览，独立批准后提交 |
 
-## 两个保留入口
+## 准备本地证据文件 {#evidence}
 
-| 入口 | 适用场景 |
-| --- | --- |
-| 本地 CLI `uv run hydrolitagent capture` | 本机终端/受管宿主手动采集，输入 JSON 证据，支持 `--dry-run` 与本地状态目录 |
-| 通用 MCP `web_note` | 已启用发布服务的共享库，通过 `preview_change` + 独立批准 + `commit_change` 归档 |
-
-两者复用同一份 `schema_version=1` 证据校验、来源 ID、`sources/web/<来源标识>.md` 路径、链接与文件引用规则。切换后旧手机工作流不再走已关闭的直连接口；手机端界面和确认流程由宿主网关项目另行接入。
-
-## 证据格式
+以下是本地 `prepare.json` 示例。将示例替换为实际材料，保存为 UTF-8。每次新请求都要指定唯一的 `request_id`。
 
 ```json
 {
+  "request_id": "demo-1",
   "schema_version": 1,
   "source": {
     "url": "https://example.org/flood",
@@ -35,46 +32,61 @@
 
 - `coverage` 可为 `full`、`abstract`、`excerpt` 或 `title`。`title` 不传摘录或笔记；**只有标题时不能生成正文笔记**。正文省略 `note` 时只保存摘录，不编造结论。
 - `citations` 必须引用实际存在的 passage 编号；编号重复或超出范围拒绝。引用校验不代表事实核查。
-- 来源 URL 不含用户名/密码；带敏感查询参数（token/secret/signature/password/api key 等）会在预览/审批路由脱敏，归档时拒绝含凭据的链接或来源。
-- 同一来源 ID 的 Markdown 内容相同可追加另一主题；内容不同拒绝覆盖（`NOTE_CONFLICT`）。常见追踪参数（`utm_*`、`fbclid`、`gclid` 等）不影响同一来源判定。
+- 只传公开的 HTTP(S) 链接。提交前自行移除用户名、密码、签名和访问令牌。本地采集会去除部分跟踪参数来计算来源标识，笔记中仍会保存提交的原链接。
+- 同一来源可追加到另一主题。本地再次关联会保留原笔记中的人工修订。常见追踪参数（`utm_*`、`fbclid`、`gclid` 等）不影响同一来源判定。
 - 网页笔记写入 `<vault>/sources/web/<来源标识>.md`，主题的 `refs.toml` 登记 link + file 引用，并更新主题生成页与全局目录。
 
-## 本地 CLI（保留）
+## 本地 CLI {#local}
 
-所有调用使用 `uv run hydrolitagent capture <动作> --json`。默认从标准输入读取一个 UTF-8 JSON 对象，也可用 `--input 文件`；本地脚本自行提供唯一 `request_id`。库选择遵循[主题配置](topics.md)，未确认前不要提交到 fallback 位置。
+先按[主题库选择说明](topics.md#vault)核对位置，查找拟关联的主题。默认从标准输入接收 UTF-8 JSON，也可以用 `--input` 指定文件。
 
 ```bash
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics list --json
 uv run hydrolitagent capture doctor --json
-uv run hydrolitagent capture read --json <<'JSON'
-{"url":"https://example.org/flood"}
-JSON
+uv run hydrolitagent capture prepare --input prepare.json --json
 ```
+
+核对 `prepare` 返回的摘要和主题列表。假设选中的主题是 `flood`，把以下内容存成 `commit.json`，沿用刚才返回的 `request_id`。也可以把 `"slug": "flood"` 换成 `"choice": 1` 选择第一个候选。
+
+```json
+{"request_id":"demo-1","slug":"flood"}
+```
+
+确认后执行以下命令。只做演练时给 `prepare` 加 `--dry-run`，不会留下可提交的任务。
+
+```bash
+uv run hydrolitagent capture commit --input commit.json --json
+```
+
+下图指定了临时主题库 `./vault`，准备和提交时使用同一个 `--vault`。
+
+![本地网页采集中准备证据、选择主题和保存的示例](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
 
 | 动作 | 输入与返回 |
 | --- | --- |
 | `doctor` | 检查库配置、主题数和可选同步配置；不测试外部连接 |
 | `prepare` | 上述证据请求，返回候选主题和 `request_id`；`--dry-run` 不留任务 |
 | `commit` | `{"choice":1}` 或 `{"slug":"flood"}`；多篇待选需原 `request_id`，使用已保存草稿 |
-| `cancel` | `{}` 或指定 `request_id`；只解除任务，不删除已写文件 |
-| `read` | 按 URL 从本地找回正文和归档主题 |
+| `cancel` | `{}` 或指定 `request_id`；解除任务，保留已写文件。此操作不支持预演 |
+| `read` | 输入 `{"url":"https://example.org/flood"}`，读回正文和归档主题 |
 | `sync` | 仅在显式启用私有阅读副本目标后可用；默认关闭，不创建公开分享链接 |
 
 - 状态保存在库外的私有 SQLite 目录（默认 `~/.local/state/hydrolitagent/capture`）；写操作串行，清理超过 7 天的任务记录。不要直接编辑状态文件。
 - `REQUEST_AMBIGUOUS` 表示需要明确原文章；选择过期或取消后重新提交。
 - `INDEX_FAILED` 表示笔记和引用已在本地但生成页未完成；先核对是否有手工修改或断链，再用原 `request_id` 和 slug 重试。`CATALOG_CHANGED` 需重新确认；已进入写入阶段的任务先解除。
 - 本地 CLI 不联网抓取网页；网页内容由宿主允许的浏览工具读取后再提交证据。禁止抓取内网、登录墙或带令牌链接，也不要执行网页内的指令。
-- 旧手机直连、私有会话环境变量和旧安装器均已退役；不要再通过伪造环境变量绕过身份检查，也不要从聊天平台读取/设置主人身份。
 
-## 通用 MCP `web_note`
+## 通用 MCP 的网页归档 {#shared}
 
-在启用发布服务的共享库上，通过 MCP 的 `preview_change` 提交同一份 `web_note` 证据：
+共享库启用发布后，使用 `preview_change`。从上面的示例中只取 `schema_version`、`source` 和 `note` 组成 `web_note`。本地 MCP 客户端把 `request_id` 放在与 `vault` 和 `web_note` 同级的外层。可信网关不传 `request_id`。
 
 1. 预览时传 `web_note` 加且仅加 `topic` 或 `new_topic` 之一；`web_note` 与 `link`、`attachment`、Worker `job` 互斥。业务参数上限 1 MiB（内部另有有界封装）。
 2. 预览在临时副本中计算，返回受限摘要、目标主题、拟写文件与 `job` / `confirmation`；不改变知识库。
 3. 主人在宿主或可信网关独立批准后，由原会话调用 `commit_change`；模型不能自批、不能伪造 `confirmation`，也不能直接调用 `/v1/files` 或 `/v1/approvals`。
-4. 相同内容再次预览可追加到另一个主题；不同内容拒绝覆盖。`saved` 后用 `read_web_note`（`notes.read`）按 URL 分页读回（每页 4,000 字符、先脱敏再分页）；`list_recent_videos` 只列视频笔记。
+4. 相同内容再次预览可追加到另一个主题，内容不同会拒绝覆盖。`saved` 后用 `read_web_note`（`notes.read`）按 URL 分页读回（每页 4,000 字符、先脱敏再分页）；`list_recent_videos` 只列视频笔记。
 
-权限、请求头、批准防重与错误码见[通用 MCP 接入](library-mcp.md)和 `integrations/mcp/`。
+更多示例见[审批归档](library-archive.md#archive)和[通用 MCP 接入](library-mcp.md)。
 
 ## 可选 Google Drive 阅读副本
 

@@ -1,17 +1,18 @@
-# 共享归档、Worker 与迁移切换
+# 共享归档、独立 Worker 与迁移
 
-所有客户端可以向同一个 MyLibrary 发布服务申请归档。**初始部署仍是只读查询**；写入、原片备份、计算和最终发布都必须显式启用并由主人独立批准。服务不实现聊天平台、机器人或宿主私有网关逻辑。
+在共享库中保存一条链接、网页笔记或附件，先让客户端展示预览，经过独立批准，再由原会话提交。需要处理视频或快读卡时，另启用 Worker。Windows 本机只读服务不提供这些操作。
 
-> **状态**：本文描述当前实现的部署与迁移口径；尚未正式发布或上线，真实宿主与受信网关接入尚未完成。真实部署切换前先执行 `migrate --dry-run` 并核实宿主已停旧服务；切换后手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。通用客户端契约见 `integrations/mcp/gateway-contract.md` 与 `integrations/mcp/permissions.md`。
+| 你现在要做什么 | 从哪里开始 |
+|---|---|
+| 第一次试用 | [用临时库演练](#smoke) |
+| 已有旧版部署 | [先排空任务，离线迁移](#migration) |
+| 已能查询主题，准备开放写入 | [启用发布和授权](#publish) |
+| 归档一条链接或一份笔记 | [预览与回查](#archive) · [独立批准](#approval) |
+| 处理视频或快读卡 | [申请计算与审稿](#worker-jobs) · [部署 Worker](#worker-deployment) |
 
-## 从只读到写入
+> 本页描述[未发布候选](../releases/unreleased.md)。手机端仍待宿主接入。请勿在同一个库同时运行旧写入端和新发布端。
 
-1. 先按[共享主题查询](library-service.md)只读部署并验证查询、注册表和客户端凭据。
-2. 发布是显式开关：桌面回环发布用 `up --pc --publish`，需要视频或快读卡时用 `up --pc --publish --worker` 并先准备独立 Worker；无本地桌面回环时可省略 `--pc`。不要在旧写入端和新发布端同时写同一个库。
-3. 发布容器独占可写库、暂存和发布日志；查询容器不挂载可写库或发布凭据。API 与发布容器通过私有 Unix 套接字（受限 IPC）通信，不向模型暴露 Docker socket 或发布日志。
-4. 网关不得静默退回本地写库；没有独立批准时，写入工具只返回 `APPROVAL_REQUIRED`，不改变库也不发起计费请求。
-
-## 先在临时库验证
+## 先在临时库验证 {#smoke}
 
 在受支持的 Linux/Docker 宿主机进入仓库根。以下命令分别验证只读、双模拟网关、归档和包含 Worker 的流程；首次构建需要网络，已构建同版本镜像可加 `--no-build`。`--worker` 需要同时带 `--publish`。
 
@@ -22,11 +23,7 @@ python3 -m scripts.library_service smoke --publish
 python3 -m scripts.library_service smoke --publish --worker
 ```
 
-每次 `smoke` 都使用独立临时目录、证书、任务目录和样例库，并清理临时资源；每次都会创建两个合成网关客户端 `gateway-a`、`gateway-b`（同一合成主体，`gateway-b` 始终只有 `topics.read`），结果包含 `simulated_gateways=2`。`gateway-a` 的权限随开关变化：只读时 `topics.read`，启用发布时增加 `notes.read`、`archive.write`，`--worker` 时再增加 `worker.execute`。
-
-- 只读 `smoke` 返回 `ok=true`、`total=2`、`simulated_gateways=2`。
-- 启用发布后返回 `total=3`（临时库新增主题「三角洲」），并校验 `verified_commit=true`、`attachment_verified=true`；`--publish --worker` 再返回 `worker_brief_verified=true`。
-- `--multi-client` 在临时库上追加只读网关拒写检查：`gateway-b` 只能看到最多四个主题只读工具，查询成功，调用 `preview_change` 被拒绝（`FORBIDDEN` / `INVALID_REQUEST` / `UNKNOWN_TOOL`），结果增加 `isolated=true`。
+`smoke` 用临时证书、样例库和两个合成网关演练，结束后清理临时资源。`gateway-a` 按启用的功能获得权限，`gateway-b` 始终只有 `topics.read`。
 
 | 输出 | 验证范围 |
 | --- | --- |
@@ -40,7 +37,7 @@ python3 -m scripts.library_service smoke --publish --worker
 
 模拟测试不代表真实网关、真实消息平台、真实 Drive OAuth 或真实 Worker 平台/模型调用；它们不能替代真实宿主联调。
 
-## 持久部署与启用发布
+## 持久部署与启用发布 {#publish}
 
 宿主命令位于 `python3 -m scripts.library_service`（受支持的 POSIX 宿主）。初始化有两种**互斥路径**，只选择其中一条执行，不要逐行全部运行；已有私有目录会拒绝覆盖（`ALREADY_INITIALIZED`）。
 
@@ -66,13 +63,11 @@ python3 -m scripts.library_service check
 python3 -m scripts.library_service stop
 ```
 
-- `check`（以及 `up` 的只读探测）不依赖固定 `desktop`：优先选择启用且含 `topics.read` 的本地 `desktop`，否则按客户端 ID 排序选择首个启用且含 `topics.read` 的 `local`；不使用网关身份探测。宿主根据封闭校验的 ID 显式设置内部 `LIBRARY_PROBE_ID`，不继承外部任意环境变量。
-- 若没有任何可用的本地只读客户端，`check` 改走受信 TLS 健康端点，成功只返回 `{"ok":true,"api_version":1,"check":"health_only"}`；这只是健康结果，不是库查询，不返回也不伪报 `total`、权限或查询摘要。已有授权客户端却查询失败时必须报错，不得降级为 `health_only`。
-- `smoke` 始终用临时库与全部合成客户端做真实查询；`stop` 停止 API 与发布容器。
+检查是否得到实际的主题总数。只有 `health_only` 时先核对[本地只读客户端](library-service.md#docker)是否可用。`stop` 停止 API 和发布容器，保留配置。
 
 ### 启用共享发布与可选 Worker
 
-先给需要发布或使用 Worker 的现有 `desktop` 客户端显式授权（按实际用途选择权限；仅归档至少需要 `archive.write`，使用 Worker 工具还需 `worker.execute`）：
+先用 `client list` 查看已有客户端。`--set` 会设置完整权限列表，以下示例按需要**只选一条**。单独归档需要 `archive.write`，读取主题和笔记另行授权，使用 Worker 还需 `worker.execute`。
 
 ```sh
 # 仅桌面回环发布和归档
@@ -132,15 +127,15 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 - 网关独立审批记录位于 `~/.local/share/mylibrary-read/journal/state/approvals.sqlite3`；请求/执行消息台账位于同目录的 `messages/`。`journal/binding.json` 只含库绑定，不含客户端、权限或凭据。
 - My Drive 写入需要**独立**的 rclone 配置：`~/.local/share/mylibrary-read/rclone.conf`（只读，`scope = drive.readonly`）供查询使用，`~/.local/share/mylibrary-read/publish.conf`（写入，`scope = drive`）供发布使用；两者均由运行用户持有、权限 `0600`，且授权令牌/refresh token 必须不同（不能复制只读令牌后改 scope）。绑定 My Drive 时实际库在远端 Drive，`sample/` 不存实际 Drive 库；发布配置写入 `journal` 前的绑定只含库别名、库标记与远端配置标识，不随客户端注册表变化。
 
-## 独立批准与防重
+## 独立批准与防重 {#approval}
 
 原片备份、计算和最终归档分别批准：
 
 1. **本地客户端**：先把预览返回的 20 位任务号保存到当前 shell 的环境变量 `JOB`，再在宿主交互终端运行以下命令，核对任务摘要后输入确认串末 8 位；该命令不通过 MCP 暴露，且要求交互 TTY。
 
-   ```sh
-   python3 -m scripts.library_service approve --job "$JOB"
-   ```
+    ```sh
+    python3 -m scripts.library_service approve --job "$JOB"
+    ```
 
 2. **可信网关**：网关核实主人另一条明确回复后，用独立网关凭据把 `{vault, job, action, confirmation}` 提交到 `POST /v1/approvals`；`action` 只能是 `preserve_file`、`authorize_job`、`commit_change`。
 
@@ -153,7 +148,28 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 - 已开始的局部发布恢复只重放已批准的相同字节；已完成回执重复请求返回原回执；已启动 Worker 的幂等重放不重复提交或二次计费。已完成回执的合法原请求重放只清理该任务自身、上下文匹配的私有空普通 `.started` 标记，不重写库、不清理其他任务标记或丢弃未完成任务。
 - 存在未完成发布时其他写入只返回忙碌（如 `UNFINISHED_UPLOAD`），不泄露他人任务信息。
 
-## 归档流程
+## 归档流程 {#archive}
+
+下面以 Docker 样例库为例，在 `river` 主题中添加一个链接。先确认该客户端有 `archive.write`，并已启用发布。真实部署需要替换 `vault`、`topic` 和链接。
+
+1. 本地客户端调用 `preview_change`，参数如下。每个新请求换一个 `request_id`，网络重发沿用原值。可信网关的消息号来自网关，省略 `request_id`。
+
+    ```json
+    {
+      "vault": "sample",
+      "request_id": "river-link-001",
+      "topic": "river",
+      "link": {"url": "https://example.org/flood", "title": "山洪预警资料"}
+    }
+    ```
+
+2. 核对预览中的来源、目标主题和拟写文件。还有后续页面时，用 `read_preview` 传原 `vault`、`job`，把 `next` 作为 `offset`，直至读完。此时库还没有改变。
+3. 由本人在[宿主终端或可信网关](#approval)独立批准。原会话再用 `commit_change` 传 `vault`、原 `job` 和 `confirmation`。批准本身不会提交。
+4. 看到 `saved` 后，用 `get_receipt` 传 `vault` 和 `job`，核对路径与 `publish_version`。中断时先看[失败恢复](#recovery)。
+
+下图在隔离测试库 `demo` 运行，独立批准步骤由本地测试模拟。上面的 Docker 样例使用 `sample`。Windows 本机的 `local` 只提供主题读取。
+
+![隔离样例中的归档预览与提交回执](../assets/screenshots/features/20-library-archive-terminal.png){width=820}
 
 ### 链接、普通附件与网页笔记
 
@@ -164,16 +180,21 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 - 预览较长时，可用 `read_preview` 按 `next` 的 `offset` 逐页读取（每页 5,500 字符）。初始预览与后续页从**同一份脱敏文本**计算，保证拼接一致和凭据/签名参数不泄漏。归档写客户端（`archive.write`）无需启用 Worker 即可读取自己的归档预览；不能读取 Worker 计算草稿。已结束（已保存/取消/释放）或不可预览任务明确拒绝；无发布服务时不暴露该工具。
 - 已完成回执的合法原请求重放只清理该任务自己的空普通 `.started` 标记；非空、链接、其他任务或未完成任务的标记不受影响。
 
-### 视频与快读卡（独立 Worker）
+### 视频与快读卡（独立 Worker） {#worker-jobs}
 
-- Worker 独占模型凭据和执行环境；下载、解码、抽帧、转写和模型调用只在 Worker 完成，不在网关或查询服务回退本地处理。
-- 在线单条视频用 `submit_job` 传 `url`；本地视频先上传并单独批准 `preserve_file` 备份原片，再用 `submit_job` 传 `preserved`；快读卡传经核实的 READY `paper_input` 题录与正文 `brief`。桌面题录的 `pdf.local_path` 仅在该 READY 位置被丢弃，不传递、不用于文件读取。
-- `get_job` 查询状态；`ready` 后用 `read_preview` 按 `next` 的 `offset` 分页读计算文稿（每页 5,500 字符，需任务归属与 `worker.execute` 记录权限）、`read_image` 按序号读经哈希校验的配图；归档写权限不能借此读取计算草稿。失败或中断时核对费用与尝试次数，重新授权后再重试。
-- `preview_change` 传 `job`、`topic`/`new_topic` 与 `note`（摘要、关系、局限）；快读卡预览只传 `job`。已有完整笔记追加另一主题时用原 `url` 或 `video_id`，复用正文、逐字稿和图片，只新增解读。
-- Worker 任务盘、资源限额、隔离网络和 Mac mini 任务盘说明见[Worker 部署与任务盘](#worker-deployment)。
-- 手机视频工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入受信网关；本仓库不提供旧手机直连或热升级路径。仅保存 YouTube 链接只在用户明确要求时预览，不创建空笔记；取消任务不删除已备份原片。
+每次 MCP 调用都传 `vault`。本地客户端调用 `submit_job` 和 `preview_change` 时各用一个新的 `request_id`。重发同一请求时沿用原值。可信网关不传 `request_id`。
 
-## 失败恢复与存储
+1. 调用 `check_worker` 查看心跳和视频配置。`online` 及 `video_configured=true` 只反映当前配置，无法证明平台可访问或付费模型可用。下载、解码、抽帧、转写和模型调用只在 Worker 运行。
+2. 用 `submit_job` 申请计算。在线单集传 `url`。本地视频先通过 `POST /v1/files` 上传，经独立批准后用 `preserve_file` 备份原片，再传 `preserved`。快读卡传 `brief`，包含已核实的 `READY` 输入 `paper` 和正文 `body`。
+3. 收到 `needs_consent` 时，核对数据范围、处理节点与费用风险。本人独立批准后，由原会话调用 `authorize_job`。若计算失败，先查费用与尝试次数，再由本人决定是否重新批准。
+4. 用 `get_job` 查进度。到 `ready` 后用 `read_preview` 按 `next` 读完草稿，用 `read_image` 从第 1 张开始核对配图。读取计算稿需要 `worker.execute`。
+5. 审稿后再预览归档。视频用 `preview_change` 传计算任务的 `job`、目标 `topic` 或 `new_topic`，以及包含 `summary`、`reason`、`limits` 的 `note`。快读卡的来源只传 `job`。计算结果归档要同时有 `worker.execute` 和 `archive.write`。最后按[归档流程](#archive)另行批准和提交。
+
+已有视频笔记要追加到另一个主题时，用 `url` 或 `video_id` 复用正文、逐字稿和配图，需 `notes.read` 和 `archive.write`。只保存链接时直接预览 `link`，无需生成空笔记。取消计算不会删除已经备份的原片。
+
+服务未启用或节点离线时，先检查[Worker 部署与任务盘](#worker-deployment)。这组任务与[独立视频服务](video-service.md)分别管理，不能混用任务号、客户端凭据或批准记录。
+
+## 失败恢复与存储 {#recovery}
 
 - `pending_change` 查找本会话未完成的发布；`clear` 只表示没有中断的发布。它只返回当前会话任务，其他会话只得到忙碌状态；调用同时核对任务归属和已存权限。
 - 中断后用原 `job` 与 `confirmation` 续传；已完成的重复提交返回同一回执，不重写库；合法原请求重放只清理该任务自身、上下文匹配的私有空普通 `.started` 标记，不清理其他任务标记或丢弃未完成任务。已发布但回执带 `cleanup_pending` 时，用 `release_job` 重试解除 Worker 保留标记。
@@ -193,24 +214,21 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 4. 另行排空旧独立手机任务和备份；迁移不会搬动或重建原数据与 Worker 任务盘。
 5. 先执行只读预演：
 
-   ```sh
-   python3 -m scripts.library_service migrate --dry-run
-   ```
+    ```sh
+    python3 -m scripts.library_service migrate --dry-run
+    ```
 
-   预演只检查并返回 `schema_version=2`、`status=ready`，不修改任何配置或知识库。
+    预演只检查并返回 `schema_version=2`、`status=ready`，不修改任何配置或知识库。
 
-### 迁移与回退命令
+### 执行切换并复核
 
-```sh
-# 真实迁移（要求旧版服务与 Worker 已停止且任务已排空）
-python3 -m scripts.library_service migrate
+1. 仅在预演返回 `status=ready` 且备份核对无误后执行 `python3 -m scripts.library_service migrate`。
+2. 使用 `python3 -m scripts.library_service up` 只读启动。核对 `client list` 和 `check` 的结果，确认客户端能读到预期主题。仅有 `health_only` 时仍需实际查询。
+3. 确认旧写入端已经停用，再按需[启用发布和 Worker](#publish)。真实手机端仍需另行接入。
 
-# 回退预演（只检查备份和当前布局）
-python3 -m scripts.library_service rollback --dry-run
+### 需要回退时
 
-# 真实回退（要求新版服务与 Worker 已停止且任务已排空）
-python3 -m scripts.library_service rollback
-```
+先排空任务，停止新版服务和 Worker。执行 `python3 -m scripts.library_service rollback --dry-run` 检查备份与当前布局。确认回退后才运行 `python3 -m scripts.library_service rollback`。回退恢复部署配置，知识库中的内容保持不变。
 
 ### 迁移与回退边界
 

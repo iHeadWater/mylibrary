@@ -16,32 +16,31 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2ea043?style=flat-square" alt="AGPL-3.0"></a>
 </p>
 
-mylibrary is a local-first research workspace for hydrology and water resources. It takes your Zotero library and turns it into traceable research assets: close reading, evidence cards, enduring themes, weekly reviews and videos.
+mylibrary is a local-first research workspace for hydrology and water resources. It connects your Zotero library to close reading, evidence cards, research themes, weekly reviews and videos. Each step keeps a link to the source.
 
 ## Why mylibrary
 
-- **From one paper to a set of assets**: a DOI, arXiv ID, title, OpenReview link, CNKI record or local PDF goes into Zotero and comes out as an [evidence card](docs/user-guide/cards/index.md), [theme](docs/user-guide/cards/unified-theme-pool.md), [weekly review](docs/user-guide/literature.md) or [animated explainer](docs/user-guide/paper-video.md).
-- **Every claim has a source**: cards use verbatim quotes, page anchors and coverage checks. `PASS` means deterministic rules passed — not a model's self-assessment, and not a substitute for scientific judgement.
-- **Themes that last**: multiple cards form evolving candidate themes with versions, evidence references and focused readings. The result is an [Obsidian reading layer](docs/user-guide/cards/reading-in-obsidian.md) you can open as a vault.
-- **Local-first**: Zotero, Markdown, Obsidian. The papers and cards stay readable, editable and movable.
-- **Agent-native and scriptable**: open the repo in your coding agent and ask in natural language, or use the CLI and [MCP tools](docs/user-guide/mcp-tools.md).
-- **Shareable MCP library**: a generic HTTPS MCP service exposes read-only topics by default, with opt-in serial publishing, independent owner approvals, streamed uploads and isolated Worker jobs. See [Generic MCP access](docs/user-guide/library-mcp.md), [Shared topic query](docs/user-guide/library-service.md) and [Shared archive and migration](docs/user-guide/library-archive.md). The current candidate is unreleased and real host/gateway integration is not complete; old phone-direct entrypoints are retired.
+- **Turn a paper into a review or a video.** [Add a paper](docs/user-guide/paper-pipeline.md) by DOI, arXiv ID, title, OpenReview link or local PDF. Check conference metadata and attachments, write a [weekly review](docs/user-guide/literature.md) or make an [animated explainer](docs/user-guide/paper-video.md).
+- **Check a claim against the source.** [Evidence cards](docs/user-guide/cards/index.md) keep verbatim quotes and page references. `PASS` covers checks on quotes, locations and coverage. Scientific judgment stays with the reader.
+- **Follow a research question.** Group papers into [candidate themes](docs/user-guide/cards/unified-theme-pool.md), follow the evidence in [Obsidian](docs/user-guide/cards/reading-in-obsidian.md) and practice designing experiments with [research judgment exercises](docs/user-guide/research-taste.md).
+- **Learn from video.** Download a single video or generate [illustrated notes](docs/user-guide/video-notes.md). Review them before adding them to a [topic](docs/user-guide/topics.md).
+- **Use one library from several clients.** Work with a coding assistant, the CLI or MCP. The local Windows service reads topics. The shared service can also offer note retrieval, archiving and computation.
 
 ## Quickstart
 
-Requires **Python 3.12–3.14** and [uv](https://docs.astral.sh/uv/). Keep Zotero Desktop running to read local PDFs from your library; video features additionally require Node.js 20+ and FFmpeg.
+Requires **Python 3.12–3.14** and [uv](https://docs.astral.sh/uv/). Check where the project writes its output and open a built-in exercise. The exercise runs without Zotero, a vault or model credentials.
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git
 cd mylibrary
 uv sync --locked
-cp .env.example .env
 uv run hydrolitagent paths --check
+uv run hydrolitagent taste start
 ```
 
-Zotero Web API credentials, model keys and video tools are only needed for the relevant workflows. See [Installation](docs/getting-started/installation.md) for the full setup and [Quickstart](docs/getting-started/quickstart.md) for the shortest path.
+Look for `view.question`. You can also open the repo in your coding assistant and ask it to “use research-taste to give me one question and wait for my answer.” See [Installation](docs/getting-started/installation.md) and [Quickstart](docs/getting-started/quickstart.md) for the dependencies used by each workflow.
 
-You can also open the repo in your coding agent and simply ask:
+Once Zotero is configured, try this request.
 
 > "Download 10.1038/s41586-024-07145-1 into Zotero, then make an evidence card from the full text."
 
@@ -49,14 +48,14 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 
 ## Documentation
 
-- [User guide](docs/user-guide/index.md) — choose a workflow from ingest to evidence, content and video
-- [Feature manual](docs/user-guide/features.md) — steps, outputs and examples for 16 features
-- [MCP Server tools](docs/user-guide/mcp-tools.md) — the 12 Zotero tools, their arguments and return shapes
-- [Generic MCP library access](docs/user-guide/library-mcp.md) — permissions, trusted gateway headers, independent approvals, uploads and Worker tools
-- [Library service and deployment](docs/user-guide/library-service.md) · [Archive, Worker and migration](docs/user-guide/library-archive.md)
-- [Architecture](docs/development/architecture.md) — code structure, data flow and boundaries
+- [User guide](docs/user-guide/index.md) · [Feature manual](docs/user-guide/features.md) — example requests, commands, outputs and screenshots
+- **Research** · [Local web capture](docs/user-guide/mobile-capture.md) · [Author and institution statistics](docs/user-guide/scholars/index.md) · [Evidence cards and human-reviewed synthesis](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow)
+- **Publishing** · [WeChat drafts and figures](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat) · [Bilibili submissions](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili) · [Animated explainers](docs/user-guide/paper-video.md)
+- **Connect an assistant** · [Zotero MCP](docs/user-guide/mcp-tools.md) · [Standalone video service](docs/user-guide/video-service.md) · [Local Windows and shared topic queries](docs/user-guide/library-service.md)
+- **Share a library** · [MCP access and permissions](docs/user-guide/library-mcp.md) · [Approvals, archiving and migration](docs/user-guide/library-archive.md)
+- **Maintenance and experiments** · [Runtime checks](docs/user-guide/cards/runtime-maintenance.md) · [Knowledge graphs](https://iheadwater.github.io/mylibrary/user-guide/features/#graph) · [Architecture](docs/development/architecture.md)
 
-The detailed guides and feature manual are currently written in Chinese; the [project homepage](https://iheadwater.github.io/mylibrary/) is also in Chinese.
+These guides cover the source tree and are currently in Chinese. The shared service in the [unreleased changes](docs/releases/unreleased.md) defaults to read-only access. Writes and computation require explicit setup and owner approval. Mobile integration is pending.
 
 ## Development
 
@@ -70,6 +69,6 @@ See [Architecture](docs/development/architecture.md) and the [contributing guide
 
 ## Ecosystem and license
 
-mylibrary handles what happens after papers enter Zotero. Upstream research monitoring is provided by [dailyinfo](https://github.com/iHeadWater/dailyinfo).
+mylibrary handles paper ingestion, reading and content production. Upstream research monitoring is provided by [dailyinfo](https://github.com/iHeadWater/dailyinfo).
 
 Issues and pull requests are welcome. mylibrary is licensed under the [GNU Affero General Public License v3.0](LICENSE).

@@ -1,73 +1,84 @@
 # 功能手册
 
-这页把 mylibrary 的 16 个功能按 **能做什么 → 怎么开始 → 得到什么** 展开，方便逐项查阅。想先看实际工作流，读[使用指南](index.md)；第一次使用，先完成[前提与配置](../getting-started/installation.md)。所有命令都从仓库根执行；默认产物根是 `outputs/`，实际位置可以用下面的命令查看：
+按 **功能 → 步骤 → 结果** 查找命令、截图和详细说明。想先选工作流，读[使用指南](index.md)。第一次使用，先看[安装与配置](../getting-started/installation.md)。
+
+在仓库根目录执行命令。下文的 `$OUT` 指文献产物根，默认是 `outputs/`。主题库可以单独设置，服务也有各自的私有任务目录。
 
 ```bash
 uv run hydrolitagent paths --json
 ```
 
-多数功能也可以直接用自然语言交给编码助手；下面同时给出可以直接复制的命令，方便自己运行、复现和排错。
+每节引号里的话都可以直接发给助手，换成自己的文件名、链接或条目键即可。连接 MCP 时，先按[资料类型和权限](index.md#services)选择服务。
 
 | 类别 | 功能 |
 |---|---|
-| 论文与知识资产 | [论文下载并入库](#ingest) · [Zotero 查询](#zotero) · [文献卡与快读卡](#cards) · [主题池](#themes) · [Obsidian 阅读层](#reading-layer) |
-| 内容生产 | [周度文献综述](#weekly-review) · [公众号周报与配图](#wechat) · [论文动画课](#paper-video) · [B 站投稿](#bilibili) · [视频笔记](#video-notes) |
-| 素材、采集与统计 | [主题素材库](#topics) · [网页笔记与采集](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) |
+| 论文与知识资产 | [论文入库与会议核验](#ingest) · [Zotero 查询](#zotero) · [文献卡与快读卡](#cards) · [主题池](#themes) · [Obsidian 阅读层](#reading-layer) |
+| 内容生产 | [周度文献综述](#weekly-review) · [公众号周报与配图](#wechat) · [论文动画课](#paper-video) · [B 站投稿](#bilibili) · [视频下载与笔记](#video-notes) · [独立视频服务](#video-service) |
+| 素材、采集与统计 | [主题素材库](#topics) · [网页笔记与采集](#mobile-capture) · [学者统计](#scholars) · [科研证据卡与主题综合](#research-workflow) · [科研品味训练](#research-taste) |
+| 多客户端共享资料 | [Windows 本机与共享主题查询](#library-read) · [审批归档、计算与迁移](#library-archive) |
 | 运行维护与实验工具 | [运行与模型自查](#runtime-checks) · [知识图谱](#graph) |
 
 ## 论文、文献卡与主题
 
-### 1. 论文下载并入库 {#ingest}
+### 1. 论文下载、入库与会议核验 {#ingest}
 
 **功能**
 
 把 DOI、arXiv 编号、论文标题、OpenReview 链接、CNKI 中文 DOI 或一个没有标识符的本地 PDF，变成 Zotero 里的一条记录和一份可读的 PDF。功能包括元数据解析、出版商路由、PDF 有效性检查、重复检查和 `linked_file` 附件同步。开放获取论文直接下载；付费墙论文按需启动浏览器完成机构登录或人机验证；CNKI DOI 和 AMS 有单独处理。
 
+> 「先查 DOI 10.5194/nhess-21-559-2021 的题名和期刊，等我核对后再下载并加入 Zotero。」
+
 **步骤**
 
-1. 在 `.env` 中配置 Zotero API 和论文目录，首次使用先自检：
+1. 需要入库时，在 `.env` 配置 Zotero API 和论文目录。以下自检会查询 Zotero 并在论文目录中试写、删除一个临时文件。
 
-   ```bash
-   uv run python scripts/download_paper.py --setup-check
-   ```
+    ```bash
+    uv run python scripts/download_paper.py --setup-check
+    ```
 
 2. 按输入类型运行；不加 `--sync` 时只下载 PDF，加 `--sync` 才写入或更新 Zotero：
 
-   ```bash
-   # DOI
-   uv run python scripts/download_paper.py --doi "10.5194/nhess-21-559-2021" --sync
+    ```bash
+    # DOI
+    uv run python scripts/download_paper.py --doi "10.5194/nhess-21-559-2021" --sync
 
-   # arXiv
-   uv run python scripts/download_paper.py --arxiv 2501.08086 --sync
+    # arXiv
+    uv run python scripts/download_paper.py --arxiv 2501.08086 --sync
 
-   # 只有标题：Crossref 检索；有歧义时列出候选并退出，不猜
-   uv run python scripts/download_paper.py --title "Global prediction of extreme floods in ungauged watersheds" --sync
+    # 只有标题：Crossref 检索；有歧义时列出候选并退出，不猜
+    uv run python scripts/download_paper.py --title "Global prediction of extreme floods in ungauged watersheds" --sync
 
-   # OpenReview 会议论文：官方 PDF + 会议元数据
-   uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync
+    # OpenReview 会议论文：官方 PDF + 会议元数据
+    uv run python scripts/download_paper.py --openreview GtXyIhzAqI --sync
 
-   # 知网独家刊，使用已登录的机构会话
-   uv run python scripts/download_paper.py --doi "<CNKI DOI>" --cnki --sync
-   ```
+    # 知网独家刊，使用已登录的机构会话
+    uv run python scripts/download_paper.py --doi "<CNKI DOI>" --cnki --sync
+    ```
 
-3. 其他常用入口：
+    只查看 DOI、标题或 OpenReview 的元数据，把 `--sync` 换成 `--resolve-only`。批量下载用 `--batch list.txt`。`--attach`、`--add-from-pdf` 和 `--missing-pdf --fix` 都能直接写库，使用前先看[各输入方式](paper-pipeline.md)。
 
-   - 第一次先看清要做什么：加 `--dry-run`；只查元数据：加 `--resolve-only`。
-   - 本地已有 PDF：`--attach <file.pdf> --doi <doi>` 挂到已有条目；没有标识符的本地 PDF 用 `--add-from-pdf <file.pdf>`，必要时用 `--pdf-title`、`--pdf-authors` 等补字段。
-   - 批量入库：`--batch <list.txt> --sync`。
-   - 检查缺 PDF 的条目：`--missing-pdf`；对有 DOI 的条目补下载：`--missing-pdf --fix`。
-   - 已有条目批量回填 OpenReview 会议字段：`--sync-conference <manifest.csv>`。
+3. 已入库的会议论文可先按[清单格式](paper-pipeline.md#conference)列出 Zotero 条目键和 OpenReview 链接，再核验题录与 PDF，预演回填。
+
+    ```bash
+    uv run python scripts/download_paper.py --verify-conference manifest.csv --check-pdf --json
+    uv run python scripts/download_paper.py --sync-conference manifest.csv --dry-run --json
+    ```
+
+    核对清单和差异后，去掉第二条的 `--dry-run` 才实际回填。这个脚本只有 `--sync-conference` 和 `--add-from-pdf` 支持预演。
 
 **结果**
 
-- 下载的 PDF 落在下载目录，`--sync` 时复制到 `GDRIVE_PAPERS_PATH`；Zotero 里建立/更新父条目，并以 `linked_file` 指向这份 PDF。
-- 期刊元数据来自 Crossref/arXiv/Semantic Scholar，会议元数据来自 OpenReview 和 `configs/conference_profiles.toml`；不是只在 Zotero 里放一个空壳。
-- 重复运行同一 DOI 时，已有条目缺 PDF 会补挂，已有相同内容会幂等跳过；附件内容不同会报冲突，只有 `--replace` 才覆盖。
-- `--json` 输出机器可读结果，`--dry-run` 只预览。`--sync` 走 Zotero Web API，Zotero Desktop 需要同步一次，之后 `cards paper-input` 才能在本机看到新条目。
+- `--sync` 通过 Zotero Web API 写入条目，把 PDF 复制到 `GDRIVE_PAPERS_PATH` 并建立 `linked_file` 附件。同步 Zotero Desktop 后，本机的 `cards paper-input` 才能看到新记录。
+- 同一 DOI 缺 PDF 时会补挂，已有相同内容时跳过，附件冲突时需明确决定是否用 `--replace`。
+- 会议核验报告中，同时看 `problems`、`warnings` 和 `pdf.status`。题录通过时 PDF 仍可能是旧版。默认回填只改题录，需要重新下载并更新 PDF 时才加 `--refresh-pdf`。
 
 **截图**
 
 ![标题解析与 arXiv PDF 下载](../assets/screenshots/features/01-ingest-terminal.png){width=820}
+
+下图使用离线模拟的 OpenReview 和 Zotero 数据。题录通过 1 条，PDF 内容一致 1 份。
+
+![离线样例中的会议题录与 PDF 核验](../assets/screenshots/features/01-conference-terminal.png){width=820}
 
 **详细**
 
@@ -81,34 +92,36 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **步骤**
 
-1. 在 `.env` 配好 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID`；要读全文和批注，保持 Zotero Desktop 正在运行，并开启“允许其他应用程序与 Zotero 通信”。
+1. 在 `.env` 配好 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID`；检索和批注走 Web API。要读索引全文或附件文件信息，在本机配置 `ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119`，保持 Zotero Desktop 运行并开启“允许其他应用程序与 Zotero 通信”。
 2. 启动 MCP Server（保持这个终端运行）：
 
-   ```bash
-   uv run python -m hydrolitagent.zotero.server
-   ```
+    ```bash
+    uv run python -m hydrolitagent.zotero.server
+    ```
 
-   服务使用 streamable HTTP，端口 8002，端点路径为 `/mcp`。在容器中使用时，消费者连接 `http://zotero-mcp:8002/mcp`；本机运行时使用相应的本机地址，例如 `http://127.0.0.1:8002/mcp`。
+    服务使用 streamable HTTP，端口 8002，端点路径为 `/mcp`。在容器中使用时，消费者连接 `http://zotero-mcp:8002/mcp`；本机运行时使用相应的本机地址，例如 `http://127.0.0.1:8002/mcp`。
+
 3. 在你的 MCP 客户端中连接这个地址，然后直接问 agent：
 
-   > 「我库里最近有哪些关于城市洪涝的论文？」  
-   > 「这篇论文在 Zotero 里有哪些附件和批注？」
+    > 「我库里最近有哪些关于城市洪涝的论文？」
+    >
+    > 「这篇论文在 Zotero 里有哪些附件和批注？」
 
-   也可以在下游提示词中明确指定 `zotero_search`、`zotero_get_recent`、`zotero_get_fulltext` 等工具名。
+    也可以在下游提示词中明确指定 `zotero_search`、`zotero_get_recent`、`zotero_get_fulltext` 等工具名。
 
 **结果**
 
 - 返回结构化的条目、合集、标签、附件、批注和全文内容；这些工具是只读的，不会修改你的 Zotero 库。
 - 全文接口会返回 `content`、`indexedPages`/`totalPages`，有多个候选 PDF 时还会给出 `attachmentCandidates`。
-- 命令、参数和返回示例都在 [MCP Server 工具](mcp-tools.md)；周度文献综述会使用这套工具读库。
+- 命令、参数和返回示例都在 [Zotero MCP 工具](mcp-tools.md)；周度文献综述会使用这套工具读库。
 
 **截图**
 
-![Zotero MCP Server 启动与 tools/list（Local API）](../assets/screenshots/features/02-zotero-mcp-terminal.png){width=820}
+![Zotero MCP 启动和工具发现，截图环境尚未配置 Web API 凭据](../assets/screenshots/features/02-zotero-mcp-terminal.png){width=820}
 
 **详细**
 
-[MCP Server 工具](mcp-tools.md)
+[Zotero MCP 工具](mcp-tools.md)
 
 ### 3. 制作文献卡与快读卡 {#cards}
 
@@ -116,48 +129,50 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 从 Zotero 里的一篇论文（需要可读取的 PDF）生成可追溯的文献卡：Python 先把 PDF 转为带页锚点、完整性 canary 和插图的 Markdown，再由模型或当前 agent 写卡，最后用确定性规则检查逐字引文、页锚点和覆盖率。支持扫描件 OCR 回退、9 类主体卡模板、不可变版本保存，以及不做证据校验的轻量快读卡。
 
+> 「用当前会话读 Zotero 条目 ABCD1234 的 PDF，给我一张带页码和原文引句的证据卡草稿，先不保存正式版。」
+
 **步骤**
 
 1. 确认论文在 Zotero 里已有可读 PDF。先搜索并选定条目：
 
-   ```bash
-   uv run hydrolitagent cards paper-input --user-library --query "论文题名或 DOI" --json
-   ```
+    ```bash
+    uv run hydrolitagent cards paper-input --user-library --query "论文题名或 DOI" --json
+    ```
 
-   选定后把 READY 输入记录保存为文件：
+    选定后把 READY 输入记录保存为文件：
 
-   ```bash
-   uv run python scripts/paper_input.py --user-library --item-key ABCD1234 --output paper-input.json
-   ```
+    ```bash
+    uv run python scripts/paper_input.py --user-library --item-key ABCD1234 --output paper-input.json
+    ```
 
 2. 生成主体卡。两条路选一条：
 
-   **交给当前 agent（不需要额外的模型 API key）**
+    **交给当前 agent（不需要额外的模型 API key）**
 
-   ```bash
-   uv run hydrolitagent cards run prepare --paper-input paper-input.json --run-dir .runtime/card-run --json
-   # agent 读运行目录里的 paper.md / request.json / README.md，并按 schema 写 response.json
-   uv run hydrolitagent cards run finalize --run-dir .runtime/card-run --paper-input paper-input.json --json
-   ```
+    ```bash
+    uv run hydrolitagent cards run prepare --paper-input paper-input.json --run-dir .runtime/card-run --json
+    # agent 读运行目录里的 paper.md / request.json / README.md，并按 schema 写 response.json
+    uv run hydrolitagent cards run finalize --run-dir .runtime/card-run --paper-input paper-input.json --json
+    ```
 
-   **直连模型 API（默认 DeepSeek）**
+    **直连模型 API（默认 DeepSeek）**
 
-   ```bash
-   uv run hydrolitagent cards evidence-generate --paper-input paper-input.json --ai-provider direct --json
-   ```
+    ```bash
+    uv run hydrolitagent cards evidence-generate --paper-input paper-input.json --ai-provider direct --json
+    ```
 
 3. 校验草稿；只有校验通过后，才保存为不可变版本：
 
-   ```bash
-   uv run hydrolitagent cards evidence-validate --draft <草稿目录>/draft.json --paper-input paper-input.json --json
-   uv run hydrolitagent cards card-save --draft <草稿目录>/draft.json --json
-   ```
+    ```bash
+    uv run hydrolitagent cards evidence-validate --draft <草稿目录>/draft.json --paper-input paper-input.json --json
+    uv run hydrolitagent cards card-save --draft <草稿目录>/draft.json --json
+    ```
 
-4. 如果只需要先了解论文行情，用轻量快读卡（不会写 `PASS`，也不是证据卡）：
+4. 只想快速了解论文时，也可以直接从 `READY` 输入和简短正文 `quick.md` 制作快读卡，跳过第 2、3 步。
 
-   ```bash
-   uv run hydrolitagent cards brief --paper-input paper-input.json --body quick.md --json
-   ```
+    ```bash
+    uv run hydrolitagent cards brief --paper-input paper-input.json --body quick.md --json
+    ```
 
 **结果**
 
@@ -181,32 +196,34 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 把多张已经校验的文献卡聚合成长期演化的候选主题：生成新主题、更新已有主题、合并或拆分、按主题做定向精读并回填修订。来源数不够时不硬凑主题；精读覆盖不足时会先退回补证。候选主题不会被自动升级为正式主题。
 
+> 「只读检查主题池，列出已经登记的主题和注册表以外的候选目录，先别合并或归档。」
+
 **步骤**
 
 1. 先有若干可用的已校验文献卡，然后运行主题流程：
 
-   ```bash
-   uv run hydrolitagent cards themes-run --json
-   ```
+    ```bash
+    uv run hydrolitagent cards themes-run --json
+    ```
 
-   如果不想配置模型 API key，交给当前 agent 分步做：
+    如果不想配置模型 API key，交给当前 agent 分步做：
 
-   ```bash
-   uv run hydrolitagent cards run prepare --theme --run-dir .runtime/theme-session --json
-   # agent 读 request.json 后写 response.json
-   uv run hydrolitagent cards run finalize --theme --run-dir .runtime/theme-session --json
-   ```
+    ```bash
+    uv run hydrolitagent cards run prepare --theme --run-dir .runtime/theme-session --json
+    # agent 读 request.json 后写 response.json
+    uv run hydrolitagent cards run finalize --theme --run-dir .runtime/theme-session --json
+    ```
 
-   重复 `finalize` 直到状态变成 `COMPLETED`；`themes-run` 的 `--dry-run` 可以只预览，`--migrate-only` 只接入已有旧成果、不调用模型。
+    重复 `finalize` 直到状态变成 `COMPLETED`；`themes-run` 的 `--dry-run` 可以只预览，`--migrate-only` 只接入已有旧成果、不调用模型。
 
 2. 查看和维护主题池：
 
-   ```bash
-   uv run hydrolitagent cards themes-audit --json          # 只读审计
-   uv run hydrolitagent cards themes-prune --json          # 默认 dry-run
-   uv run hydrolitagent cards themes-prune --apply --json  # 归档孤儿到 themes/orphans/
-   uv run hydrolitagent cards themes-merge --canonical TH-... --retire TH-... --reason "..." --json
-   ```
+    ```bash
+    uv run hydrolitagent cards themes-audit --json          # 只读审计
+    uv run hydrolitagent cards themes-prune --json          # 默认 dry-run
+    uv run hydrolitagent cards themes-prune --apply --json  # 归档孤儿到 themes/orphans/
+    uv run hydrolitagent cards themes-merge --canonical TH-... --retire TH-... --reason "..." --json
+    ```
 
 **结果**
 
@@ -231,13 +248,15 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 把机器产物重排成一套给人读、能互相跳转的 Markdown：首页 `HOME.md`、卡片索引、阅读版卡片、主题阅读页和快读卡索引。机器原稿不被修改；阅读层可以随时从原稿重建。
 
+> 「用已有文献卡重建 Obsidian 阅读层，告诉我 HOME.md 在哪里、有没有断链。保留原稿。」
+
 **步骤**
 
 1. 日常不需要手动命令：校验通过、保存卡片、单篇 `finalize` 或主题流程完成后，阅读层会自动刷新。第一次用或想强制重建时运行：
 
-   ```bash
-   uv run hydrolitagent cards index --json
-   ```
+    ```bash
+    uv run hydrolitagent cards index --json
+    ```
 
 2. 打开 Obsidian，选择 **Open folder as vault**，选择**产物根**（默认 `outputs/`），不要选仓库根或 `outputs/zotero/`。从 `HOME.md` 开始。
 3. 使用自定义产物根时，生成命令加 `--root <产物根>`。
@@ -271,9 +290,10 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 1. 确保上面的 Zotero MCP Server 可用，并允许 agent 读取全文（Local API）。
 2. 对 agent 说：
 
-   > 「做一期本周文献综述：取最近 7 天新入库的论文。」
+    > 「做一期本周文献综述，先列出最近 7 天新入库的论文，等我确认后再精读。」
 
-   也可以指定时间范围或某个 Zotero 合集。agent 会先列出候选论文和日期，请你确认后开始精读。
+    也可以指定时间范围或某个 Zotero 合集。agent 会先列出候选论文和日期，请你确认后开始精读。
+
 3. 确认后，agent 逐篇读全文、写分析卡、聚类并起草文章；评估和修订由独立 agent 完成。文章之间有真实共同主题时才合并，否则拆成多篇。
 
 **结果**
@@ -298,22 +318,23 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 **步骤**
 
-1. 准备 `draft.md`，对 agent 说「把这份周报初稿按 weekly-report-skill 整理成公众号稿」。
+1. 准备 `draft.md`，对助手说「按 weekly-report-skill 把 draft.md 整理成公众号稿，先给我看正文和配图建议，不上传」。
 2. 生成配图并确认图片来源：
 
-   ```bash
-   uv run python -m hydrolitagent.literature.wechat.figure article.md
-   ```
+    ```bash
+    uv run python -m hydrolitagent.literature.wechat.figure article.md
+    ```
 
-   默认优先从论文 PDF 抽取核心图，失败时用 CogView 生成示意图；结果目录里会有 `figures.json`。`weekly-report-skill` 还能根据整期导读生成封面并上传为公众号永久素材。
+    默认优先从论文 PDF 抽取核心图，失败时用 CogView 生成示意图；结果目录里会有 `figures.json`。`weekly-report-skill` 还能根据整期导读生成封面并上传为公众号永久素材。
+
 3. 先做干跑检查排版和图片注入，再写入草稿箱：
 
-   ```bash
-   uv run python -m hydrolitagent.literature.wechat.push article.md --dry-run
-   uv run python -m hydrolitagent.literature.wechat.push article.md --figures figures/figures.json --thumb <media_id>
-   ```
+    ```bash
+    uv run python -m hydrolitagent.literature.wechat.push article.md --dry-run
+    uv run python -m hydrolitagent.literature.wechat.push article.md --figures figures/figures.json --thumb <media_id>
+    ```
 
-   润色命令是 `wechat.polish`；它默认会覆盖输入文件，想保留原稿请复制一份或加 `-o`。
+    润色命令是 `wechat.polish`；它默认会覆盖输入文件，想保留原稿请复制一份或加 `-o`。
 
 **结果**
 
@@ -341,21 +362,21 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 1. 首次安装 Python 可选依赖和视频工具（需要系统里有 Git、Node.js 20+、FFmpeg/FFprobe）：
 
-   ```bash
-   uv sync --locked --extra paper-video
-   uv run --locked --extra paper-video python scripts/paper_video.py setup
-   ```
+    ```bash
+    uv sync --locked --extra paper-video
+    uv run --locked --extra paper-video python scripts/paper_video.py setup
+    ```
 
-2. 对 agent 说「把 Zotero 里的《论文题名》做成中文动画课」，或使用准备好的单篇输入：
+2. 对助手说「把 paper.pdf 做成中文动画课，先给我看分镜和原图出处，确认后再配音渲染」。也可以使用准备好的单篇输入。
 
-   ```bash
-   # 先准备运行目录（二选一）
-   uv run --locked --extra paper-video python scripts/paper_video.py prepare --paper-input paper-input.json
-   uv run --locked --extra paper-video python scripts/paper_video.py prepare --pdf paper.pdf
+    ```bash
+    # 先准备运行目录（二选一）
+    uv run --locked --extra paper-video python scripts/paper_video.py prepare --paper-input paper-input.json
+    uv run --locked --extra paper-video python scripts/paper_video.py prepare --pdf paper.pdf
 
-   # agent 在打印出的运行目录里完成 claims、scenes 和渲染；最后收口
-   uv run --locked --extra paper-video python scripts/paper_video.py finish <运行目录>
-   ```
+    # agent 在打印出的运行目录里完成 claims、scenes 和渲染；最后收口
+    uv run --locked --extra paper-video python scripts/paper_video.py finish <运行目录>
+    ```
 
 **结果**
 
@@ -379,20 +400,22 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 把现成的音频（可一次给多个文件，对应 B 站稿件的多个 P）自动生成封面、用 ffmpeg 合成 1080p MP4，再通过 `biliup` 上传。适合把每周播客或讲解音频投稿到 B 站。
 
+> 「用 podcast.mp3 预演一期《水文 AI 周报》，给我看封面和本地 MP4，不上传 B 站。」
+
 **步骤**
 
 1. 安装 `ffmpeg` 和 `biliup`，确认两者在终端里可用；在**真实终端**里登录一次 B 站：
 
-   ```bash
-   biliup -u ~/.bilibili/cookies.json login
-   ```
+    ```bash
+    biliup -u ~/.bilibili/cookies.json login
+    ```
 
 2. 先干跑，确认封面和视频：
 
-   ```bash
-   uv run python -m hydrolitagent.literature.bilibili_upload podcast.mp3 \
-     --title "水文AI周报" --tags "AI,水文" --dry-run
-   ```
+    ```bash
+    uv run python -m hydrolitagent.literature.bilibili_upload podcast.mp3 \
+      --title "水文AI周报" --tags "AI,水文" --dry-run
+    ```
 
 3. 确认无误后去掉 `--dry-run` 上传。多个音频文件放在同一条命令里就是多 P 稿件。
 
@@ -412,44 +435,43 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
 
 [文献深度处理](literature.md)
 
-### 10. 把视频做成中文笔记 {#video-notes}
+### 10. 下载视频与制作中文笔记 {#video-notes}
 
 **功能**
 
-B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正文 → 抽帧配图 → 排版，得到中文笔记。支持云端 ASR/视觉优先、失败回退本地 faster-whisper + DeepSeek；生成结果不会自动入库，需要人工确认后导入 vault。
+下载 YouTube 或 B 站单集，或将在线单集、带视频轨的本地文件转成中文图文笔记。只下载无需模型密钥。需要看稿和配图时再生成笔记，导入前先审核。
+
+> 「用周会.mp4 和周会.srt 做图文笔记。先说明哪些内容要发给模型，等我确认再生成，暂不导入。」
 
 **步骤**
 
-1. 安装可选依赖并检查：
+1. 安装 FFmpeg 和 FFprobe。YouTube 还需 Node.js 22+ 或 Deno 2.3+。第一条只检查环境，第二条会下载媒体。
 
-   ```bash
-   uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes setup
-   ```
+    ```bash
+    uv run --locked --extra video-notes hydrolitagent video setup --json
+    uv run --locked --extra video-notes hydrolitagent video download "https://youtu.be/X4SyCMN4P8Y" --json
+    ```
 
-2. 生成笔记：
+2. 生成笔记需要 DeepSeek。先确认可以把相应内容发给所选模型。`--cloud off` 只关闭百炼转写与视觉，文字和选取的画面仍可能发送给 DeepSeek。按来源任选一条。
 
-   ```bash
-   # B 站 BV 号
-   uv run --extra video-notes python -m hydrolitagent.literature.video_notes run BV1REx46NEc4
+    ```bash
+    uv run --locked --extra video-notes hydrolitagent video run "https://youtu.be/X4SyCMN4P8Y"
+    uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
+    uv run --locked --extra video-notes hydrolitagent video run "周会.mp4" --subs "周会.srt"
+    ```
 
-   # 本地视频；--cloud auto/on/off 控制是否优先使用云端 ASR/视觉
-   uv run --extra video-notes python -m hydrolitagent.literature.video_notes run ~/周会.mp4 --cloud auto
-   ```
+3. 检查 `note.md` 和配图，用刚才的来源预演导入。下面以 BV 号为例。目标是其他库时加 `--vault "<库根>"`。
 
-3. 人工查看 `note.md` 后，再导入 vault：
+    ```bash
+    uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
+    ```
 
-   ```bash
-   uv run --extra video-notes python -m hydrolitagent.literature.video_notes import BV1REx46NEc4 --into-vault
-   ```
-
-   不加 `--into-vault` 只预演。旧版按 BV 号命名的目录可以用 `video_notes migrate` 迁移，默认也是预演。
+    确认目标无误后，在同一条命令末尾加 `--into-vault`。
 
 **结果**
 
-- 生成目录在 `$OUT/video-notes/<名字>/`：`note.md`、`note.html`、`images/`、`transcript.json`、`polished.json`、`outline.json`、`bodies.json`、`meta.json` 等。
-- 导入后写入 vault 的 `sources/videos/<名字>.md` 和 `media/videos/<名字>/`，并向 `log.md` 追加一条记录；同一篇不会重复记录。
-- 纯音频文件暂不支持（配图依赖视频轨）；付费/登录/地区限制由 `yt-dlp` 处理；生成内容入库前必须人工过一遍。默认模型、云端策略和超时限制见详细页。
-- 共享服务模式下视频处理只在独立 Worker 运行，通过 MCP 申请、独立批准计算、看稿和归档；切换后手机工作流需等 MyOpenClaw 等宿主接入，详见[共享归档、Worker 与迁移切换](library-archive.md)。
+- `download` 返回 `media.mp4` 的位置。`run` 默认在 `$OUT/video-notes/<名字>/` 生成 `note.md`、`note.html`、`images/`、转写及中间稿。
+- 导入后，正文在 `sources/videos/`，配图在 `media/videos/`，根目录 `log.md` 记录导入。未指定 `--vault` 时导入文献产物根。
 
 **截图**
 
@@ -457,7 +479,7 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **详细**
 
-[视频笔记](video-notes.md)
+[视频笔记](video-notes.md) · [独立视频服务](#video-service) · [共享库的视频归档](library-archive.md#worker-jobs)
 
 ## 主题素材、采集与统计
 
@@ -467,33 +489,35 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 把一个学习主题维护成一个文件夹：人写的 `index.md` 目标与路线、`mapping.toml`、`refs.toml` 引用和 `materials/` 本地文件。生成器把论文主题页、视频笔记、资料与链接汇总成可重建的索引；支持只读搜索、位置查询和任意 vault 目录。
 
+> 「在当前主题库里搜“山洪 雷达”，列出匹配的主题和目录，先不要新建。」
+
 **步骤**
 
-1. 首次先选主题库位置（之后也可以按命令传入 `--vault`）：
+1. 先核对本机库位置。只读和预演可以直接运行。
 
-   ```bash
-   uv run hydrolitagent topics config show --json
-   uv run hydrolitagent topics config set-vault "/path/to/Obsidian"
-   ```
+    ```bash
+    uv run hydrolitagent topics config show --json
+    uv run hydrolitagent topics list --json
+    ```
 
-   首次实际写入时，交互终端会询问一次；agent/JSON 模式不会猜，未确认时会退出 2 并返回 `VAULT_SELECTION_REQUIRED`。
+    首次写入前，若 `confirmed=false`，按[主题库选择说明](topics.md#vault)选定目录，再运行上面两条命令。确认 `available=true`，并检查同名主题。若指定本次目录，所有命令都加同一个 `--vault "<库根>"`。
 
-2. 新建主题、加素材和搜索：
+2. 找不到现有主题时才新建。用 `show` 找到正文位置，再添加素材。
 
-   ```bash
-   uv run hydrolitagent topics new flood-learn --title "山洪学习路线"
-   uv run hydrolitagent topics add flood-learn ./讲义.pdf --sub week1
-   uv run hydrolitagent topics add flood-learn https://example.com/tutorial --title "教程"
-   uv run hydrolitagent topics search "山洪 雷达" --json
-   ```
+    ```bash
+    uv run hydrolitagent topics new flood-learn --title "山洪学习路线"
+    uv run hydrolitagent topics show flood-learn --json
+    uv run hydrolitagent topics add flood-learn ./讲义.pdf --sub week1
+    uv run hydrolitagent topics add flood-learn https://example.com/tutorial --title "教程"
+    uv run hydrolitagent topics search "山洪 雷达" --json
+    ```
 
-3. 重建索引并查看位置：
+3. 手动编辑 `index.md` 后，重建并核对结果。
 
-   ```bash
-   uv run hydrolitagent topics build --json
-   uv run hydrolitagent topics list --json
-   uv run hydrolitagent topics show flood-learn
-   ```
+    ```bash
+    uv run hydrolitagent topics build --topic flood-learn --json
+    uv run hydrolitagent topics show flood-learn --json
+    ```
 
 **结果**
 
@@ -515,28 +539,42 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **功能**
 
-把一篇公开网页整理成带证据引用的 Markdown 笔记，登记到一个或多个主题。网页阅读和摘要由当前会话/宿主完成，MyLibrary 只校验输入、保存笔记、登记引用并重建索引。本地 CLI 采集保留；已启用发布服务的共享库可通过通用 MCP `web_note` 预览、独立批准后归档；旧手机直连、独立安装器和私有会话路径已退役。
+把公开网页的摘录和解读保存为带引用的 Markdown 笔记。网页由你或助手阅读，采集程序核对引文编号、登记主题并生成索引。
+
+> 「用 prepare.json 预演本地网页采集，只列出候选主题，不保留任务或写入笔记。」
 
 **步骤**
 
-1. 本地采集使用 `uv run hydrolitagent capture <prepare|commit|cancel|read|doctor|sync> --json`，默认从标准输入读 UTF-8 JSON，也可用 `--input <file>`；证据与命令见[本地网页采集与网页笔记](mobile-capture.md)。本地脚本自行提供唯一 `request_id`，不要设置或伪造会话环境变量。
-2. 共享服务使用 `preview_change` 提交 `web_note`（`schema_version=1` 的 `source`/`note`）加 `topic` 或 `new_topic`；`web_note` 与链接、附件、计算来源互斥，业务参数上限 1 MiB，只有标题时不能发布正文。
-3. 查看预览后由主人在本地终端或受信网关独立批准，再由原会话 `commit_change` 提交；模型不能自行批准或伪造确认串。之后可用 `read_web_note` 按 URL 分页读回。
-4. 手机工作流需等待 MyOpenClaw 等宿主项目接入新的可信网关与独立确认后另行启用；切换前先只读验证。
+1. 检查主题库，按[本地证据示例](mobile-capture.md#evidence)准备 `prepare.json`，每次新请求使用唯一的 `request_id`。
+2. 本地预览候选主题。返回 `needs_choice` 时核对标题、来源和摘录，选定主题后再继续。
+
+    ```bash
+    uv run hydrolitagent capture doctor --json
+    uv run hydrolitagent capture prepare --input prepare.json --json
+    ```
+
+3. 把相同的 `request_id` 和选中的主题编号或标识写入 `commit.json`，确认后执行。
+
+    ```bash
+    uv run hydrolitagent capture commit --input commit.json --json
+    ```
+
+    共享库走[网页归档](mobile-capture.md#shared)，用 `preview_change` 传 `web_note`，另行批准后由原会话提交。
 
 **结果**
 
-- 网页笔记写到 `<vault>/sources/web/<来源标识>.md`；主题引用写入 `refs.toml`，并更新主题锚点为同一个来源的多主题共用。生成页和主题索引会重建。
-- 同一网页重发（包括去跟踪参数后的等价 URL）会找回已有笔记并保留人工修订；不同内容拒绝覆盖；无法确定是哪篇时会要求澄清，不会猜。
-- 可选把一份阅读副本用 rclone 发到你配置的私有 Drive 目录并回读校验；默认关闭，不创建公开分享链接、不双向同步。说明和错误码见详细页。
+- 正文写入 `sources/web/<来源标识>.md`，主题的 `refs.toml` 保存引用。使用 `capture read` 可按 URL 读回。
+- 同一来源可以关联多个主题。已有笔记保留人工修订。只有标题时不生成正文。
 
 **截图**
 
-![本地采集协议 prepare → commit](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
+示例用 `--vault ./vault` 指定临时库，从两个候选中选定 `flood`。
+
+![本地网页采集，选定候选后保存到主题](../assets/screenshots/features/12-mobile-capture-terminal.png){width=820}
 
 **详细**
 
-[本地网页采集与网页笔记](mobile-capture.md) · [共享归档与迁移](library-archive.md)
+[本地网页采集与网页笔记](mobile-capture.md) · [审批归档与迁移](library-archive.md)
 
 ### 13. 统计学者与机构发文 {#scholars}
 
@@ -544,25 +582,27 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 按人/机构查询 OpenAlex，确认作者身份后统计某时间窗口内的论文数、第一/通讯作者、年份期刊分布和研究方向。支持单人、批量名单，输出可逐篇复核的 CSV/JSON/Markdown；中文文献可以通过网页检索补充候选和人工确认清单进入统计，但候选不会自动计入。
 
+> 「在 OpenAlex 查张三（Zhang San），先列出同名作者和机构，等我确认身份后再统计 2021 年以来的发文。」
+
 **步骤**
 
 1. 先确认作者身份，同名时只列候选：
 
-   ```bash
-   uv run hydrolitagent scholars resolve --name "张三" --name-en "Zhang San" --json
-   ```
+    ```bash
+    uv run hydrolitagent scholars resolve --name "张三" --name-en "Zhang San" --json
+    ```
 
 2. 单人统计或批量名单：
 
-   ```bash
-   uv run hydrolitagent scholars stats --name "张三" --name-en "Zhang San" \
-     --institute "某研究所" --output-dir outputs/scholars/2026-12-24 --json
+    ```bash
+    uv run hydrolitagent scholars stats --name "张三" --name-en "Zhang San" \
+      --institute "某研究所" --output-dir outputs/scholars/2026-12-24 --json
 
-   uv run hydrolitagent scholars batch --roster configs/scholars_roster.example.csv \
-     --output-dir outputs/scholars/2026-12-24 --json
-   ```
+    uv run hydrolitagent scholars batch --roster configs/scholars_roster.example.csv \
+      --output-dir outputs/scholars/2026-12-24 --json
+    ```
 
-   用 `--web-search deepseek|firecrawl` 只产候选；人工确认后，重跑时加 `--supplement <confirmed.csv>` 才计入统计。
+    用 `--web-search deepseek|firecrawl` 只产候选；人工确认后，重跑时加 `--supplement <confirmed.csv>` 才计入统计。
 
 **结果**
 
@@ -589,9 +629,10 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **步骤**
 
-1. 在 Zotero 里确定要读的文献，告诉 agent：「用 `hydrology-evidence-cards` 给这篇论文做证据卡」。
+1. 在 Zotero 里确定要读的文献，告诉助手「用 `hydrology-evidence-cards` 给这篇论文做证据卡，分开标明作者结论和你的判断，先不建立正式主题」。
 2. 按 skill 的阅读顺序查参考、建卡、做人工核对，并用对应校验脚本检查结构：
-   `new_card.py` 建卡，`validate_card.py`/`validate_batch.py` 做规则校验。
+    `new_card.py` 建卡，`validate_card.py`/`validate_batch.py` 做规则校验。
+
 3. 需要主题综合时，使用 `hydrology-theme-synthesis`：先冻结研究问题和运行账，选择发现路线，创建初步主题并记录人工决定，再从证据卡构建既定主题，最后运行主题/运行账校验。机器校验通过不等于科学结论正确。
 
 **结果**
@@ -614,27 +655,33 @@ B 站视频或本地音视频 → 转写 → 校对分段 → 切章 → 写正�
 
 **功能**
 
-不调用模型、不读取你的论文，也不修改库，只检查路径、产物根、转换器、运行器和模型选择。遇到写不进去、模型没有配置、转换失败时，先跑这些命令。
+遇到无法写入、模型未配置或转换失败时，先检查路径、转换器和运行器。以下本机检查不调用模型。需要检查 Zotero 凭据时，再单独做联网自检。
+
+> 「检查文献产物目录能否写入、制卡转换器是否可用，列出需要处理的项，不调用模型。」
 
 **步骤**
 
-```bash
-# 产物路径、可写性（Windows 沙箱）
-uv run hydrolitagent paths
-uv run hydrolitagent paths --check
+1. 检查产物目录和写入权限。
 
-# 文献卡平台的转换器、运行器、存储与可选 OCR/版面后端
-uv run hydrolitagent cards doctor --json
+    ```bash
+    uv run hydrolitagent paths
+    uv run hydrolitagent paths --check
+    ```
 
-# 当前模型、运行器和产物根
-uv run hydrolitagent cards ai-config --json
+2. 制卡遇到问题时，检查转换器、运行器、存储和当前模型。
 
-# 论文入库链路（.env / Zotero API / GDrive）
-uv run python scripts/download_paper.py --setup-check
+    ```bash
+    uv run hydrolitagent cards doctor --json
+    uv run hydrolitagent cards ai-config --json
+    ```
 
-# 视频笔记依赖
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup
-```
+3. 视频下载遇到问题时，离线检查下载依赖。
+
+    ```bash
+    uv run --locked --extra video-notes hydrolitagent video setup --json
+    ```
+
+4. 准备入库时再运行 `uv run python scripts/download_paper.py --setup-check`。它会请求 Zotero Web API，并在配置的论文目录试写、删除一个文件。
 
 **结果**
 
@@ -653,23 +700,34 @@ uv run --extra video-notes python -m hydrolitagent.literature.video_notes setup
 
 **功能**
 
-把一组论文 Markdown 或已有抽取结果做成带社区检测的知识图谱，支持多个 LLM 后端、增量更新、多个主题图合并，以及关键词、邻居、最短路径、社区查询。产出 `graph.json`、交互式 `graph.html` 和报告。开发文档把它列为尚在整理的知识图谱能力，不是当前面向用户的主线承诺。
+把论文 Markdown 或已有抽取结果做成知识图谱，按关键词查节点、邻居、路径和社区。这项功能仍在实验阶段。
+
+> 「在已有的 outputs/graph/graph.json 里搜索“洪水”，列出匹配节点，不重新抽取。」
 
 **步骤**
 
-```bash
-uv run hydrolitagent prepare papers/your-topic
-uv run hydrolitagent extract papers/your-topic --backend deepseek
-uv run hydrolitagent graph papers/your-topic --output outputs/graph
-uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
-```
+1. 将 `papers/your-topic` 换成论文目录。每个项目使用独立的工作目录，避免混用 `graphify-out/` 中的旧抽取结果。
 
-其他入口：`graph --update` 只处理新增或变化的文件；`merge --graphs-dir <dir>` 合并多个主题图；`query` 支持 `--neighbors`、`--path`、`--community`。各命令的当前参数以 `--help` 为准。
+    ```bash
+    uv run hydrolitagent prepare papers/your-topic
+    ```
+
+2. 生成语义抽取结果。以下命令会把材料发送给 DeepSeek，可能产生模型费用。已有相应抽取文件时可跳过。
+
+    ```bash
+    uv run hydrolitagent extract papers/your-topic --backend deepseek
+    ```
+
+3. 构图后按关键词查询。
+
+    ```bash
+    uv run hydrolitagent graph papers/your-topic --output outputs/graph
+    uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
+    ```
 
 **结果**
 
-- 输出目录里有图谱 JSON、可交互 HTML 和报告；查询命令从这些文件中读取节点、边和社区。
-- 维护成本和技术债见[模块架构](../development/architecture.md)；新用户先走论文、文献卡和主题主线，不要从知识图谱开始。
+`outputs/graph/` 包含 `graph.json`、可交互的 `graph.html` 和报告。用 `query` 的 `--neighbors`、`--path` 或 `--community` 做进一步查询。`merge --graphs-dir <dir>` 可以合并多个主题图。
 
 **截图**
 
@@ -678,3 +736,147 @@ uv run hydrolitagent query outputs/graph/graph.json --search "洪水"
 **详细**
 
 [模块架构](../development/architecture.md)
+
+## 视频服务与研究练习
+
+### 17. 用独立视频服务取回文稿和图片 {#video-service}
+
+**功能**
+
+让一个或多个客户端通过 MCP 或 HTTP 处理 YouTube、B 站单集。无需绑定主题库。只在本机下载或处理本地文件时，直接用[视频命令](#video-notes)。
+
+> 「用独立视频服务检查下载环境，再查 BV1REx46NEc4 的标题和时长。先不下载，也不申请计算。」
+
+**步骤**
+
+1. 先在宿主机检查依赖。把第二条命令配置为受信客户端的 stdio 启动命令。需要独立身份时按[HTTP 接入说明](video-service.md#http)分配凭据。
+
+    ```bash
+    uv run --locked --extra video-notes hydrolitagent video setup --json
+    uv run --locked --extra video-notes hydrolitagent video mcp
+    ```
+
+2. 连接后调用 `check_video_environment`。只取媒体用 `download_video`，完整笔记用 `submit_video_job`。两者都传 `url` 和本次的 `request_id`。
+3. 收到 `needs_consent` 时先核对来源、处理时长上限和可能产生的模型费用。本人在服务宿主的交互终端[独立批准](video-service.md#consent)后，由原客户端调用 `authorize_video_job`。完整任务需要 DeepSeek 和百炼，不会改用本地转写。
+4. 用 `get_video_job` 查进度。到 `ready` 后用 `read_video_preview` 读完各页，再用 `read_video_image` 从第 1 张开始查看配图。
+
+**结果**
+
+下载任务将媒体保留在服务主机上。图文任务生成 `note.md`、`note.html` 和 `images/`，客户端可以读文稿和图片。服务不会自动导入知识库。
+
+**截图**
+
+![独立视频服务的本机检查与工具发现](../assets/screenshots/features/17-video-service-terminal.png){width=820}
+
+**详细**
+
+[独立视频服务](video-service.md) · [本机导入笔记](video-notes.md#import) · [共享库的独立 Worker](library-archive.md#worker-jobs)
+
+### 18. 用公开论文练习科研判断 {#research-taste}
+
+**功能**
+
+先练习把科学问题写成可检验的判据，或设计一个能区分不同解释的实验，再对照论文证据。内置练习无需连接个人库。
+
+**步骤**
+
+1. 告诉助手「用 research-taste 带我练一题，先等我回答」，也可以自己查看题目。
+
+    ```bash
+    uv run hydrolitagent taste start
+    ```
+
+2. 默认正式课是 `case-002`。先说明自己的选择和理由，再看原文依据。需要时可以要提示或跳过。演示课另用 `taste start --case case-001`。
+3. 看完解释说「继续」，在改变了条件的情境里再判断一次。想下次复习时，请助手给一张复习单。
+
+**结果**
+
+`view` 展示当前阶段的材料，`state` 只用于推进本轮。CLI 不接收你的答案，反馈由助手在对话中给出。备课时可用 `taste sources` 只读查询主题引用的卡片，不读取卡片正文。
+
+**截图**
+
+![正式课 case-002 的背景和第一道判断题](../assets/screenshots/features/18-research-taste-terminal.png){width=820}
+
+**详细**
+
+[科研品味训练](research-taste.md) · [查询备课候选](research-taste.md#sources)
+
+## 多客户端共享资料
+
+以下共享服务按[未发布候选](../releases/unreleased.md)说明。旧手机直连已退役，真实网关和手机工作流仍待宿主接入。
+
+### 19. 从多个客户端查询同一个主题库 {#library-read}
+
+**功能**
+
+列主题、搜关键词、看素材和学习路线。同一 Windows 用户可复用本机后台进程。需要为不同客户端分别授权时，部署独立的共享服务。
+
+> 「用 Windows 本机的 local 库搜索“河流洪水”，列出匹配主题和学习路线，只读查询。」
+
+**步骤**
+
+1. 在 Windows 上核对主题库，确保 `confirmed` 和 `available` 都为 `true`，且库中已有 `topics/`。
+
+    ```powershell
+    uv run hydrolitagent topics config show --json
+    uv run hydrolitagent topics list --json
+    ```
+
+2. 启动并检查本机服务。把 `config` 返回的 `mylibrary` 项合并到受信客户端的 `mcpServers`，刷新工具。
+
+    ```powershell
+    uv run python -m scripts.library_windows up
+    uv run python -m scripts.library_windows check
+    uv run python -m scripts.library_windows config
+    ```
+
+3. 让客户端调用 `list_topics`，传 `{"vault":"local"}`。Linux/Docker 用户改走[共享部署](library-service.md#docker)，用 `python3 -m scripts.library_service smoke` 在临时样例库验证。
+
+**结果**
+
+- Windows 本机只提供 `list_topics`、`search_topics`、`get_topic` 和 `get_topic_route`。`check` 会校验工具并查询实际主题总数。
+- Docker 共享服务默认只读主题。要看网页或视频笔记，另授 `notes.read`。若 `check` 只返回 `health_only`，说明服务可达，尚未验证库查询。
+
+**截图**
+
+下图的隔离测试库 `demo` 返回 `rain` 和 `river` 两个主题。实际使用时，Windows 本机传 `local`，Docker 样例库传 `sample`。
+
+![隔离样例库的 MCP 只读查询](../assets/screenshots/features/19-library-read-terminal.png){width=820}
+
+**详细**
+
+[Windows 本机只读](library-service.md#windows) · [共享服务与客户端注册](library-service.md#clients) · [通用 MCP 接入与权限](library-mcp.md)
+
+### 20. 预览并批准共享库写入与计算 {#library-archive}
+
+**功能**
+
+把链接、网页笔记或文件归入共享主题，也可申请独立 Worker 处理视频或快读卡。发布服务和权限都要显式开启。旧版部署先按[离线迁移与回退](library-archive.md#migration)核对备份、停机和任务排空情况。
+
+> 「预览把 https://example.org/flood 加入共享库的 river 主题，列出要改的文件，先不要提交。」
+
+**步骤**
+
+1. 在 Docker 宿主用临时样例库演练预览、审批、提交与回查。
+
+    ```sh
+    python3 -m scripts.library_service smoke --publish
+    ```
+
+2. 真实归档前先通过只读查询，按[部署说明](library-archive.md#publish)启用发布，给指定客户端授予 `archive.write`。先调用 `preview_change` 核对来源、主题和拟写文件。预览较长时调用 `read_preview`，把 `next` 作为下一页的 `offset`。
+3. 本人在宿主交互终端或受信网关中独立批准。原会话再凭预览返回的 `job` 和 `confirmation` 调用 `commit_change`。模型无权批准。
+4. 如需计算，另启用 Worker 并授予 `worker.execute`。本地视频的原片备份、付费计算、最终归档分别批准。先读完草稿和配图，再决定是否归档。
+
+**结果**
+
+`saved` 后通过 `get_receipt` 回查路径与发布版本。中断时先用 `pending_change` 查未完成的发布。样例演练只验证临时库和模拟客户端，无法证明真实手机端已接通。
+
+**截图**
+
+下图在隔离库 `demo` 中运行，独立批准由测试模拟。原会话提交后，`get_receipt` 返回 `saved` 和发布版本。
+
+![样例库里的归档预览和提交回执](../assets/screenshots/features/20-library-archive-terminal.png){width=820}
+
+**详细**
+
+[共享归档与独立审批](library-archive.md#approval) · [Worker](library-archive.md#worker-jobs) · [迁移与回退](library-archive.md#migration)

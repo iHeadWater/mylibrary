@@ -1,27 +1,21 @@
-# 视频笔记（YouTube / B 站 / 本地音视频）
+# 视频下载与笔记（YouTube / B 站 / 本地视频）
 
 ![视频笔记流水线产出的中文笔记与配图](../assets/screenshots/video-notes-pipeline-dsh.webp){width=820}
 
-把一条 YouTube、B 站视频或本地音视频文件做成**中文笔记 + 精确配图**，导入 Obsidian vault 后可被
-[主题素材索引](topics.md)汇总。流水线：下载/探测 → 转写 → 校对分段 → 切章 → 写正文 →
-抽帧配图 → 排版。
+用 YouTube 或 B 站单集链接下载视频、提取字幕，或生成**中文笔记与配图**。本地文件需要视频轨。生成笔记后，先看正文和配图，再决定是否导入 Obsidian 和[关联主题](topics.md)。
 
 ## 选择视频处理方式
 
-**本机 CLI（保留）**：在个人电脑或受管终端按本页后续章节直接生成并人工确认入库；生成不等于入库，适合本地批量或离线工作流。
+| 我想做什么 | 入口 | 结果与确认 |
+|---|---|---|
+| 只取字幕或下载一份视频 | 本机 `video fetch` / `video download` | 得到带时间点的字幕或媒体文件，无需模型密钥 |
+| 整理一条在线或本地视频 | 本机 `video run` | 直接调用模型生成草稿，审阅后再执行 `video import` |
+| 让不同客户端提交单集链接、查看文稿和配图 | [独立视频服务](video-service.md) | `submit_video_job` 先申请，批准并授权运行后才计算，服务不写库 |
+| 让共享库处理视频并归档 | [共享库 Worker](library-archive.md#worker-jobs) | `submit_job` 申请计算，草稿审核后另行批准归档 |
 
-**共享服务 Worker（未发布候选，真实网关接入尚未完成）**：视频下载、转写、抽帧、画面理解和模型调用只在独立 Worker 容器运行，模型凭据只给 Worker。客户端通过通用 MCP 工具提交申请、看稿并请求归档，不自行下载、解析或处理媒体：
+下面的命令都在本机运行。共享库、独立视频服务与本机 CLI 各自管理任务，请使用对应入口检查进度和结果。
 
-1. `check_worker` 检查心跳与视频配置；`online` 且 `video_configured=true` 不代表平台可达或已开通付费权限。
-2. 在线单条视频用 `submit_job` 传 `url`；本地视频先经 `/v1/files` 流式上传并**单独批准** `preserve_file` 备份原片，再用 `submit_job` 传 `preserved`；快读卡传 READY `paper_input` 题录与正文 `brief`。本地文件与飞书附件不再从手机 Profile/缓存直接读取。
-3. `needs_consent` 时核对来源、节点、数据范围与费用风险；主人在独立渠道批准后，原会话用 `authorize_job` 执行。失败后的重试需新的独立批准，避免重复计费。
-4. `get_job` 查询状态；`ready` 后用 `read_preview` 分页读完整文稿（`next` 为下一次 `offset`），`read_image` 按从 1 开始的序号读取经哈希校验的配图。Worker 不返回本地路径。
-5. `preview_change` 传 `job`、目标 `topic`/`new_topic` 与 `note`（摘要、关系、局限）；已有完整笔记追加另一主题时用原 `url` 或本地 `video_id`，复用正文、逐字稿和图片。最后单独批准 `commit_change` 后由原会话提交；`cleanup_pending` 时用 `release_job` 解除 Worker 保留。
-6. 服务未启用、Worker 离线、平台失败或配置不可用时停止并报告，不回退本地处理或旧手机直连入口。
-
-部署、独立审批、迁移与回退见[共享归档、Worker 与迁移切换](library-archive.md)；通用 MCP 契约与技能见[通用 MCP 接入](library-mcp.md)和 `integrations/mcp/skills/mylibrary-video/SKILL.md`。切换后手机工作流需等 MyOpenClaw 等宿主项目单独接入受信网关，本仓库不提供旧手机直连或热升级路径。
-
-## 只下载，或启动独立服务
+## 只下载视频 {#download}
 
 安装 FFmpeg（含 ffprobe）。YouTube 还需要 PATH 中有 Node.js 22+ 或 Deno 2.3+。仓库锁定的 `video-notes` 依赖包含 yt-dlp 及匹配的 EJS 组件。下面两条命令无需模型密钥或知识库，第一条仅检查本机，第二条实际下载媒体。
 
@@ -39,39 +33,33 @@ uv run --locked --extra video-notes hydrolitagent video download "https://youtu.
 本机 CLI 和共享服务 Worker 将同一条视频的短链、watch 链接与 Shorts 识别为同一个 `youtube-<视频 ID>`。下面本机 `fetch` 命令只取公开元数据和带时间点的字幕，返回 JSON。把示例链接替换成真实地址。
 
 ```bash
-uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk"
-uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
+uv run --locked --extra video-notes hydrolitagent video fetch "https://youtu.be/abcdefghijk"
+uv run --locked --extra video-notes hydrolitagent video fetch "https://youtu.be/abcdefghijk" --title "视频标题" --subs "字幕.vtt"
 ```
 
 `fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题，也可在归档预览中选择只保存链接。确认归档前可以同时预览新主题。完整图文模式可在获得媒体后进行语音转写。
 
-共享服务 Worker 也会复用同一套图文笔记和快读卡生成程序；是否允许云端转写/画面理解由 Worker 配置与独立计算批准决定。下文的完整 `run` 流程在**本机 PC** 上执行，会下载媒体并处理画面。将 `run` 和 `import` 示例中的 BV 号替换成同一条 YouTube 链接即可。导入时会检查该视频是否已有其他文件名的笔记，避免重复建档。
+## 生成图文笔记 {#generate}
 
-## 前提
+运行前在 `.env` 设置 `DEEPSEEK_API_KEY`，必要时指定 `DEEPSEEK_BASE_URL`。文字整理需要 DeepSeek。使用本地转写时，首次运行会下载 faster-whisper 的 small 模型。已有字幕可用 `--subs` 跳过转写。
 
-```bash
-uv run --locked --extra video-notes python -m hydrolitagent.literature.video_notes setup
-```
-
-检查项：`yt-dlp`（下载）、`faster-whisper`（转写）、`ffmpeg`（抽帧）、`DEEPSEEK_API_KEY`
-（校对/切章/写正文/看图）。首次转写会下载 small 模型（约 500MB）到 `models/`。
-
-`video-notes` 是可选 extra，不装也能用仓库其它功能。
-
-## 生成
+!!! warning "先确认材料可以交给模型"
+    `video run` 可能向所配置的模型发送音频、转写文本或画面，并产生费用。`--cloud off` 只关闭百炼转写与视觉。未获准发送材料时，停在下载或提取字幕这一步。
 
 ```bash
-# B 站
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes run BV1REx46NEc4
+# B 站，也可把 BV 号换成 YouTube 单集链接
+uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
 
-# 本地文件（带视频轨）
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes run ~/周会.mp4
+# 本地视频与同一场会议的字幕
+uv run --locked --extra video-notes hydrolitagent video run "周会.mp4" --subs "周会.srt"
 ```
+
+![本地视频配合字幕生成的笔记](../assets/screenshots/features/10-video-notes.png){width=820}
 
 常用参数：`--title`（本地文件标题）、`--subs`（用现成字幕代替转写）、`--no-subs`、
 `--work-dir`、`--clean-media`、`--quiet`、`--cloud`。
 
-### 云端优先，本地回退
+### 转写和画面理解用哪个模型 {#models}
 
 配置了私有 MaaS / DashScope 兼容端点时，`run` 会优先用云端：
 
@@ -95,32 +83,30 @@ DASHSCOPE_API_KEY=sk-...
 
 | 值 | 行为 |
 |---|---|
-| `auto`（默认） | 配置齐全且端点可用就用云端；调用失败自动回退本地 faster-whisper + DeepSeek |
-| `on` | 必须云端；缺配置或端点不可用直接报错 |
-| `off` | 完全本地，不访问云端 |
+| `auto`（默认） | 百炼端点可用时优先用它转写和读图，否则用本地 faster-whisper 转写、DeepSeek 读图 |
+| `on` | 启动时要求百炼配置和端点可用。开始处理后仍有下述回退行为 |
+| `off` | 跳过百炼，使用已有字幕或本地转写。文本和选取的画面仍可能发送给 DeepSeek |
 
-回退是**整段**的：云端 ASR 任一分块最终失败，就整段改用本地，不会把两家文本拼在一起；
-视觉首次失败后本进程内不再尝试云端。云端限制：单次音频 ≤5 分钟 / ≤10 MB base64，
-23 分钟视频会自动切 5 块。音频与帧会发送到所配置的私有端点；介意时用 `--cloud off`。
+本机模式下，百炼转写按 5 分钟分块，任一块最终失败会把整段音频改用本地转写。百炼视觉调用首次失败后，本进程改用 DeepSeek 读图。独立视频服务有[单独的模型要求](video-service.md)，不会自动切换到本地转写。
 
 产物在 `<产物根>/video-notes/<名字>/`：`note.md`、`note.html`、`images/`、`transcript.json`、
 `polished.json`、`outline.json`、`bodies.json`、`meta.json` 等。
 
-## 入库（人工门）
+## 审阅并导入 {#import}
 
-**生成不等于入库。** 先看 `note.md`，确认后再：
+先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
 
 ```bash
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes import BV1REx46NEc4 --into-vault
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
 ```
 
-不加 `--into-vault` 只预演。导入写入：
+确认目标路径和图片数量后再写入。
 
-- `<产物根>/sources/videos/<名字>.md`
-- `<产物根>/media/videos/<名字>/`（配图）
-- 追加根目录 `log.md`（同一条不重复记录）
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --into-vault
+```
 
-`--force` 覆盖同名笔记；`--vault` 指定其他 vault 根。
+导入后可在 `<库根>/sources/videos/<名字>.md` 找到正文，在 `<库根>/media/videos/<名字>/` 找到配图。根目录 `log.md` 记录本次导入。同名笔记默认不会覆盖，确定要替换时才用 `--force`。
 
 ## 笔记 frontmatter
 
@@ -143,11 +129,11 @@ tags:
 `source_id` / `source_type` / `platform` / `duration_s` / `transcript` / `themes` 是主题索引
 读取的字段。旧笔记没有这些字段也能被索引：解析器会回退到文件名里的 BV 号或文件名本身。
 
-`themes` 是人工提示，主题归属以 `topics/<slug>/mapping.toml` 为准。
+`themes` 是人工提示。按[主题与素材](topics.md)登记视频引用，或在该主题的 `mapping.toml` 中指定视频。
 
 ## 迁移旧命名
 
-早期产物用 BV 号命名目录。改成「标题（BV号）」：
+早期产物用 BV 号命名目录。要改成「标题（BV号）」，请使用下方模块入口。`hydrolitagent video` 没有 `migrate` 子命令。
 
 ```bash
 uv run --extra video-notes python -m hydrolitagent.literature.video_notes migrate          # 预演

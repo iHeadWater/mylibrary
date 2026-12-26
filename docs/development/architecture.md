@@ -18,9 +18,20 @@ hydrolitagent/
 │   ├── paper_to_zotero.py   # DOI → Zotero 条目
 │   └── zot_link_gdrive.py   # Google Drive → linked_file 附件
 ├── literature/              # 文献深度处理（从 dailyinfo 迁入）
+│   ├── download_pdf.py      # 论文下载与同步入口
+│   ├── conference_papers.py # OpenReview 会议元数据、附件与清单核验
+│   ├── video_notes/         # 单集识别、下载、转写、配图和本机导入
 │   ├── _paths.py            # 路径助手
 │   ├── bilibili_upload.py   # B 站发布
 │   └── wechat/              # 公众号（figure/polish/push）
+├── topics/                  # 主题库选择、查询、素材登记和生成页
+├── capture/                 # 本地网页证据、候选主题和归档
+├── taste/                   # 内置公开课、练习状态与只读备课候选
+├── video_service/           # 独立视频 CLI、MCP、HTTP、任务队列与人工批准
+├── library_service/         # 共享库 MCP、客户端权限与发布服务
+├── archive/                 # 归档计划、附件和发布状态
+├── storage/                 # 本地和 Drive 存储
+├── worker/                  # 共享库的独立计算节点
 ├── graph/                   # graphify 知识图谱
 ├── query/                   # 图查询
 └── scholars/                # 按人/机构统计论文产出、位次与研究方向
@@ -28,7 +39,7 @@ hydrolitagent/
 hydrolitagent/cards/         # 文献卡与主题卡（⑤ 沉淀成资产；默认 PDF→Markdown，跨平台）
 ├── cli.py                   # 14 个子命令的注册与分发（含 run 的两阶段与 doctor）
 ├── paper_input.py           # 单篇 Zotero 论文输入（个人/群组库）
-├── card_draft.py            # 单篇主体卡草稿生成
+├── application/card_draft.py # 单篇主体卡草稿生成
 ├── card_validation.py       # 主体卡确定性代码校验门禁
 ├── pdf_gate.py              # PDF 全文门禁（体积 / 可抽取字符 / SHA-256）
 ├── theme_pool.py            # 主题池：哈希链注册表 + 合并/拆分血缘
@@ -36,7 +47,10 @@ hydrolitagent/cards/         # 文献卡与主题卡（⑤ 沉淀成资产；默
 └── assets/                  # 只读资产：templates / prompts / schemas / examples / config
 
 scripts/
-├── run_paper_pipeline.sh    # 论文一键入库 Shell 脚本
+├── download_paper.py        # 论文下载、入库与会议论文核验
+├── library_windows.py       # Windows 本机只读服务
+├── library_service.py       # 共享部署、客户端和离线迁移
+├── worker_service.py        # 隔离 Worker 的宿主管理
 └── chunk_fulltext.py        # 大文档切块（weekly-review 辅助）
 
 skills/
@@ -45,6 +59,8 @@ skills/
 ├── run-paper-to-zotero/     # 论文入库 Skill（简化版）
 ├── weekly-review/           # 每周文献综述（从 dailyinfo 迁入）
 ├── paper-video/             # 单篇论文动画课
+├── mylibrary-video/         # 本机与独立视频服务使用指引
+├── research-taste/          # 公开课的分阶段授课和复习
 ├── weekly-report-skill/     # 公众号周报（迁入）
 ├── figure-skill-v2/         # 配图/封面（迁入）
 ├── bilibili-upload/         # B 站发布（迁入）
@@ -61,52 +77,30 @@ tests/                       # pytest（含迁入的 test_literature_*）
 ## 数据流
 
 ```text
-┌─────────────────────────────────────────────────────────┐
-│                     Consumer Layer                        │
-│  ┌──────────┐  ┌──────────────┐  ┌───────────────────┐ │
-│  │ Hermes   │  │ Claude Code  │  │ OpenClaw (虾酱)    │ │
-│  │ (cron)   │  │ (MCP tools)  │  │ (Discord bot)     │ │
-│  └────┬─────┘  └──────┬───────┘  └─────────┬─────────┘ │
-│       │               │                    │           │
-│       └───────────────┼────────────────────┘           │
-│                       │                                 │
-│            Skills / MCP / CLI                           │
-└───────────────────────┼─────────────────────────────────┘
-                        │
-┌───────────────────────┼─────────────────────────────────┐
-│          mylibrary — hydrolitagent (Zotero Layer)        │
-│                       │                                 │
-│  ┌────────────────────┼────────────────────────────┐    │
-│  │              MCP Server (port 8002)              │    │
-│  │  ┌──────────────┐  ┌────────────────────────┐   │    │
-│  │  │ Web API (10) │  │ Local API (2)           │   │    │
-│  │  │ pyzotero     │  │ httpx → localhost:23119 │   │    │
-│  │  └──────┬───────┘  └───────────┬────────────┘   │    │
-│  └─────────┼──────────────────────┼────────────────┘    │
-│            │                      │                     │
-│  ┌─────────▼──────────────────────▼────────────────┐    │
-│  │              Zotero Library                      │    │
-│  │  ┌─────────────────┐  ┌──────────────────────┐  │    │
-│  │  │ Web API          │  │ Local SQLite         │  │    │
-│  │  │ api.zotero.org   │  │ (full-text index)    │  │    │
-│  │  └─────────────────┘  └──────────────────────┘  │    │
-│  └─────────────────────────────────────────────────┘    │
-│                                                         │
-│  ┌─────────────────────────────────────────────────┐    │
-│  │           Paper Pipeline (CLI)                    │    │
-│  │  run_paper_pipeline.sh                            │    │
-│  │    ├─ paper-fetch (PDF download)                  │    │
-│  │    ├─ paper_to_zotero.py (metadata + Zotero API)  │    │
-│  │    └─ cleanup                                     │    │
-│  └─────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────┘
+论文标识或本地 PDF → scripts/download_paper.py → Zotero Web API 与 linked_file
+                                                     ↓ Desktop 同步
+Zotero Desktop Local API → cards paper-input → 主体卡草稿 → 校验 → 候选主题与阅读层
+                                                                    ↓
+本地网页摘录 → capture ───────────────────────────────────────→ 主题素材库
+本机视频 → video run → 人工审阅 → video import → topics add ────┘
 ```
 
-> **上图只画了 `hydrolitagent`（读库与入库为主）。** `hydrolitagent/cards/` 的数据流方向相反:自己的 Zotero 库 → 单篇输入 → PDF 全文门禁 → 单 Agent 制卡 → 代码校验 → 候选主题池;它产出的是长期可追溯的文献卡与主题卡,产物写在平台目录下且**不入库**,由运行时自建。完整流程见[平台架构](platform/architecture.md)与[平台流程](platform/flows.md)。
->
-> 两者都读 Zotero,但**走不同的客户端**:`hydrolitagent` 的 MCP 服务经 8002(容器部署),`hydrolitagent/cards/` 直连 Zotero Desktop Local API(裸 host)。为什么保留两套、各自适用什么环境,见 [ADR-0002](../adr/0002-zotero-two-clients-boundary.md)。
+文献卡从本机 Desktop 取输入，阅读产物保存在文献产物根。主题素材库可另行选址，存放人写的路线、材料和引用。`taste start` 与 `taste step` 使用包内公开课，只有 `taste sources` 按主题库配置查询已登记的卡片引用。
 
-## `server.py` — MCP Server
+单篇制卡和主题池的处理步骤见[平台架构](platform/architecture.md)与[平台流程](platform/flows.md)。本机直连与 Zotero MCP 的分工见 [ADR-0002](../adr/0002-zotero-two-clients-boundary.md)。
+
+## 各服务的职责 {#services}
+
+| 服务 | 接入 | 实现与数据范围 |
+|---|---|---|
+| [Zotero MCP](../user-guide/mcp-tools.md) | Streamable HTTP，端口 8002 | `zotero/server.py` 从 Web API 读取题录和批注，从 Desktop Local API 读取索引全文与附件文件信息 |
+| [独立视频服务](../user-guide/video-service.md) | stdio 或 HTTP，默认端口 8767 | `video_service/` 维护自己的任务、确认和媒体工作目录。生成图文后由客户端读稿，服务不写库 |
+| [Windows 本机查询](../user-guide/library-service.md#windows) | HTTPS 回环，端口 8766，支持 stdio 转接 | `scripts/library_windows.py` 管理当前用户的只读实例，仅查询主题 |
+| [共享库 MCP](../user-guide/library-mcp.md) | HTTPS，`--pc` 可映射到回环端口 8766 | `library_service/` 校验权限和任务归属。发布容器独占写入，独立 Worker 处理已批准的计算 |
+
+独立视频服务与共享库 Worker 都复用 `literature/video_notes/`，但有各自的队列、身份和确认流程。共享服务的契约和客户端示例在 `integrations/mcp/`。部署与切换范围见[未发布候选变更](../releases/unreleased.md)。
+
+## `zotero/server.py` — Zotero MCP
 
 - **框架**：`MCPServer`（mcp 2.x，`mcp.server`；mcp 2.0.0 起 `mcp.server.fastmcp` 已不存在）
 - **传输**：streamable HTTP，端口 8002(端点路径 `/mcp`)
@@ -129,7 +123,9 @@ async def zotero_search(query: str, limit: int = 10) -> str:
 - 包含完整的 docstring（参数说明 + 返回值描述）
 - 在客户端未初始化时返回错误 JSON（不抛异常）
 
-## `paper_to_zotero.py` — 论文入库
+## `paper_to_zotero.py` — 论文题录
+
+当前下载和入库入口是 `scripts/download_paper.py`。通用题录由 `paper_to_zotero.py` 构建。OpenReview 另走 `literature/conference_papers.py`，按 `configs/conference_profiles.toml` 生成会议或期刊字段，可用[只读清单核验](../user-guide/paper-pipeline.md#conference)复查。
 
 - **输入**：paper-fetch JSON 文件或 DOI（metadata-only 模式）
 - **元数据源**：Crossref API → arXiv API → Semantic Scholar → paper-fetch（优先级递减）
@@ -163,20 +159,16 @@ DOI → Crossref? ──Yes──→ 构建 item_data
 
 ## Skill 层
 
-Skills 是面向 Agent 的封装层，每个 Skill 包含：
+助手按仓库 `skills/<名称>/SKILL.md` 选择命令和输入。共享库的通用客户端指引放在 `integrations/mcp/skills/`，和独立视频服务的 `skills/mylibrary-video/` 分开维护。
 
-- `SKILL.md` — Agent 的指令文件（工具列表、使用场景、示例）
-- Skill 告诉 Agent **调用哪个命令或 MCP 工具**，不包含实现逻辑
+| 工作流 | 入口 |
+|---|---|
+| 查询 Zotero | `zotero-query` 调用只读 Zotero MCP |
+| 论文入库 | `download-pdf`、`paper-to-zotero` 根据输入选择下载或同步命令 |
+| 科研品味训练 | `research-taste` 依据 `taste` 返回的阶段材料引导对话 |
+| 独立视频任务 | `mylibrary-video` 使用本机 CLI、独立视频 MCP 或 HTTP |
 
-三个 Skill 的分工：
-
-| Skill | 接口方式 | 场景 |
-|-------|----------|------|
-| `zotero-query` | MCP 工具 | 查询文献库 |
-| `run-paper-to-zotero` | Docker 命令 | 一键入库（最简） |
-| `paper-to-zotero` | Shell 脚本 | 论文入库 + 手动回退 |
-
-## 代码分三支
+## 论文处理的三类工作流
 
 | 线 | 做什么 | 代码 / 数据 | 用户入口 |
 |---|---|---|---|
@@ -189,17 +181,14 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 
 ## Zotero 有四种读法，用途不同
 
-它们读的是**同一台 Zotero Desktop 的本地 HTTP 服务**（`127.0.0.1:23119`），但库、前缀与用途不同：
-
 | 读法 | 位置 | 目标 | 用途 |
 |---|---|---|---|
-| MCP Server（12 工具，端口 8002） | `hydrolitagent/zotero/server.py` | 元数据走 Web API，全文/附件走本地 API | 容器内或跨机调用 |
-| 裸机脚本直连 | `hydrolitagent/literature/` | 本地 API `…/api/users/0/` | 裸 host 上的入库与简报 |
-| 共享群组客户端 | `hydrolitagent/cards/zotero.py` | 共享群组（`/api/groups/<id>/`） | 文献卡平台的 Zotero 读取与 PDF 门禁 |
-| 只读阅读器 | `skills/hydrology-evidence-cards/scripts/zotero_reader.py` | 个人库 `…/api/users/0/` | 证据卡取材，只读、不改库、不读 SQLite |
+| Zotero MCP | `hydrolitagent/zotero/server.py` | Web API 和 Desktop Local API | 供 MCP 客户端检索及读取 |
+| 本机脚本 | `hydrolitagent/literature/`、`hydrolitagent/zotero/` | pyzotero 访问 Web API，按需连接 Desktop | 论文查重、题录与附件同步 |
+| 文献卡客户端 | `hydrolitagent/cards/zotero.py` | Desktop Local API 的个人库或群组库 | 单篇取材与 PDF 校验 |
+| 只读阅读器 | `skills/hydrology-evidence-cards/scripts/zotero_reader.py` | 个人库 `/api/users/0/` | 科研证据卡取材 |
 
-**分工而非二选一**：容器里走 8002 的 MCP，裸 host 直连 `23119`。
-本地 API 基址的环境变量首选名是 `ZOTERO_LOCAL_BASE_URL`（`ZOTERO_API_URL` 是旧名）。
+本机 Zotero Desktop 通常监听 `127.0.0.1:23119`。Zotero MCP 的本地 API 基址首选 `ZOTERO_LOCAL_BASE_URL`，兼容旧名 `ZOTERO_LOCAL_API_URL`，默认从容器访问 `host.docker.internal:23119`。
 为什么不统一见 [ADR-0002](../adr/0002-zotero-two-clients-boundary.md)。
 
 ## 仓库目录地图

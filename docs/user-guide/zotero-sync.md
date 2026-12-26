@@ -88,7 +88,7 @@ uv run python -m hydrolitagent.literature.zotero_sync <pdf_path> <doi> --skip-ex
 > profile 可生成 `conferencePaper` 或 `journalArticle`（TMLR），官方非空题名/作者/摘要覆盖旧值。
 > 普通回填默认保留不同 SHA 的旧 PDF；`--refresh-pdf` 才重新下载并原位替换唯一的旧附件，
 > `--verify-conference ... --check-pdf --json` 可只读复核元数据和 PDF SHA。
-> 字段生成、profile 与幂等规则见 [download-pdf.md](download-pdf.md) 的 OpenReview 一节。
+> 参见[清单准备、核验与回填](paper-pipeline.md#conference)和[会议字段映射](download-pdf.md#openreview)。
 
 ## 查重索引（增量）
 
