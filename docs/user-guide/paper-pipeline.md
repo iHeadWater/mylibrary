@@ -70,7 +70,9 @@ uv run python scripts/download_paper.py --sync-conference <manifest.csv> --dry-r
 uv run python scripts/download_paper.py --sync-conference <manifest.csv> --json
 ```
 
-OpenReview 的 `venue` / `_bibtex` 提供官方标题、作者、摘要、venue 与年份；`configs/conference_profiles.toml` 按 `venueid` 前缀补 `proceedingsTitle`、`conferenceName`、`publisher`、`date`。回填不碰附件和笔记，重复运行幂等。
+OpenReview 的 `venue` / `_bibtex` 提供官方标题、作者、摘要、venue 与年份。`configs/conference_profiles.toml` 按 `venueid` 前缀决定条目类型（会议论文用 `conferencePaper`，TMLR 用 `journalArticle`），并补齐正式刊名或会议字段（`proceedingsTitle`、`conferenceName`）、`publisher` 和 `date`。
+
+回填会原地更新条目，重复运行幂等，默认不改附件和笔记。只有指定 `--refresh-pdf` 才会刷新旧 PDF。可用 `--verify-conference <manifest.csv> --check-pdf --json` 只读核验。新条目的字段映射与适用范围见[论文 PDF 下载](download-pdf.md)的 OpenReview 一节。
 
 ### 中文期刊（CNKI 注册 DOI）
 

@@ -8,3 +8,20 @@ proceedings_title = "Advances in Neural Information Processing Systems 39 (NeurI
 conference_name = "The 40th Annual Conference on Neural Information Processing Systems (NeurIPS 2026)"
 publisher = "Curran Associates"
 date = "2026-12"
+
+[profiles."ICLR.cc/2026"]
+short_name = "ICLR 2026"
+proceedings_title = "International Conference on Learning Representations (ICLR 2026)"
+conference_name = "The Fourteenth International Conference on Learning Representations"
+publisher = "OpenReview.net"
+date = "2026-04-23"
+event_place = "Rio de Janeiro, Brazil"
+library_catalog = "OpenReview"
+
+[profiles."TMLR"]
+short_name = "TMLR {year}"
+item_type = "journalArticle"
+publication_title = "Transactions on Machine Learning Research"
+issn = "2835-8856"
+date = "{year}"
+library_catalog = "OpenReview"
