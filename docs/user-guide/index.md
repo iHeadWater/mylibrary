@@ -93,4 +93,4 @@
 
 - **本机使用**。先做[运行与模型自查](features.md#runtime-checks)。制卡相关问题见[运行维护](cards/runtime-maintenance.md)和[公共模板](cards/templates.md)。
 - **多客户端共享**。按需[部署共享服务](library-service.md#docker)、[分配客户端权限](library-mcp.md)或[部署独立视频服务](video-service.md)。写入和计算需单独启用并由本人批准。
-- **更新旧部署**。先看[迁移与回退](library-archive.md#migration)。手机端仍待宿主接入，当前范围见[未发布候选变更](../releases/unreleased.md)。
+- **更新旧部署**。先看[迁移与回退](library-archive.md#migration)。手机端仍待宿主接入，当前范围见[v0.2.0 版本说明](../releases/v0.2.0.md)。

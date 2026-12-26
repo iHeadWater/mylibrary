@@ -71,7 +71,7 @@ uv run hydrolitagent topics list --json
 
 [使用指南](docs/user-guide/index.md)用“山洪预警能提前多久”演示如何持续跟进一个问题。[功能手册](docs/user-guide/features.md)按上面六个目标整理了 20 项功能的命令、产物和截图，包括[人工主题综合](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow)、[公众号草稿](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat)、[B 站投稿](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili)和[实验性知识图谱](https://iheadwater.github.io/mylibrary/user-guide/features/#graph)。
 
-本页对应仓库源码。[未发布候选](docs/releases/unreleased.md)中的共享服务默认只读。写入与计算需要单独启用并由本人批准，手机端仍待宿主接入。
+本页对应仓库源码。[v0.2.0 版本说明](docs/releases/v0.2.0.md)介绍三种视频笔记和共享库升级步骤。共享服务默认只读。写入与计算需要单独启用并由本人批准，手机端仍待宿主接入。
 
 ## 开发
 

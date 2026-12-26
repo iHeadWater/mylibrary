@@ -35,7 +35,7 @@ uv run hydrolitagent topics list --json
 | **本机视频笔记** | 视频下载依赖、DeepSeek，可选百炼转写与视觉。`--cloud off` 仍会用 DeepSeek | [视频笔记](../user-guide/video-notes.md#models) |
 | **独立视频服务** | 下载依赖，完整图文任务另需 DeepSeek 和百炼。可用 stdio 或 HTTP | [HTTP 私有客户端配置](../user-guide/video-service.md#http) |
 | **扫描件 OCR / 复杂版面** | `uv sync --locked --extra ocr --extra layout`（可选） | 见 [文献卡与主题卡](../user-guide/cards/index.md) |
-| **网页笔记与本地采集** | 本地 CLI `hydrolitagent capture` 保留；共享库可通过通用 MCP `web_note` 归档（未发布候选，真实网关接入尚未完成） | 本地采集不要求 Zotero、Drive 或模型密钥；共享服务凭据由宿主私有提供 |
+| **网页笔记与本地采集** | 本地 CLI `hydrolitagent capture` 保留；共享库可通过通用 MCP `web_note` 归档（真实网关仍需宿主接入） | 本地采集不要求 Zotero、Drive 或模型密钥；共享服务凭据由宿主私有提供 |
 | **共享主题/归档 MCP 服务** | 可选：Windows 本机只读服务或 Linux/Docker 只读+显式发布容器；独立 Worker 可选 | 见 [共享主题查询与通用 MCP 接入](../user-guide/library-service.md) · [共享归档与迁移](../user-guide/library-archive.md) |
 | **科研品味训练** | [内置练习](../user-guide/research-taste.md)只需基础依赖。备课查询用[主题库](../user-guide/topics.md#vault) | 无需模型密钥 |
 

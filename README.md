@@ -71,7 +71,7 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 
 The [user guide](docs/user-guide/index.md) follows a question about flash flood warnings from the first source to a lab meeting. The [feature manual](docs/user-guide/features.md) groups 20 features under the six goals above, including [human-reviewed synthesis](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow), [WeChat drafts](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat), [Bilibili submissions](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili) and [experimental knowledge graphs](https://iheadwater.github.io/mylibrary/user-guide/features/#graph).
 
-These guides cover the source tree and are currently in Chinese. The shared service in the [unreleased changes](docs/releases/unreleased.md) defaults to read-only access. Writes and computation require explicit setup and owner approval. Mobile integration is pending.
+These guides cover the source tree and are currently in Chinese. The [v0.2.0 release notes](docs/releases/v0.2.0.md) cover video note modes and migration for existing shared libraries. The shared service defaults to read-only access. Writes and computation require explicit setup and owner approval. Mobile integration is pending.
 
 ## Development
 

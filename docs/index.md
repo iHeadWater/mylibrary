@@ -90,7 +90,7 @@ hide:
 | 在同一台 Windows 电脑上查主题 | [Windows 本机只读服务](user-guide/library-service.md#windows) |
 | 多个客户端共用一个库，按需申请写入或计算 | [共享主题查询](user-guide/library-service.md#docker) · [客户端权限](user-guide/library-mcp.md) · [审批、归档与迁移](user-guide/library-archive.md) |
 
-共享服务默认只读。涉及切换旧部署或手机接入，先看[未发布候选变更](releases/unreleased.md)。
+共享服务默认只读。涉及切换旧部署或手机接入，先看[v0.2.0 升级说明](releases/v0.2.0.md)。
 
 ## 参考
 
