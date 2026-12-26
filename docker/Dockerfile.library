@@ -15,7 +15,7 @@ COPY hydrolitagent/storage/*.py hydrolitagent/storage/
 COPY hydrolitagent/topics/*.py hydrolitagent/topics/
 COPY hydrolitagent/worker/__init__.py hydrolitagent/worker/client.py hydrolitagent/worker/contract.py hydrolitagent/worker/delivery.py hydrolitagent/worker/transport.py hydrolitagent/worker/
 COPY hydrolitagent/literature/__init__.py hydrolitagent/literature/
-COPY hydrolitagent/literature/video_notes/__init__.py hydrolitagent/literature/video_notes/naming.py hydrolitagent/literature/video_notes/subs.py hydrolitagent/literature/video_notes/local.py hydrolitagent/literature/video_notes/online.py hydrolitagent/literature/video_notes/
+COPY hydrolitagent/literature/video_notes/__init__.py hydrolitagent/literature/video_notes/naming.py hydrolitagent/literature/video_notes/modes.py hydrolitagent/literature/video_notes/subs.py hydrolitagent/literature/video_notes/local.py hydrolitagent/literature/video_notes/online.py hydrolitagent/literature/video_notes/
 RUN chmod -R a+rX /app
 USER 11002:11002
 CMD ["python", "-m", "hydrolitagent.library_service.server"]

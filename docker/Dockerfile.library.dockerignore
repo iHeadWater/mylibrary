@@ -16,6 +16,7 @@
 !hydrolitagent/literature/__init__.py
 !hydrolitagent/literature/video_notes/__init__.py
 !hydrolitagent/literature/video_notes/naming.py
+!hydrolitagent/literature/video_notes/modes.py
 !hydrolitagent/literature/video_notes/subs.py
 !hydrolitagent/literature/video_notes/local.py
 !hydrolitagent/literature/video_notes/online.py

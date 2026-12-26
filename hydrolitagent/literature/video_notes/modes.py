@@ -12,6 +12,8 @@ from pathlib import Path
 
 NAMES = ("lecture", "podcast", "brief")
 DEFAULT = "lecture"
+FRAME_STEP = 4
+CAPTION_BATCH = 5
 ENV = "VIDEO_NOTES_DEFAULT_MODE"
 
 
@@ -67,13 +69,16 @@ def draft_dir(work: Path, name: str) -> Path:
     return work if name == DEFAULT else work / "modes" / name
 
 
-def estimate(selected, duration, *, subtitles=False, local_audio=False):
-    from .frames import CAPTION_BATCH, frame_times
+def frame_times(duration: float, *, step: int = FRAME_STEP) -> list[int]:
+    """全片固定网格。掐掉首尾各 2 秒，避开片头片尾的黑场。"""
+    return list(range(2, int(duration) - 2, step))
 
+
+def estimate(selected, duration, *, subtitles=False, local_audio=False):
     chunk, _ = settings(selected)
     sizes = [
         len(frame_times(duration, step=step))
-        for name, step in (("lecture", 4), ("podcast", 30))
+        for name, step in (("lecture", FRAME_STEP), ("podcast", 30))
         if name in selected
     ]
     # Brief uses a few targeted frames. Supplementary frames and retries may cost more.

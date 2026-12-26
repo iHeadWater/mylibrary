@@ -15,11 +15,9 @@ import subprocess
 from pathlib import Path
 
 from ._youtube import child_env
-from .modes import save as save_checkpoint
+from .modes import CAPTION_BATCH, FRAME_STEP, frame_times, save as save_checkpoint
 from .client import data_uri
 
-FRAME_STEP = 4
-CAPTION_BATCH = 5
 NEIGHBOUR = 3
 # 这些描述说明画面没有信息量，配图阶段不必再考虑
 LOGO_WORDS = ("片头", "标题画面", "纯黑", "台标")
@@ -45,11 +43,6 @@ def ffmpeg_bin() -> str:
             "PATH 里找不到 ffmpeg：装好后重试（macOS 可下载静态构建放进 ~/.local/bin）"
         )
     return exe
-
-
-def frame_times(duration: float, *, step: int = FRAME_STEP) -> list[int]:
-    """全片固定网格。掐掉首尾各 2 秒，避开片头片尾的黑场。"""
-    return list(range(2, int(duration) - 2, step))
 
 
 def extract(video: Path, t: int, dest: Path) -> Path:

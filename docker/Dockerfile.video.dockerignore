@@ -5,5 +5,6 @@
 !hydrolitagent/literature/_paths.py
 !hydrolitagent/literature/video_notes/*.py
 !hydrolitagent/literature/video_notes/assets/style.md
+!hydrolitagent/literature/video_notes/assets/player.html
 !hydrolitagent/video_service/*.py
 **/.env*
