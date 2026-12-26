@@ -1,6 +1,6 @@
 # 前提与配置
 
-先安装基础依赖。第一次使用可以先跑内置练习，再按任务准备 Zotero、模型或服务凭据。每项功能的操作和产物见[功能手册](../user-guide/features.md)。
+先安装基础依赖。第一次使用可以先查看主题库，再按任务准备 Zotero、模型或服务凭据。每项功能的操作和产物见[功能手册](../user-guide/features.md)。
 
 ## 一、安装基础依赖
 
@@ -10,11 +10,11 @@
 git clone https://github.com/iHeadWater/mylibrary.git
 cd mylibrary
 uv sync --locked
-uv run hydrolitagent paths --check
-uv run hydrolitagent taste start
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics list --json
 ```
 
-`paths --check` 检查文献产物根是否可写。`taste start` 读取内置公开课，返回背景、题目和当轮状态。之后的命令都在仓库根目录运行。也可以用编码助手打开这个目录，按[5 分钟上手](quickstart.md)中的例子直接提问。
+最后两条命令只读查看库位置和已有主题。写入前先[确认主题库](../user-guide/topics.md#vault)，再按[5 分钟上手](quickstart.md)建立第一个主题。暂时不建库时，也可以[体验内置练习](quickstart.md#try)。后续命令都在仓库根目录运行。
 
 > Windows 沙箱可能限制对同步盘等外部目录的写入。若 `paths --check` 失败，见[环境排障](troubleshooting.md)。
 
@@ -22,6 +22,7 @@ uv run hydrolitagent taste start
 
 | 你要做的事 | 额外需要 | 凭据放哪 |
 |---|---|---|
+| **建立主题、添加文件或链接** | 选择一个可用的[主题库根目录](../user-guide/topics.md#vault) | 无需模型密钥或 Zotero |
 | **查 Zotero 条目和批注** | [Zotero MCP](../user-guide/mcp-tools.md) 的 10 个 Web API 工具需读权限 | `.env` 中的 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID` |
 | **读本机索引全文和附件文件信息** | 另外 2 个工具需运行 Zotero Desktop 并允许其他应用通信 | 本机设置 `ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119` |
 | **下载 + 入 Zotero**（入库） | Zotero Web API 写权限、论文目录和 Zotero Desktop 中的链接附件根目录 | `.env`：`GDRIVE_PAPERS_PATH` |
@@ -88,8 +89,7 @@ uv run python scripts/download_paper.py --setup-check       # 入库前再运行
 
 ## 下一步
 
-配好通用部分后，按你要做的事往下走：
-
+- [建立主题和添加资料](../user-guide/topics.md)
 - **入库**（下载 PDF → Zotero）：[论文入库流水线](../user-guide/paper-pipeline.md)
 - **完整功能地图**：[功能手册](../user-guide/features.md)
 - **读库 / 精读 / 内容产出**：[用户指南总览](../user-guide/index.md)

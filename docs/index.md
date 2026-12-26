@@ -6,11 +6,12 @@ hide:
 
 # mylibrary
 
-**把论文变成能复用的科研资产**
+**打造自己的主题知识库**
 
-mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zotero 接手论文，把精读、证据卡、主题综合、周报和视频生产串成一条可追溯的流水线。
+围绕长期关心的问题，把论文、课程视频、访谈、网页、代码和笔记收进同一个主题。mylibrary 在本地维护素材索引，你在学习路线里写下自己的判断、依据和待解问题。这些积累逐渐形成你的**专业上下文**。下次写作、研究或与 AI 助手讨论时，你就能从上次留下的问题继续。
 
-[5 分钟上手](getting-started/quickstart.md){ .md-button .md-button--primary }
+[建立第一个主题](user-guide/topics.md){ .md-button .md-button--primary }
+[5 分钟上手](getting-started/quickstart.md){ .md-button }
 [使用指南](user-guide/index.md){ .md-button }
 [完整功能手册](user-guide/features.md){ .md-button }
 
@@ -20,64 +21,65 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
 <div class="grid cards" markdown>
 
--   :material-tray-arrow-down: **收论文**
+-   :material-folder-open-outline: **建立你的主题知识库**
 
     ---
 
-    按 DOI、标题或链接入库，挂载 PDF，核对 OpenReview 会议论文。
+    选一个想追踪的问题，写下学习路线，再从素材索引找到相关资料。
 
-    [:octicons-arrow-right-24: 论文入库](user-guide/paper-pipeline.md)
+    [:octicons-arrow-right-24: 建立主题](user-guide/topics.md) · [示例](user-guide/index.md#research)
 
--   :material-card-text-outline: **做证据卡**
-
-    ---
-
-    把论文读成带逐字引文、页锚点和覆盖率校验的卡片。
-
-    [:octicons-arrow-right-24: 文献卡与主题卡](user-guide/cards/index.md)
-
--   :material-graph-outline: **组织成主题**
+-   :material-tray-arrow-down: **积累多源研究资料**
 
     ---
 
-    多张卡聚成会演化的候选主题，在 Obsidian 中阅读和追溯。
+    收录学术文献、课程、访谈和网页，也可以直接整理手头的报告和讲义。
 
-    [:octicons-arrow-right-24: 主题池](user-guide/cards/unified-theme-pool.md)
+    [:octicons-arrow-right-24: 论文](user-guide/paper-pipeline.md) · [视频](user-guide/video-notes.md) · [网页](user-guide/mobile-capture.md)
 
--   :material-pencil-outline: **写成内容**
-
-    ---
-
-    写周度综述，做公众号配图，或把讲解音频做成 B 站视频。
-
-    [:octicons-arrow-right-24: 周报](user-guide/literature.md) · [公众号](user-guide/features.md#wechat) · [B 站投稿](user-guide/features.md#bilibili)
-
--   :material-movie-open-outline: **做论文动画课**
+-   :material-card-text-outline: **把资料转化为专业知识**
 
     ---
 
-    核心机制讲成中文动画，带旁白、字幕和可编辑工程。
+    从原文核对证据，比较多篇论文，记下结论成立的条件和自己的判断。
 
-    [:octicons-arrow-right-24: 论文动画课](user-guide/paper-video.md)
+    [:octicons-arrow-right-24: 文献卡](user-guide/cards/index.md) · [候选主题](user-guide/cards/unified-theme-pool.md) · [人工综合](user-guide/features.md#research-workflow)
 
--   :material-video-outline: **把视频变成笔记**
+-   :material-chat-outline: **让 AI 使用你的专业 Context**
 
     ---
 
-    下载 YouTube 或 B 站单集，也能从本地视频生成带图笔记，核对后再导入。
+    让助手先读你的学习路线，再按权限查询资料清单、笔记或论文全文。
 
-    [:octicons-arrow-right-24: 视频笔记](user-guide/video-notes.md)
+    [:octicons-arrow-right-24: 选择服务](user-guide/index.md#services) · [主题查询](user-guide/library-service.md#windows)
+
+-   :material-pencil-outline: **基于知识库开展研究与创作**
+
+    ---
+
+    追踪研究团队，练习科研判断，写综述或制作动画课。把有用的成果加回原主题。
+
+    [:octicons-arrow-right-24: 研究与创作](user-guide/features.md#publish) · [周报](user-guide/literature.md) · [动画课](user-guide/paper-video.md)
+
+-   :material-server-outline: **部署、共享与运行维护**
+
+    ---
+
+    检查本机环境，按需部署服务，决定每个客户端能查看和处理哪些资料。
+
+    [:octicons-arrow-right-24: 运行自查](user-guide/features.md#runtime-checks) · [权限](user-guide/library-mcp.md) · [迁移](user-guide/library-archive.md#migration)
 
 </div>
 
 ## 继续做研究
 
-[科研品味训练](user-guide/research-taste.md) ·
-[科研证据卡与人工主题综合](user-guide/features.md#research-workflow) ·
-[主题素材库](user-guide/topics.md) ·
-[网页笔记](user-guide/mobile-capture.md) ·
+跟着[山洪预警的例子](user-guide/index.md)，从一份讲义入手，对比论文中的指标定义，再请助手根据上次留下的疑问准备组会。
+
+[科研判断练习](user-guide/research-taste.md) ·
 [学者与机构统计](user-guide/scholars/index.md) ·
-[知识图谱](user-guide/features.md#graph)
+[知识图谱（实验性）](user-guide/features.md#graph) ·
+[公众号](user-guide/features.md#wechat) ·
+[B 站投稿](user-guide/features.md#bilibili)
 
 ## 让助手连接资料
 
