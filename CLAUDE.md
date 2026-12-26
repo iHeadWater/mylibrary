@@ -133,7 +133,7 @@ mylibrary 把论文入库、精读、证据卡、主题综合、周报和视频�
 - 通用接入契约、示例、配置占位和技能：`integrations/mcp/`（`README.md`、`gateway-contract.md`、`permissions.md`、`skills/`、`examples/`）。
 - 用户手册：[通用 MCP 接入与权限](docs/user-guide/library-mcp.md)、[共享主题查询](docs/user-guide/library-service.md)、[共享归档、Worker 与迁移](docs/user-guide/library-archive.md)、[本地网页采集](docs/user-guide/mobile-capture.md)。
 - 默认只读；四个权限 `topics.read`/`notes.read`/`archive.write`/`worker.execute`。发布与 Worker 必须显式启用，批准只来自宿主本地终端 `approve` 或可信网关 `POST /v1/approvals`（不是模型工具）；附件只走 `POST /v1/files`。配置迁移/回退见归档手册。
-- 本地 CLI `uv run hydrolitagent capture ... --json` 保留；旧手机直连、独立安装器、热升级和 `--hermes` 路径已退役。切换后手机工作流需等 MyOpenClaw 等宿主单独接入。当前实现尚未正式发布/上线，真实网关接入尚未完成。
+- 本地 CLI `uv run hydrolitagent capture ... --json` 保留；旧手机直连、独立安装器、热升级和 `--hermes` 路径已退役。切换后手机工作流需等 MyOpenClaw 等宿主单独接入。共享库升级见 [v0.2.0 版本说明](docs/releases/v0.2.0.md)。
 
 ### Docs
 - Serve docs: `uv run mkdocs serve`

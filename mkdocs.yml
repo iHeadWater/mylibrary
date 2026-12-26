@@ -134,7 +134,8 @@ nav:
           - 多客户端共用一个知识库: adr/0010-library-mcp-clients.md
   - 版本说明:
       - 全部版本: releases/index.md
-      - 未发布候选变更: releases/unreleased.md
+      - 未发布变更: releases/unreleased.md
+      - v0.2.0: releases/v0.2.0.md
       - v0.1.7: releases/v0.1.7.md
       - v0.1.6: releases/v0.1.6.md
       - v0.1.5: releases/v0.1.5.md

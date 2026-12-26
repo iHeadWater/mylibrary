@@ -96,7 +96,7 @@ Zotero Desktop Local API → cards paper-input → 主体卡草稿 → 校验 �
 | [Windows 本机查询](../user-guide/library-service.md#windows) | HTTPS 回环，端口 8766，支持 stdio 转接 | `scripts/library_windows.py` 管理当前用户的只读实例，仅查询主题 |
 | [共享库 MCP](../user-guide/library-mcp.md) | HTTPS，`--pc` 可映射到回环端口 8766 | `library_service/` 校验权限和任务归属。发布容器独占写入，独立 Worker 处理已批准的计算 |
 
-独立视频服务与共享库 Worker 都复用 `literature/video_notes/`，但有各自的队列、身份和确认流程。共享服务的契约和客户端示例在 `integrations/mcp/`。部署与切换范围见[未发布候选变更](../releases/unreleased.md)。
+独立视频服务与共享库 Worker 都复用 `literature/video_notes/`，但有各自的队列、身份和确认流程。共享服务的契约和客户端示例在 `integrations/mcp/`。部署与切换范围见[v0.2.0 版本说明](../releases/v0.2.0.md)。
 
 ## `zotero/server.py` — Zotero MCP
 
