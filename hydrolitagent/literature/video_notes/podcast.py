@@ -32,14 +32,30 @@ def _chapter_titles(blocks, chapters):
     return titles
 
 
+def _original_phrase(text, quote):
+    """Allow ASR comma differences without losing the verbatim evidence."""
+    if quote.strip() in text:
+        return quote.strip()
+    omit = "，、,；;：:"
+    positions = [i for i, c in enumerate(text) if not c.isspace() and c not in omit]
+    key = "".join(c for c in quote if not c.isspace() and c not in omit)
+    if len(key) < 2:
+        return ""
+    start = "".join(text[i] for i in positions).find(key)
+    if start < 0:
+        return ""
+    return text[positions[start] : positions[start + len(key) - 1] + 1]
+
+
 def _anchor(section, row, source):
     """就地验证本节引文。标题本身是原文短语时不必为缺少冗余字段重新请求。"""
     title = section["title"]
     quote = row.get("evidence") or title
     if not isinstance(quote, str):
         return False
-    phrase = "".join(quote.split())
     original = " ".join(b["text"] for b in source[section["from"] - 1 : section["to"]])
+    quote = _original_phrase(original, quote)
+    phrase = "".join(quote.split())
     text = "".join(original.split())
     if len(phrase) < 2 or phrase not in text:
         return False
@@ -53,7 +69,7 @@ def _anchor(section, row, source):
     return True
 
 
-def _parse(raw, n, *, source=None):
+def _parse(raw, n, *, source=None, repair=False):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -69,8 +85,13 @@ def _parse(raw, n, *, source=None):
         return []
     if source is not None:
         for s, row in zip(sections, rows, strict=True):
-            if s["from"] != row["from"] or not _anchor(s, row, source):
+            if s["from"] != row["from"]:
                 return []
+            if not _anchor(s, row, source):
+                if not repair:
+                    return []
+                title = _excerpt_title(source[s["from"] - 1 : s["to"]])
+                s.update(title=title, evidence=title)
     return sections
 
 
@@ -101,6 +122,24 @@ def _windows(blocks, chapters):
             first = end
 
 
+def _excerpt_title(blocks):
+    """Find a self-contained question or clause, skipping conversational fillers."""
+    text = " ".join(b["text"].strip() for b in blocks)
+    sentences = re.split(r"(?<=[。！？!?])", text)
+    candidates = []
+    for s in sentences:
+        for bit in ([s] if len(s.strip()) <= outline.MAX_TITLE else re.split("[，；,;]", s)):
+            bit = bit.strip()
+            meaningful = re.sub(r"嗯|好的|就是|这个|那个|然后|我觉得|其实|[\W_]", "", bit)
+            if len(meaningful) >= 6 and len(bit) <= outline.MAX_TITLE:
+                if bit.endswith(("？", "?")):
+                    return bit
+                candidates.append(bit)
+    if candidates:
+        return candidates[0]
+    return max((s.strip() for s in sentences), key=len)[: outline.MAX_TITLE]
+
+
 def _local_sections(blocks):
     """窗口内原文兜底，四块左右一组，不沿用未通过验证的标题。"""
     n = len(blocks)
@@ -108,8 +147,7 @@ def _local_sections(blocks):
     sections = []
     for i in range(count):
         a, b = i * n // count, (i + 1) * n // count
-        text = "".join(block["text"] for block in blocks[a:b]).strip()
-        title = re.split(r"(?<=[。！？])", text, maxsplit=1)[0][: outline.MAX_TITLE]
+        title = _excerpt_title(blocks[a:b])
         sections.append({"from": a + 1, "to": b, "title": title, "evidence": title})
     return sections
 
@@ -130,7 +168,7 @@ def _plan_window(client, blocks, log):
 用局部整数段号按原顺序连续覆盖 1 到 {n}，不得跳段、倒序或重叠。"""
     for attempt in (1, 2):
         raw = client.ask(prompt, max_tokens=4096, temperature=0.2, json_mode=True)
-        sections = _parse(raw, n, source=blocks)
+        sections = _parse(raw, n, source=blocks, repair=attempt == 2)
         if sections:
             return sections
         log(f"  第 {attempt} 次访谈窗口规划的段号或证据无效")
@@ -155,7 +193,8 @@ def _plan_long(client, blocks, chapters, work, log):
             if path:
                 _save(path, {"sections": local})
         sections.extend(
-            {"from": start + s["from"], "to": start + s["to"], "title": s["title"]} for s in local
+            {"from": start + s["from"], "to": start + s["to"], "title": s["title"]}
+            for s in local
         )
     if not outline.covers_all(sections, len(blocks)) or not all(s["title"] for s in sections):
         raise ValueError("访谈窗口拼接后大纲不完整")
@@ -236,6 +275,9 @@ def _write_section(client, title, topic, text, style, *, spoken):
         prompt = f"""请为长访谈《{title}》中「{topic}」这一话题，{task}。
 按原顺序保留每个问题、追问、回答、论据、例子、分歧和限定条件。
 区分提问者的假设与回答者的观点，明确谁说了什么，不清楚身份时不猜姓名。
+素材可能缺少说话人标注，不能靠交替顺序或问号推断角色。归属不清时中性转述，
+围绕问题、理由和实例组织段落，避免反复用「提问者先说」「回答者说」开头。
+明确是估算、预测或个人体验时保留限定，口误后有明确更正时使用更正值并说明。
 保留原文中文专名、数值和单位，不编造或擅自纠正。只依据下列素材，不扩写。
 
 【写作规则】

@@ -175,7 +175,9 @@ class WindowInterview(Interview):
         for i in range(0, len(ids), step):
             observed = ids[i % 110] if len(ids) > 18 else ids[i]
             phrase = f"观测站【{observed:03}】"
-            result.append({**section(i + 1, min(i + step, len(ids)), phrase), "evidence": phrase})
+            result.append(
+                {**section(i + 1, min(i + step, len(ids)), phrase), "evidence": phrase}
+            )
         return json.dumps({"sections": result})
 
 
@@ -246,6 +248,61 @@ def test_verified_quote_can_repair_a_drifting_title_without_rebilling():
         later[1]["evidence"],
     ]
     assert len(client.outlines) == 2
+
+
+def test_local_headings_skip_interjections_and_keep_a_complete_question():
+    blocks = [
+        {
+            "start": 1,
+            "end": 10,
+            "text": "嗯，对。明白。预测结果为什么会偏高？因为输入时间错了。",
+        }
+    ]
+    (item,) = podcast._local_sections(blocks)
+    assert item["title"] == item["evidence"] == "预测结果为什么会偏高？"
+
+
+def test_interview_without_speaker_labels_requests_neutral_attribution(tmp_path):
+    client = Interview()
+    podcast.ensure_bodies(
+        tmp_path, [section(1, 1, "方法")], blocks_for(1, 42), {"title": "讨论"}, client
+    )
+    for prompt in client.body_prompts + client.spoken_prompts:
+        assert "说话人标注" in prompt
+        assert "中性转述" in prompt
+        assert "口误" in prompt
+
+
+def test_one_bad_quote_does_not_throw_away_all_the_other_topics():
+    blocks = [
+        {"text": "对。我们分析了输入数据的缺口。"},
+        {"text": "完整率决定能否沿用旧表。"},
+        {"text": "降水每小时更新。"},
+        {"text": "嗯。怎样保留逐时记录？"},
+    ]
+    rows = [
+        {**section(1, 3, "输入数据的缺口"), "evidence": "输入数据的缺口"},
+        {**section(4, 4, "另一个视频"), "evidence": "与这次对话无关"},
+    ]
+    for index, row in enumerate(blocks):
+        row.update(start=index * 10, end=(index + 1) * 10)
+    client = Interview(rows, rows)
+    result = podcast._plan_window(client, blocks, lambda _: None)
+    assert [s["title"] for s in result] == ["输入数据的缺口", "怎样保留逐时记录？"]
+    assert [s["from"] for s in result] == [1, 4]
+    assert len(client.outlines) == 2
+
+
+def test_minor_caption_punctuation_keeps_original_evidence_without_a_second_call():
+    blocks = [
+        {"text": "先筛选样本，再计算误差。", "start": 0, "end": 4},
+        {"text": "保留完整分布。", "start": 4, "end": 8},
+    ]
+    rows = [{**section(1, 2, "筛选样本和计算误差"), "evidence": "筛选样本再计算误差"}]
+    client = Interview(rows)
+    (item,) = podcast._plan_window(client, blocks, lambda _: None)
+    assert item["evidence"] == "筛选样本，再计算误差"
+    assert len(client.outlines) == 1
 
 
 def test_oversize_block_and_missing_title_do_not_trigger_extra_requests():

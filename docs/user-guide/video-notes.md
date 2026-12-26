@@ -51,6 +51,8 @@ uv run --locked --extra video-notes hydrolitagent video fetch "https://youtu.be/
 
 抽帧间隔决定哪些画面进入筛选，成稿中的图片间隔随内容变化。本机打开 `note.html` 可根据章节回看，精读版还可一次播放全部精选片段。保留原片和相对目录结构。缺少本机原片时，在线笔记的时间链接仍可跳转到原平台。
 
+访谈校对稿较长时，先按原片章节划分，每次在至多 16 个讲解段、约 6000 字内规划话题，并核对标题所依据的短语是否在本节。已通过的窗口保存为 `outline.window.*.json`。无法可靠切分时从本地原稿提取标题，建议在入库前对照原片抽查专名、金额和发言人。
+
 ```sh
 uv run hydrolitagent video config show --json
 uv run hydrolitagent video config set-default-mode podcast
