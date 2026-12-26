@@ -111,7 +111,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--setup-check", action="store_true",
                     help="Verify .env / Zotero API / GDrive dir, print next steps")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output directory")
-    ap.add_argument("--resolve-only", action="store_true", help="Show metadata and exit")
+    ap.add_argument("--resolve-only", action="store_true",
+                    help="With --doi, --title or --openreview: show metadata and exit")
     ap.add_argument("--sync", action="store_true", help="Sync to Zotero after download")
     ap.add_argument("--landing-url",
                     help="Publisher article page, for DOI resolvers that fail "
@@ -244,6 +245,14 @@ def _run_batch(path: Path, args) -> int:
 def main(argv=None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+
+    # Never silently discard a read-only request on a path that may write.
+    if args.dry_run and not (args.add_from_pdf or args.sync_conference):
+        ap.error("--dry-run requires --add-from-pdf or --sync-conference")
+    if args.resolve_only and (args.attach or not (args.doi or args.title or args.openreview)):
+        ap.error("--resolve-only requires --doi, --title or --openreview without --attach")
+    if args.check_pdf and not args.verify_conference:
+        ap.error("--check-pdf requires --verify-conference")
 
     if args.setup_check:
         return setup_check()

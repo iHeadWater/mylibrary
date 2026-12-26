@@ -357,8 +357,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_scholars_subparser(subparsers)
     add_topics_subparser(subparsers)
     subparsers.add_parser("video", add_help=False, help="视频下载、图文笔记与独立视频服务")
-    subparsers.add_parser("capture", add_help=False, help="网页笔记、私聊选题与归档")
-    subparsers.add_parser("taste", help="Practice research judgment with staged cases")
+    subparsers.add_parser("capture", add_help=False, help="本地网页笔记、主题选择与归档")
+    subparsers.add_parser("taste", add_help=False, help="科研品味训练与论文候选查询")
     return parser
 
 
