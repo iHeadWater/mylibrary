@@ -15,7 +15,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from .bodies import save_checkpoint
+from .modes import save as save_checkpoint
 from .frames import LOGO_WORDS
 
 TOLERANCE = 2  # 模型给的秒数允许 ±2 秒偏差，就近吸附到真实帧

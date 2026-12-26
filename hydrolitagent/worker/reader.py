@@ -10,7 +10,7 @@ from urllib.parse import parse_qs
 
 from hydrolitagent.common import Problem
 from hydrolitagent.literature.video_notes.assemble import CSS
-from hydrolitagent.worker.contract import fingerprint
+from hydrolitagent.worker.contract import fingerprint, select_variant
 
 
 def page(body):
@@ -25,7 +25,7 @@ def page(body):
 
 
 def render(text, info):
-    images = {row["name"]: i for i, row in enumerate(info["files"][2:], 2)}
+    images = {row["name"]: i for i, row in enumerate(info["files"][2:], 2 + info.get("offset", 0))}
     parts = ["<h1>" + html.escape(info["title"]) + "</h1>"]
     text = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.S)
     for line in text.splitlines():
@@ -97,11 +97,17 @@ def serve(service, env, start, headers):
         elif method != "GET" or not authorized:
             raise Problem("FORBIDDEN")
     if index is None:
+        query = parse_qs(env.get("QUERY_STRING", ""))
+        info = select_variant(service.call(job, row["scope"], "manifest"),
+                              query.get("mode", [None])[0])
         body = render(
-            service.asset(job, row["scope"], 0).decode(),
-            service.call(job, row["scope"], "manifest"),
+            service.asset(job, row["scope"], info.get("offset", 0)).decode(),
+            info,
         )
     elif int(index) >= 2:
+        info = service.call(job, row["scope"], "manifest")
+        if int(index) >= len(info["files"]) or not info["files"][int(index)]["name"].endswith(".jpg"):
+            raise Problem("FORBIDDEN")
         kind = "image/jpeg"
         body = service.asset(job, row["scope"], int(index))
     else:

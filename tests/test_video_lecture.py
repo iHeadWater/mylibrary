@@ -249,6 +249,7 @@ def test_arrange_preserves_standalone_api_and_fenced_json():
         json.dumps([shot(22), shot("unknown")]),
         json.dumps([shot(22), shot(26, usable="false")]),
         json.dumps([shot(22), {"t": 26, "usable": True}]),
+        json.dumps([shot(22), {"t": 26, "usable": True, "desc": " "}]),
     ],
 )
 def test_vision_keeps_only_complete_batches_and_retries_the_failed_one(tmp_path, bad):

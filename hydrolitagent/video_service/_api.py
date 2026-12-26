@@ -5,7 +5,7 @@ import re
 
 import anyio
 
-from hydrolitagent.literature.video_notes import download, online
+from hydrolitagent.literature.video_notes import download, modes, online
 
 from .auth import Client
 
@@ -22,7 +22,7 @@ TOOLS = {
     ),
     "submit_video_job": (
         "Request video notes. Requires separate human approval and authorization.",
-        ("url", "request_id"),
+        ("url", "request_id", "modes"),
     ),
     "authorize_video_job": (
         "Start an already human-approved job. May incur model costs.",
@@ -31,13 +31,16 @@ TOOLS = {
     "get_video_job": ("Read job status and consent requirements.", ("job",)),
     "read_video_preview": (
         "Read a page of Markdown using the previous next offset.",
-        ("job", "offset"),
+        ("job", "offset", "mode"),
     ),
-    "read_video_image": ("Read one preview JPEG by 1-based index.", ("job", "image")),
+    "read_video_image": ("Read one preview JPEG by 1-based index.", ("job", "image", "mode")),
     "cancel_video_job": ("Cancel this client's job.", ("job",)),
 }
 APPROVE = "relay_approve"
 FIELDS = {
+    "mode": {"type": "string", "enum": list(modes.NAMES)},
+    "modes": {"type": "array", "minItems": 1, "maxItems": 3,
+              "items": {"type": "string", "enum": list(modes.NAMES)}},
     "url": {"type": "string", "minLength": 1, "maxLength": 2048},
     "job": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$"},
     "request_id": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"},
@@ -66,11 +69,18 @@ def _valid(name, args):
     if not isinstance(args, dict):
         return False
     fields = ("job", "confirmation", "event_id") if name == APPROVE else TOOLS[name][1]
-    if args.keys() - set(fields) or set(fields) - args.keys() - {"offset"}:
+    if args.keys() - set(fields) or set(fields) - args.keys() - {"offset", "mode", "modes"}:
         return False
     for field, value in args.items():
         spec = FIELDS[field]
-        if spec["type"] == "integer":
+        if field == "modes":
+            if (not isinstance(value, list) or not 1 <= len(value) <= 3
+                    or any(m not in modes.NAMES for m in value)):
+                return False
+        elif field == "mode":
+            if value not in modes.NAMES:
+                return False
+        elif spec["type"] == "integer":
             if type(value) is not int or not spec["minimum"] <= value <= 2**31 - 1:
                 return False
         elif not isinstance(value, str) or not value.isprintable() or not value.strip():
@@ -161,6 +171,7 @@ class VideoAPI:
                 request_id=args["request_id"],
                 url=online.watch_url(online.identify(args["url"])),
                 kind="download" if name == "download_video" else "video",
+                **({"modes": args["modes"]} if "modes" in args else {}),
             )
         if name == APPROVE:
             if args["event_id"] in (args["confirmation"], args["job"]):

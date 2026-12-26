@@ -5,11 +5,14 @@ import pytest
 from hydrolitagent.literature.video_notes import modes
 
 
-@pytest.mark.parametrize("names,want", [
-    (None, ("lecture",)),
-    (["brief", "podcast", "brief"], ("podcast", "brief")),
-    (["lecture", "brief", "podcast"], ("lecture", "podcast", "brief")),
-])
+@pytest.mark.parametrize(
+    "names,want",
+    [
+        (None, ("lecture",)),
+        (["brief", "podcast", "brief"], ("podcast", "brief")),
+        (["lecture", "brief", "podcast"], ("lecture", "podcast", "brief")),
+    ],
+)
 def test_explicit_modes_and_builtin_default(names, want):
     assert modes.normalize(names) == want
 
@@ -31,7 +34,10 @@ def test_config_is_used_only_for_omitted_modes():
 def test_draft_points_are_contiguous_and_bounded():
     draft = modes.Draft(
         sections=[{"title": "Intro", "from": 1, "to": 1}],
-        bodies=["Reading"], full=[], shots=[], layout=[{"section": 1, "items": []}],
+        bodies=["Reading"],
+        full=[],
+        shots=[],
+        layout=[{"section": 1, "items": []}],
         clips=[{"start": 0, "end": 2, "title": "Intro"}],
     )
     blocks = [{"start": 0, "end": 2, "text": "hi"}]

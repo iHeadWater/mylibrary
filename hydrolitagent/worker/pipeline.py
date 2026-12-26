@@ -20,6 +20,7 @@ from hydrolitagent.literature.video_notes import (
     download,
     frames,
     local,
+    modes,
     online,
     outline,
     proofread,
@@ -40,9 +41,9 @@ def assert_node():
 def preflight():
     assert_node()
     pins = {
-        "cloud": "4fe4a97e828596a2cb408546e2d5b8154fee67cccf1ebd47ff5269df2ec766f8",
-        "asr": "43fa277ee0737402c3d654e7d87521ffca8c123a3d0494ee41b66fc48299f3b6",
-        "__main__": "34a44fef550d6aac539aa81acb7cf5b908323cef5d19ee9330926af9891a62a0",
+        "cloud": "518f9701be44fd2f1880b08fcca32c86d1ae01fb4a3f974bc87988d553cd1caa",
+        "asr": "5b34ed617cba24132bc8b4b6775c731d5498e946fa8e317f275e5cb3dc4d168c",
+        "__main__": "fc34c4f422412f8aef63ac69d896788a152de31abe67bd4c8d967b64fdf6aa97",
     }
     if any(
         api.fingerprint(Path(video_notes.__file__).with_name(name + ".py").read_bytes())
@@ -104,14 +105,18 @@ def prepare(root, spec):
     for folder in ("audio-chunks", "images"):
         if (work / folder).exists():
             shutil.rmtree(work / folder)
-    done = frames.load_done(work)
-    verified = {frames.frame_paths(work, t) for t in done}
-    for shot in (work / "frames").glob("*.jpg"):
-        if shot not in verified:
-            shot.unlink()
-    if any(not path.is_file() or path.stat().st_size == 0 for path in verified):
-        raise Problem("INVALID_CHECKPOINT")
+    for mode in api.video_modes(spec):
+        folder = modes.draft_dir(work, mode)
+        done = frames.load_done(folder)
+        verified = {frames.frame_paths(folder, t) for t in done}
+        for shot in (folder / "frames").glob("*.jpg"):
+            if shot not in verified:
+                shot.unlink()
+        if any(not path.is_file() or path.stat().st_size == 0 for path in verified):
+            raise Problem("INVALID_CHECKPOINT")
     args = ["--work-dir", str(work), "--cloud", "on"]
+    for mode in api.video_modes(spec):
+        args.extend(["--mode", mode])
     meta = work / "meta.json"
     if spec["kind"] == "file":
         path = root / ("input" + spec["ext"])
@@ -232,7 +237,7 @@ class Progress:
         pass
 
 
-def publish(root, spec, title, paths, timeline):
+def publish(root, spec, title, paths, timeline, *, variants=None):
     out = root / "out"
     out.mkdir(exist_ok=True)
     rows = []
@@ -257,14 +262,31 @@ def publish(root, spec, title, paths, timeline):
         files=rows,
         timeline=timeline,
     )
+    if variants:
+        info["variants"] = variants
+    elif spec["kind"] != "brief" and "modes" in spec:
+        info["mode"] = api.video_modes(spec)[0]
     dump(root / "manifest.json", api.validate_manifest(spec, info))
 
 
 def import_video(root, spec):
+    selected = api.video_modes(spec)
+    variants, paths = [], {}
+    for mode in selected:
+        title, assets, timeline = _collect_video(root, spec, mode)
+        if len(selected) == 1:
+            publish(root, spec, title, assets, timeline)
+            return
+        paths.update({mode + "-" + k: path for k, path in assets.items()})
+        variants.append(dict(mode=mode, count=len(assets), timeline=timeline))
+    publish(root, spec, title, paths, [], variants=variants)
+
+
+def _collect_video(root, spec, mode):
     from PIL import Image
     from hydrolitagent.literature.video_notes import __main__ as pc
 
-    work = root / "work"
+    work = modes.draft_dir(root / "work", mode)
 
     def load(name):
         return read(work / (name + ".json"))
@@ -280,6 +302,16 @@ def import_video(root, spec):
         full = load("full")
         layout = load("layout")
         text = (work / "note.md").read_text(encoding="utf8")
+        if mode == "brief":
+            clips = load("clips")
+            modes.Draft(sections, bodies, full, [], layout, clips).validate(
+                mode, blocks, meta["duration"]
+            )
+            complete = "\n## 精听片段\n" in text and assemble.FULL_HEADING not in text
+        else:
+            complete = bool(full) and all(p.strip() for p in full) and text.endswith(
+                assemble.build_full(full)
+            )
         frames = [f"f{item['t']:04d}.jpg" for sec in layout for item in sec["items"]]
         if not (
             meta["id"] == spec["id"]
@@ -289,9 +321,8 @@ def import_video(root, spec):
             and len(sections) == len(bodies) == summary["sections"] == len(layout) > 0
             and [s["section"] for s in layout] == list(range(1, len(layout) + 1))
             and all(b.strip() for b in bodies)
-            and full
-            and all(p.strip() for p in full)
-            and text.endswith(assemble.build_full(full))
+            and complete
+            and summary.get("mode", "lecture") == mode
             and len(frames) == summary["images"] > 0
             and sorted(frames)
             == sorted(
@@ -319,14 +350,16 @@ def import_video(root, spec):
         ]
     except (ValueError, KeyError, TypeError, OSError, IndexError):
         raise Problem("INCOMPLETE_NOTE") from None
-    vault = root / "staging"
+    vault = root / "staging" / mode
     if vault.exists():
         shutil.rmtree(vault)
     if pc.main(
         [
             "import",
             "--work-dir",
-            str(work),
+            str(root / "work"),
+            "--mode",
+            mode,
             "--vault",
             str(vault),
             "--into-vault",
@@ -340,7 +373,7 @@ def import_video(root, spec):
         "transcript.json": work / "transcript.json",
     }
     paths.update({f: vault / "media/videos" / album / f for f in sorted(set(frames))})
-    publish(root, spec, meta["title"], paths, timeline)
+    return meta["title"], paths, timeline
 
 
 def brief(root, spec):

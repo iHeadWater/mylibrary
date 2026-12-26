@@ -8,7 +8,7 @@ from hydrolitagent.archive import attachments, query
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
 from hydrolitagent.library_service.actions import PREVIEW_PAGE, describe, fingerprint
-from hydrolitagent.literature.video_notes import online
+from hydrolitagent.literature.video_notes import modes, online
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
 from hydrolitagent.worker import delivery
@@ -31,7 +31,10 @@ def consent(key, task):
         if paid
         else {"body_bytes": len(spec["body"].encode())}
     )
+    if paid:
+        usage["estimated_max"] = modes.estimate(api.video_modes(spec), online.MAX_DURATION)
     return {
+        **({"modes": api.video_modes(spec)} if paid else {}),
         "may_incur_cost": paid,
         "usage": usage,
         "job": key,
@@ -276,7 +279,7 @@ def run(engine, caller, scope, tool, data, root):
     if tool == "read_image":
         number = data.get("image")
         if (
-            set(data) != {"job", "image"}
+            set(data) - {"mode"} != {"job", "image"}
             or type(number) is not int
             or number < 1
             or not task.get("granted")
@@ -284,6 +287,7 @@ def run(engine, caller, scope, tool, data, root):
             raise Problem("INVALID_IMAGE")
         client = worker_client.connection(engine.state, key, task)
         manifest = api.validate_manifest(task["remote"], client.call("manifest"))
+        manifest = api.select_variant(manifest, data.get("mode", task.get("selected_mode")))
         if task.get("pc_assets") and task["pc_assets"]["manifest"] != api.identity(
             manifest
         ):
@@ -291,7 +295,7 @@ def run(engine, caller, scope, tool, data, root):
         if number + 1 >= len(manifest["files"]):
             raise Problem("INVALID_IMAGE")
         row = manifest["files"][number + 1]
-        image = api.verify_asset(row, client.asset(number + 1))
+        image = api.verify_asset(row, client.asset(manifest.get("offset", 0) + number + 1))
         return {
             "job": key,
             "image": number,
@@ -299,7 +303,7 @@ def run(engine, caller, scope, tool, data, root):
             "jpeg": base64.b64encode(image).decode("ascii"),
         }
     if tool == "read_preview":
-        if data.keys() - {"job", "offset"}:
+        if data.keys() - {"job", "offset", "mode"}:
             raise Problem("INVALID_REQUEST")
         if (
             task.get("cancelled")
@@ -308,6 +312,8 @@ def run(engine, caller, scope, tool, data, root):
         ):
             raise Problem("INVALID_REQUEST")
         if "route" in task:
+            if "mode" in data and data["mode"] != task.get("selected_mode"):
+                raise Problem("INVALID_REQUEST")
             page, next_page = query.redacted_preview(
                 task["route"], data.get("offset", 0), PREVIEW_PAGE
             )
@@ -319,7 +325,7 @@ def run(engine, caller, scope, tool, data, root):
         if "remote" not in task or not task.get("granted"):
             raise Problem("INVALID_REQUEST")
         client = worker_client.connection(engine.state, key, task)
-        return worker_client.open_preview(key, task, client, data.get("offset", 0))
+        return worker_client.open_preview(key, task, client, data.get("offset", 0), data.get("mode"))
 
     if set(data) != {"job", "confirmation"}:
         raise Problem("INVALID_REQUEST")

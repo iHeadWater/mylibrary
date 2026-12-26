@@ -26,12 +26,15 @@ def split_by_chars(items: list[dict], k: int) -> list[tuple[int, int]]:
 
     纯代码兜底，保证 100% 覆盖 —— 模型给不出合法规划时，至少不会丢内容。
     """
+    if not items:
+        return []
+    k = min(k, len(items))
     total = sum(len(x["text"]) for x in items) or 1
     out: list[tuple[int, int]] = []
     start, acc = 1, 0
     for i, x in enumerate(items, 1):
         acc += len(x["text"])
-        if acc * k >= total * (len(out) + 1) and len(out) < k - 1:
+        if i < len(items) and acc * k >= total * (len(out) + 1) and len(out) < k - 1:
             out.append((start, i))
             start = i + 1
     out.append((start, len(items)))
@@ -60,7 +63,7 @@ def tidy_sections(raw_secs: list, n_blocks: int) -> list[dict]:
 
 def covers_all(secs: list[dict], n_blocks: int) -> bool:
     """首节从 1 起、末节到 n 止、相邻严丝合缝。任何一条不满足都算规划失败。"""
-    if not secs:
+    if not secs or any(not 1 <= sec["from"] <= sec["to"] <= n_blocks for sec in secs):
         return False
     if secs[0]["from"] != 1 or secs[-1]["to"] != n_blocks:
         return False
@@ -150,10 +153,8 @@ def ensure_outline(
     if not path.exists():
         log("[4] 通读逐字稿，按内容切章节…")
         sections = plan(client, blocks, meta, log=log)
-        path.write_text(
-            json.dumps({"sections": sections}, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        from .modes import save
+        save(path, {"sections": sections})
     sections = json.loads(path.read_text(encoding="utf-8"))["sections"]
     assert covers_all(sections, len(blocks)), "规划没有覆盖全部逐字稿"
     log(f"[4] {len(sections)} 节：" + " / ".join(s["title"] for s in sections))

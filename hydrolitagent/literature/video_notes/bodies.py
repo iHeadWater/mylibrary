@@ -9,29 +9,14 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 from . import fmt
+from .modes import save as save_checkpoint
 from .proofread import strip_heading
 
 STYLE_PATH = Path(__file__).with_name("assets") / "style.md"
 HEADINGS = {"正文": "body", "全文整理": "spoken"}
-
-
-def save_checkpoint(path: Path, records: list) -> None:
-    """在同一目录写完、关闭后再替换，保留旧版的 JSON 数组格式。"""
-    stream = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False
-    )
-    tmp = Path(stream.name)
-    try:
-        with stream:
-            json.dump(records, stream, ensure_ascii=False, indent=1)
-            stream.write("\n")
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def _read_parts(path: Path, limit: int) -> list[str]:

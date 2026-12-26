@@ -7,7 +7,14 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from hydrolitagent.literature.video_notes import assemble, bodies, frames, modes, outline, podcast
+from hydrolitagent.literature.video_notes import (
+    assemble,
+    bodies,
+    frames,
+    modes,
+    outline,
+    podcast,
+)
 
 
 def blocks_for(count, duration):

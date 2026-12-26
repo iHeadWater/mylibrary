@@ -199,6 +199,26 @@ def test_requests(http, jobs):
     jobs.cancel.assert_called_once_with(client="pc", job="first")
 
 
+def test_modes_are_shared_between_http_and_mcp_with_no_model_selection(http, jobs):
+    args = {"url": URL, "request_id": "batch", "modes": ["brief", "podcast"]}
+    listed = {t["name"]: t["inputSchema"] for t in mcp(http)["tools"]}
+    assert "modes" not in listed["submit_video_job"]["required"]
+    assert "modes" in listed["submit_video_job"]["properties"]
+    assert "modes" not in listed["download_video"]["properties"]
+    assert mcp(http, "submit_video_job", **args)["structuredContent"] == http.post(
+        "/v1/jobs", headers=PC, json=args
+    ).json()
+    jobs.submit.assert_called_with(
+        client="pc", kind="video", request_id="batch", url=CANONICAL, modes=args["modes"]
+    )
+    assert http.get("/v1/jobs/first/preview?offset=6&mode=brief", headers=PC).status_code == 200
+    jobs.preview.assert_called_with(client="pc", job="first", mode="brief", offset=6)
+    assert http.get("/v1/jobs/first/images/1?mode=podcast", headers=PC).status_code == 200
+    jobs.image.assert_called_with(client="pc", job="first", mode="podcast", image=1)
+    for query in ["mode=brief&mode=lecture", "mode=bad", "model=custom"]:
+        assert http.get("/v1/jobs/first/preview?" + query, headers=PC).status_code == 400
+
+
 def test_relay_only_approval_separate_authorization(http, jobs):
     path = "/v1/jobs/first/approve"
     assert http.post(path, headers=PC, json=APPROVAL).status_code == 403

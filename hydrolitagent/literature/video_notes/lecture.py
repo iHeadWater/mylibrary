@@ -14,6 +14,7 @@ def generate(
     if not blocks:
         raise ValueError("课程讲义缺少讲解段落")
     sections = outline.ensure_outline(work, blocks, meta, client, log=log)
+    log("[5] 逐节整理课程正文和全文")
     written, full = bodies.ensure_bodies(work, sections, blocks, meta, client, log=log)
     shots = frames.ensure_shots(work, video, meta, client, log=log)
     arranged = layout.ensure_layout(work, sections, written, blocks, shots, client, log=log)

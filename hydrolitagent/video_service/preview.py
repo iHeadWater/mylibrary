@@ -46,14 +46,17 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify(work):
+def verify(work, *, mode="lecture"):
     from hydrolitagent.literature.video_notes import assemble
 
     data = read_asset(work, "note.md")
     read_asset(work, "note.html")
-    text = data.decode("utf-8")
-    body, _, full = text.partition(assemble.FULL_HEADING)
+    text = data.decode("utf-8").replace("\r\n", "\n")
+    heading = "## 精听片段" if mode == "brief" else assemble.FULL_HEADING
+    body, _, full = text.partition(heading)
     if not body.strip() or not full.strip():
+        raise VideoError("INCOMPLETE_NOTE")
+    if mode != "lecture" and f"\nnote_mode: {mode}\n" not in text.split("\n---\n", 1)[0] + "\n":
         raise VideoError("INCOMPLETE_NOTE")
     images = []
     for match in assemble.EMBED.finditer(text):
@@ -77,7 +80,7 @@ def page(work, result, offset):
     if _digest(data) != result["markdown"]:
         raise VideoError("INVALID_ARTIFACT")
     # Offsets refer to normalized Markdown characters on all platforms.
-    text = data.decode("utf-8").replace("\r\n", "\n")
+    text = data.decode("utf-8").replace("\r\n", "\n").replace("\r\n", "\n")
     if offset > len(text):
         raise VideoError("INVALID_OFFSET")
     end = offset + PAGE

@@ -1,15 +1,7 @@
-"""云端优先的 ASR / 视觉后端；未配置或调用失败时回退本地。
+"""云端语音识别和画面理解。生产任务使用严格模式并保留成功分块。
 
-设计要点：
-
-- 只有 ``DASHSCOPE_BASE_URL`` 与 ``DASHSCOPE_API_KEY`` 同时存在才算“已配置”，
-  再用一次 ``GET /models`` 做健康检查（进程内缓存），避免每帧都试网络。
-- ASR 走 ``fun-asr-flash`` 的原生 DashScope 接口：音频切 5 分钟 mp3、base64
-  data URI 发送，返回句级/字级时间戳。任一块最终失败就整段抛错，由调用方回退
-  本地 faster-whisper——不把两家模型的文本拼在一起。
-- 视觉走 OpenAI 兼容的 ``/chat/completions``；``VisionClient`` 在云端第一次失败
-  后本进程内禁用云端，后续全部交给本地 DeepSeek。
-- 这里不写任何产物文件，转录/图注仍由现有流水线落盘。
+语音使用原生 DashScope 的 MP3 输入，视觉使用兼容接口。连接检查仅请求
+模型目录。已选端点不可用时将错误交给上层，不跨服务商重放输入。
 """
 
 from __future__ import annotations
@@ -27,6 +19,7 @@ from pathlib import Path
 
 from ._youtube import child_env
 from .frames import ffmpeg_bin
+from .modes import save
 
 COMPAT_SUFFIX = "/compatible-mode/v1"
 DEFAULT_ASR_MODEL = "fun-asr-flash-2026-06-15"
@@ -108,7 +101,7 @@ def ensure_available(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             ok = 200 <= response.status < 300
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        log(f"[cloud] 健康检查失败：{exc}")
+        log(f"[cloud] 健康检查失败：{type(exc).__name__}")
         ok = False
     _AVAILABLE[cache_key] = ok
     return ok
@@ -134,20 +127,19 @@ def _request_json(
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
             if exc.code in {429, 500, 502, 503, 504} and attempt < retries:
                 delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
-                log(f"[cloud] HTTP {exc.code}，{delay:.0f}s 后重试：{detail}")
+                log(f"[cloud] HTTP {exc.code}，{delay:.0f}s 后重试")
                 time.sleep(delay)
                 continue
-            raise CloudRequestError(f"HTTP {exc.code}: {detail}") from exc
+            raise CloudRequestError(f"HTTP {exc.code}") from exc
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             if attempt < retries:
                 delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
-                log(f"[cloud] 网络错误，{delay:.0f}s 后重试：{exc}")
+                log(f"[cloud] 网络错误，{delay:.0f}s 后重试")
                 time.sleep(delay)
                 continue
-            raise CloudRequestError(f"网络错误：{exc}") from exc
+            raise CloudRequestError(f"网络错误：{type(exc).__name__}") from exc
         except json.JSONDecodeError as exc:
             raise CloudRequestError("云端返回不是 JSON") from exc
     raise CloudRequestError("重试耗尽")
@@ -282,7 +274,10 @@ def _probe_duration(video: Path) -> float:
 class CloudASR:
     """``fun-asr-flash`` 分块转写；失败抛 ``CloudASRError``。"""
 
-    def __init__(self, config: CloudConfig, *, post=None, run_ffmpeg=None, log=print):
+    def __init__(self, config: CloudConfig, *, post=None, run_ffmpeg=None, log=print,
+                 chunk_seconds=CHUNK_SECONDS):
+        self.chunk_seconds = chunk_seconds
+        self.calls = 0
         self.config = config
         self._post = post or _request_json
         self._run_ffmpeg = run_ffmpeg or _run_ffmpeg
@@ -305,8 +300,19 @@ class CloudASR:
         start = 0.0
         index = 0
         while start < total:
-            length = min(CHUNK_SECONDS, total - start)
-            chunk = chunks_dir / f"chunk_{index:03d}.mp3"
+            length = min(self.chunk_seconds, total - start)
+            stem = f"chunk_{self.chunk_seconds}_{index:03d}"
+            saved = work / "asr-parts" / (stem + ".json")
+            identity = [self.config.asr_model, start, length]
+            if saved.exists():
+                part = json.loads(saved.read_text(encoding="utf8"))
+                if part["part"] == identity:
+                    segments.extend(part["segments"])
+                    index += 1
+                    start += self.chunk_seconds
+                    continue
+            chunk = chunks_dir / (stem + ".mp3")
+            first = len(segments)
             if not chunk.is_file() or chunk.stat().st_size < 1024:
                 chunk.unlink(missing_ok=True)
                 self._run_ffmpeg(video, start, length, chunk)
@@ -332,6 +338,7 @@ class CloudASR:
                 },
                 "parameters": {"format": "mp3", "sample_rate": "16000"},
             }
+            self.calls += 1
             response = self._post(
                 self.config.host
                 + "/api/v1/services/aigc/multimodal-generation/generation",
@@ -359,8 +366,12 @@ class CloudASR:
                         offset=start,
                     )
                 )
+            if not sentence and not response.get("text"):
+                raise CloudASRError("云端缺少转写内容")
+            save(saved, {"part": identity, "segments": segments[first:]})
             index += 1
-            start += CHUNK_SECONDS
+            start += self.chunk_seconds
+            log(f"  音频分块 {index} · {min(start, total):.0f}/{total:.0f}s")
             if start < total:
                 time.sleep(CHUNK_SLEEP)
         if not segments:
@@ -373,6 +384,7 @@ class CloudVision:
     """``qwen3-vl-plus`` 的 OpenAI 兼容视觉调用。"""
 
     def __init__(self, config: CloudConfig, *, post=None, log=print):
+        self.calls = 0
         self.config = config
         self._post = post or _request_json
         self.log = log
@@ -389,6 +401,7 @@ class CloudVision:
             # 解析失败会被静默当成“没有可用画面”，所以这里强制 JSON 并校验。
             "response_format": {"type": "json_object"},
         }
+        self.calls += 1
         response = self._post(
             self.config.base_url + "/chat/completions",
             body=body,
@@ -413,7 +426,8 @@ class CloudVision:
 class VisionClient:
     """文本走本地；视觉云端优先、首次失败后本进程内回退本地。"""
 
-    def __init__(self, local, cloud: CloudVision | None = None, *, log=print):
+    def __init__(self, local, cloud: CloudVision | None = None, *, log=print, strict=False):
+        self.strict = strict
         self.local = local
         self.cloud = cloud
         self.log = log
@@ -429,6 +443,8 @@ class VisionClient:
             try:
                 return self.cloud.ask_vision(parts, **kwargs)
             except Exception as exc:  # noqa: BLE001 - 回退是契约
+                if self.strict:
+                    raise
                 self.log(f"[cloud] 视觉调用失败，后续回退本地：{exc}")
                 self.cloud = None
         return self.local.ask_vision(parts, **kwargs)

@@ -32,7 +32,7 @@ docker compose -f docker/compose.worker.yml exec -T runner python -m hydrolitage
 {"origin":"https://worker.example.org","token":"由宿主安全注入的节点令牌"}
 ```
 
-6. 宿主通过通用 MCP 的 `check_worker` 检查 Worker 心跳、版本和视频配置；预期 `version=3d791f3.1`、`video_configured=true`、`endpoints_called=false`。它只检查节点心跳、依赖、版本及配置。付费权限、特定视频是否可访问、Drive 写权限都需另行验证。缺少配置返回 `NODE_NOT_CONFIGURED`。节点离线时保留原任务，禁止客户端自行下载、解析视频或回退本地处理。
+6. 宿主通过通用 MCP 的 `check_worker` 检查 Worker 心跳、版本和视频配置；预期 `version=3d791f3.2`、`video_configured=true`、`endpoints_called=false`。它只检查节点心跳、依赖、版本及配置。付费权限、特定视频是否可访问、Drive 写权限都需另行验证。缺少配置返回 `NODE_NOT_CONFIGURED`。节点离线时保留原任务，禁止客户端自行下载、解析视频或回退本地处理。
 
 ## 在共享服务宿主连接远端 Linux Worker
 

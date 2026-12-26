@@ -10,17 +10,11 @@ from pathlib import Path
 
 from . import bodies, fmt, frames, outline, proofread
 from .client import data_uri
-from .modes import Draft
+from .modes import Draft, save as _save
 
 FRAME_STEP = 30
 SKIP_DESCRIPTIONS = (*frames.LOGO_WORDS, "logo", "纯字幕", "黑屏")
 PORTRAIT = ("人", "嘉宾", "主持", "男", "女", "讲者", "访谈", "对谈", "交谈", "发言", "特写")
-
-
-def _save(path: Path, value) -> None:
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(path)
 
 
 def _chapter_titles(blocks, chapters):
@@ -165,7 +159,9 @@ def ensure_bodies(
             )
             parts.append(part)
             _save(path, parts)
-            log(f"  {'全文整理' if spoken else '正文'} [{i + 1}/{len(sections)}] {len(part)} 字")
+            log(
+                f"  {'全文整理' if spoken else '正文'} [{i + 1}/{len(sections)}] {len(part)} 字"
+            )
         return parts
 
     sources = ["\n".join(b["text"] for b in blocks[s["from"] - 1 : s["to"]]) for s in sections]
@@ -278,9 +274,12 @@ def generate(
         sections = plan(client, blocks, meta, log=log)
         _save(path, {"sections": sections})
     log(f"[4] 访谈共 {len(sections)} 个话题")
+    log("[5] 逐节整理访谈正文和全文")
     written, full = ensure_bodies(work, sections, blocks, meta, client, log=log)
+    log("[6] 访谈代表画面识别")
     grid = frames.ensure_shots(work, video, meta, client, step=FRAME_STEP, log=log)
     shots = {x["t"]: x for x in grid}
+    log("[7] 选择每个话题的代表画面")
     layout = arrange(
         work,
         video,

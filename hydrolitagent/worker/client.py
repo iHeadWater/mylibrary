@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from hydrolitagent.archive import attachments, notes, query
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
-from hydrolitagent.literature.video_notes import online
+from hydrolitagent.literature.video_notes import modes, online
 from hydrolitagent.topics.scan import parse_frontmatter
 from hydrolitagent.worker import contract as api
 from hydrolitagent.worker import transport
@@ -131,9 +131,21 @@ def _brief_record(payload):
 
 
 def source(state, scope, payload):
+    payload = dict(payload)
+    requested = payload.pop("modes", None)
+    if "brief" in payload and requested is not None:
+        raise Problem("INVALID_REQUEST")
+    if "brief" not in payload:
+        try:
+            selected = modes.resolve(requested, service=True)
+        except ValueError:
+            raise Problem("INVALID_REQUEST") from None
+        # Keep the existing representation of a default job. This also
+        # preserves its request identity and pending approval on upgrade.
+        extra = {} if selected == ("lecture",) else {"modes": list(selected)}
     if set(payload) == {"url"}:
         return dict(
-            kind="video", id=identify(payload["url"], allow_redirect=False)
+            kind="video", id=identify(payload["url"], allow_redirect=False), **extra
         ), {}
     if set(payload) == {"preserved"}:
         key = payload["preserved"]
@@ -157,6 +169,7 @@ def source(state, scope, payload):
             size=video["bytes"],
             sha256=video["sha256"],
             ext="." + video["original"].rsplit(".", 1)[1],
+            **extra,
         ), dict(
             original=video,
             stamp=old["file_stamp"],
@@ -209,14 +222,15 @@ def receipt(state, scope, message, payload):
     )
 
 
-def document(client, task):
+def document(client, task, mode=None):
     info = api.validate_manifest(task["remote"], client.call("manifest"))
-    data = api.verify_asset(info["files"][0], client.asset(0))
+    info = api.select_variant(info, mode)
+    data = api.verify_asset(info["files"][0], client.asset(info.get("offset", 0)))
     return info, data.decode("utf8")
 
 
-def open_preview(key, task, client, offset=0):
-    info, text = document(client, task)
+def open_preview(key, task, client, offset=0, mode=None):
+    info, text = document(client, task, mode)
     page, next_page = query.redacted_preview(text, offset, query.PREVIEW_PAGE)
     result = dict(
         status="ready",
@@ -227,11 +241,15 @@ def open_preview(key, task, client, offset=0):
         markdown=page,
         next=next_page,
     )
+    if "mode" in info:
+        result.update(mode=info["mode"], modes=api.video_modes(task["remote"]))
     if client.origin == MINI_ORIGIN:
         result["delivery"] = "chat"
     elif not offset:
         result.update(
-            url=client.origin + "/read/" + key + "/", **client.call("reader")
+            url=client.origin + "/read/" + key + "/" +
+                (("?mode=" + info["mode"]) if "variants" in info else ""),
+            **client.call("reader")
         )
     return result
 

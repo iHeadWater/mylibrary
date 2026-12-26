@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import fmt, frames, online
 from .client import data_uri
-from .modes import Draft
+from .modes import Draft, save as _save
 
 LONG_VIDEO = 20 * 60  # 短片精听一半至四分之三，20 分钟起封顶为 10 至 15 分钟。
 MAX_SHOTS = 5
@@ -18,12 +18,6 @@ MAX_SHOTS = 5
 
 def _read(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _save(path, value):
-    pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    pending.replace(path)
 
 
 def _object(value, keys=None):

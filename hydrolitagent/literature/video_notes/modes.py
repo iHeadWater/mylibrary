@@ -2,11 +2,93 @@
 
 from __future__ import annotations
 
+import json
+import math
+import os
+import tempfile
 from dataclasses import dataclass, field
 from importlib import import_module
+from pathlib import Path
 
 NAMES = ("lecture", "podcast", "brief")
 DEFAULT = "lecture"
+ENV = "VIDEO_NOTES_DEFAULT_MODE"
+
+
+def preference() -> Path:
+    return Path.home() / ".config" / "hydrolitagent" / "video.json"
+
+
+def save(path: Path, data) -> None:
+    """Publish a complete checkpoint even after process interruption."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(
+        dir=path.parent, suffix=".tmp", delete=False, mode="w", encoding="utf-8", newline="\n"
+    )
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, indent=1, allow_nan=False)
+            stream.write("\n")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def resolve(requested, *, service=False):
+    """Interactive preferences must not silently alter a server's paid defaults."""
+    if requested is not None:
+        return normalize(requested)
+    preferred = os.getenv(ENV, "").strip()
+    if not preferred and not service and preference().exists():
+        preferred = json.loads(preference().read_text(encoding="utf-8"))["mode"]
+    return normalize([preferred or DEFAULT])
+
+
+def config(args):
+    if args.action == "set-default-mode":
+        save(preference(), {"mode": args.mode})
+    (mode,) = resolve(None)
+    data = {
+        "ok": True,
+        "default_mode": mode,
+        "modes": list(NAMES),
+        "source": (
+            ENV
+            if os.getenv(ENV, "").strip()
+            else ("preference" if preference().exists() else "builtin")
+        ),
+    }
+    return data
+
+
+def draft_dir(work: Path, name: str) -> Path:
+    normalize([name])
+    return work if name == DEFAULT else work / "modes" / name
+
+
+def estimate(selected, duration, *, subtitles=False, local_audio=False):
+    from .frames import CAPTION_BATCH, frame_times
+
+    chunk, _ = settings(selected)
+    sizes = [
+        len(frame_times(duration, step=step))
+        for name, step in (("lecture", 4), ("podcast", 30))
+        if name in selected
+    ]
+    # Brief uses a few targeted frames. Supplementary frames and retries may cost more.
+    if "brief" in selected:
+        sizes.extend([1] * 5)
+    return {
+        "audio_chunks": 0 if subtitles or local_audio else math.ceil(duration / chunk),
+        "candidate_frames": sum(sizes),
+        "vision_batches": sum(math.ceil(n / CAPTION_BATCH) for n in sizes),
+        "modes": list(selected),
+        "may_incur_cost": True,
+        "inputs": (
+            ["text", "images"] if subtitles or local_audio else ["audio", "text", "images"]
+        ),
+    }
 
 
 def normalize(requested=None, default=DEFAULT) -> tuple[str, ...]:
@@ -37,10 +119,14 @@ class Draft:
     def validate(self, mode: str, blocks: list[dict], duration: float) -> None:
         from .outline import covers_all
 
-        if (not blocks or not self.sections or not covers_all(self.sections, len(blocks))
-                or len(self.bodies) != len(self.sections)
-                or not all(body.strip() for body in self.bodies)
-                or [x["section"] for x in self.layout] != list(range(1, len(self.sections)+1))):
+        if (
+            not blocks
+            or not self.sections
+            or not covers_all(self.sections, len(blocks))
+            or len(self.bodies) != len(self.sections)
+            or not all(body.strip() for body in self.bodies)
+            or [x["section"] for x in self.layout] != list(range(1, len(self.sections) + 1))
+        ):
             raise ValueError("incomplete video sections")
         if mode == "brief":
             if self.full or not self.clips:
@@ -49,8 +135,10 @@ class Draft:
             raise ValueError("invalid detailed draft")
         previous = 0
         for clip in self.clips:
-            if (not previous <= clip["start"] < clip["end"] <= duration
-                    or not clip["title"].strip()):
+            if (
+                not previous <= clip["start"] < clip["end"] <= duration
+                or not clip["title"].strip()
+            ):
                 raise ValueError("invalid highlight")
             previous = clip["end"]
 

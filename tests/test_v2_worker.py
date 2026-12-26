@@ -25,7 +25,7 @@ JOB = "ab" * 10
 JOB2 = "cd" * 10
 OTHER_SCOPE = "9" * 64
 VIDEO_SPEC = {"kind": "video", "id": "BV1REx46NEc4"}
-PROTOCOL_VERSION = "3d791f3.1"
+PROTOCOL_VERSION = "3d791f3.2"
 
 
 def v2(name, *members):

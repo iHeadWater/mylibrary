@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file: blob:; img-src 'self' file: data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>@@title@@ · @@mode@@笔记</title>
+<style>
+:root{--ink:#172d34;--sub:#526966;--teal:#09655f;--paper:#faf9f4;--line:#d7ded8;--mark:#dcece5}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--paper);color:var(--ink);font:16px/1.9 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;max-width:1600px;padding:0 4vw}a{color:var(--teal);text-underline-offset:4px}a:focus-visible,button:focus-visible{outline:3px solid #eb8135}
+header{border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:17px 0;font-size:14px;color:var(--teal)}header span{color:var(--sub);font-size:12px}
+.grid{display:grid;grid-template-columns:minmax(310px,42fr) minmax(430px,58fr);gap:4vw;align-items:start;padding:26px 0 72px}
+aside{position:sticky;top:14px;max-height:calc(100vh - 32px);display:flex;flex-direction:column;gap:10px}
+video{border-radius:8px;background:#111;width:100%;aspect-ratio:16/9;max-height:51vh;flex:none}
+#status,figcaption{font-size:13px;color:var(--sub);line-height:1.7}#status a{margin-left:.8em}button{font:inherit;font-size:14px;font-weight:600;line-height:1.6;padding:10px;color:white;background:var(--teal);border:0;border-radius:6px;cursor:pointer}button[aria-pressed=true]{background:#884627}
+nav{overflow:auto;scrollbar-width:thin;border-bottom:1px solid var(--line)}nav a{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);padding:7px 8px;text-decoration:none;font-size:14px;line-height:1.6;color:var(--ink)}nav time{font:13px Consolas,monospace;color:var(--sub)}nav a:hover,nav a.current{background:var(--mark);color:var(--teal)}
+main{min-width:0;max-width:810px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.5;margin:0 0 14px}h1{font-size:clamp(25px,2.3vw,38px)}h2{font-size:22px;margin:32px 0 12px;padding:21px 0 0;border-top:1px solid var(--line);scroll-margin-top:16px}h3{font-size:18px;margin-top:24px}
+p{margin:0 0 1em}li{margin-bottom:.55em}ol,ul{padding-left:1.4em}
+.cue{font:600 14px/1.5 Consolas,monospace;text-decoration:none;white-space:nowrap;padding:3px 6px;background:var(--mark);border-radius:3px}.cue:hover{background:var(--teal);color:white}
+figure{margin:20px 0 28px}figure img{display:block;border-radius:5px;width:100%}figcaption{margin-top:6px;text-align:center}blockquote{border-left:3px solid var(--teal);margin:18px 0;padding:12px;background:#edf3ee}blockquote p:last-child{margin:0}
+@media(max-width:890px){.grid{display:block;padding-top:14px}aside{position:static;max-height:none;margin-bottom:26px}nav{max-height:27vh}nav a{font-size:13px}body{font-size:15px;padding:0 5vw}h2{font-size:19px}}
+@media print{header,aside{display:none}.grid{display:block}body{background:white;font-size:11pt}figure,p{break-inside:avoid}}
+</style>
+</head>
+<body><header><b>MY LIBRARY　/　@@mode@@笔记</b><span>@@duration@@　·　点击时间回看　@@source@@</span></header>
+<div class="grid"><aside id="viewer">
+<video src="@@src@@" controls playsinline preload="metadata"></video>
+<div id="status" aria-live="polite">点击目录定位笔记，点击时间播放原片。</div>
+@@playlist@@
+<nav aria-label="笔记目录">@@nav@@</nav>
+</aside><main data-clips="@@payload@@"><h1>@@title@@</h1>@@body@@</main></div>
+<script>
+const player=document.querySelector("video"),statusLine=document.querySelector("#status");
+const playlist=JSON.parse(document.querySelector("main").dataset.clips);
+const button=document.querySelector("#listen"),label=button?.textContent;
+const chapters=Array.from(document.querySelectorAll("nav a"));
+let at=-1, active=-1;
+function reset(){
+  at=-1;
+  if(button){button.textContent=label;button.setAttribute("aria-pressed","false")}
+}
+function seek(t,caption){
+  statusLine.textContent=caption;
+  if(matchMedia("(max-width:890px)").matches)document.getElementById("viewer").scrollIntoView();
+  player.currentTime=t;
+  player.play().catch(()=>{statusLine.textContent="已定位，请点击播放键。"});
+}
+function clip(i){
+  at=i;
+  button.textContent="退出精选，继续播放正片";
+  button.setAttribute("aria-pressed","true");
+  seek(playlist[i].start,(i+1)+" / "+playlist.length+"　"+playlist[i].title);
+}
+button?.addEventListener("click",()=>{
+  if(at<0)clip(0);else{reset();statusLine.textContent="已切换到正片。"}
+});
+for(const a of document.querySelectorAll(".cue")){
+  a.addEventListener("click",e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey||player.error)return;
+    e.preventDefault();reset();seek(Number(a.dataset.second),"正在回看 "+a.textContent+" 附近的内容。");
+  });
+}
+function mark(){
+  const t=player.currentTime;
+  const i=Math.max(0,chapters.findLastIndex(a=>Number(a.dataset.start)<=t));
+  if(i!==active){
+    chapters[active]?.classList.remove("current");
+    chapters[i]?.classList.add("current");active=i;
+    const nav=chapters[i]?.parentElement;
+    if(nav)nav.scrollTop=chapters[i].offsetTop-nav.offsetTop-nav.clientHeight/3;
+  }
+}
+function finish(){
+  player.pause();reset();statusLine.textContent="已播放完所有精选片段。";
+}
+player.addEventListener("timeupdate",()=>{
+  mark();
+  if(at<0||player.seeking||player.paused||player.currentTime<playlist[at].end)return;
+  if(at+1<playlist.length)clip(at+1);else finish();
+});
+player.addEventListener("ended",()=>{if(at>=0)finish()});
+player.addEventListener("seeked",()=>{
+  if(at>=0&&(player.currentTime<playlist[at].start-.5||player.currentTime>playlist[at].end+1)){
+    reset();statusLine.textContent="已切换到正片。";
+  }
+});
+function unavailable(){
+  reset();if(button)button.disabled=true;
+  statusLine.textContent="本机媒体不可用。可通过原片链接或时间标记回看。";
+}
+player.addEventListener("error",unavailable);if(player.error)unavailable();mark();
+</script></body></html>

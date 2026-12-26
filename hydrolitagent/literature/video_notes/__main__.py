@@ -31,15 +31,13 @@ from hydrolitagent.literature._paths import resolve_literature_root
 from . import (
     asr,
     assemble,
-    bodies as bodies_mod,
+    batch,
     cloud,
     download,
     frames,
-    layout,
     local,
+    modes,
     online,
-    outline,
-    proofread,
     subs as subs_mod,
 )
 from .client import DeepSeek
@@ -209,12 +207,13 @@ def cmd_fetch(args) -> int:
 
 def cmd_run(args) -> int:
     log = make_log(args.quiet)
+    selected = modes.resolve(getattr(args, "modes", None))
     mode = (args.cloud or os.environ.get("VIDEO_NOTES_CLOUD") or "auto").strip().lower()
     config = cloud.CloudConfig.from_env()
     cloud_ready = False
     if mode != "off":
         cloud_ready = cloud.ensure_available(config, log=log)
-    if mode == "on" and not cloud_ready:
+    if mode != "off" and not cloud_ready:
         raise SystemExit(
             "--cloud on 需要 DASHSCOPE_BASE_URL / DASHSCOPE_API_KEY，且端点可访问"
         )
@@ -222,51 +221,15 @@ def cmd_run(args) -> int:
         log(f"[cloud] ASR={config.asr_model} / vision={config.vision_model}")
     elif mode == "off":
         log("[cloud] --cloud off，使用本地 faster-whisper + DeepSeek")
-    else:
-        log("[cloud] 未配置或不可用，使用本地 faster-whisper + DeepSeek")
 
     local_client = DeepSeek()
     vision = cloud.CloudVision(config, log=log) if cloud_ready else None
-    client = cloud.VisionClient(local_client, vision, log=log)
-    cloud_asr = cloud.CloudASR(config, log=log) if cloud_ready else None
-
+    client = cloud.VisionClient(local_client, vision, log=log, strict=True)
+    chunk_seconds, _ = modes.settings(selected)
+    cloud_asr = cloud.CloudASR(config, log=log, chunk_seconds=chunk_seconds) if cloud_ready else None
     work, meta, video, subs = prepare_run(args.target, args, log)
-    for sub in ("frames", "images"):
-        (work / sub).mkdir(parents=True, exist_ok=True)
-
-    segs = asr.ensure_transcript(
-        work,
-        video,
-        MODELS_DIR,
-        subs=subs,
-        cloud_asr=cloud_asr,
-        duration=meta.get("duration"),
-        log=log,
-    )
-    polished = proofread.ensure_polished(work, segs, client, log=log)
-    blocks = proofread.merge_blocks(polished)
-    log(f"[3] 合并成 {len(blocks)} 段讲解")
-
-    sections = outline.ensure_outline(work, blocks, meta, client, log=log)
-    written, full_parts = bodies_mod.ensure_bodies(
-        work, sections, blocks, meta, client, log=log
-    )
-    shots = frames.ensure_shots(work, video, meta, client, log=log)
-    arranged = layout.ensure_layout(
-        work, sections, written, blocks, shots, client, log=log
-    )
-    summary = assemble.write_note(
-        work,
-        meta,
-        sections,
-        written,
-        arranged,
-        full_parts,
-        usage=client.summary(),
-        shots=shots,
-        blocks=len(blocks),
-        log=log,
-    )
+    summary = batch.execute(work, meta, video, subs, selected=selected, client=client,
+                            cloud_asr=cloud_asr, models_dir=MODELS_DIR, log=log)
     print(json.dumps(summary, ensure_ascii=False))
 
     if args.clean_media:
@@ -375,6 +338,17 @@ def cmd_import(args) -> int:
     elif work is None:
         print("请提供视频链接、BV 号、文件或 --work-dir", file=sys.stderr)
         return 2
+    if work is not None:
+        if getattr(args, "mode", None):
+            work = modes.draft_dir(work, args.mode)
+        else:
+            candidates = [d for name in modes.NAMES
+                          if ((d := modes.draft_dir(work, name)) / "note.md").is_file()]
+            if len(candidates) > 1:
+                print("有多个模式的草稿，请用 --mode 指定要导入的一份", file=sys.stderr)
+                return 2
+            if candidates:
+                work = candidates[0]
     if work is None or not (work / "note.md").exists():
         where = work if work is not None else video_notes_root()
         print(f"{where} 下没有 note.md，先跑一次 run", file=sys.stderr)
@@ -508,6 +482,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="从 YouTube、BV 号或本地文件跑到一份带配图的笔记")
     run.add_argument("target", help="YouTube 单集链接、BV 号或本地音视频文件路径")
+    run.add_argument("--mode", dest="modes", action="append", choices=modes.NAMES,
+                     help="笔记模式，可重复传入以生成多个版本")
     run.add_argument("--title", help="本地文件的标题，默认取文件名")
     run.add_argument("--subs", help="用这份字幕文件代替转写（.srt / .vtt）")
     run.add_argument("--no-subs", action="store_true", help="忽略同级字幕，强制转写")
@@ -538,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--work-dir", help="产物目录，默认按素材 id 自动找到")
     imp.add_argument("--force", action="store_true", help="覆盖 vault 里已有的同名笔记")
     imp.add_argument("--quiet", action="store_true")
+    imp.add_argument("--mode", choices=modes.NAMES, help="只导入指定模式的草稿")
     imp.set_defaults(func=cmd_import)
 
     migrate = sub.add_parser(

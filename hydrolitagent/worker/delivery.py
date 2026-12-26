@@ -10,12 +10,20 @@ from pathlib import Path
 from hydrolitagent.archive import attachments, creation, notes
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
-from hydrolitagent.literature.video_notes import fmt, online
+from hydrolitagent.literature.video_notes import fmt, modes, online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.storage.drive import checked
 from hydrolitagent.topics.scan import parse_frontmatter
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
+
+
+def _complete(meta, text, expected):
+    if expected not in modes.NAMES or meta.get("note_mode", "lecture") != expected:
+        return False
+    if expected == "brief":
+        return "\n## 精听片段\n" in text and "\n## 全文整理\n" not in text
+    return "\n## 全文整理\n" in text
 
 
 def prepare_video(task, info, text):
@@ -26,7 +34,7 @@ def prepare_video(task, info, text):
     meta = parse_frontmatter(text)
     if (
         meta.get("source_id") != "video:" + info["id"]
-        or "\n## 全文整理\n" not in text
+        or not _complete(meta, text, info.get("mode", "lecture"))
         or "transcript: transcript.json\n" not in text
     ):
         raise Problem("INVALID_PC_NOTE")
@@ -100,7 +108,11 @@ def preview(state, key, task, drive, root, client, message, payload):
     if drive.marker() != task["marker"]:
         raise Problem("VAULT_CHANGED")
     attachments.verify(drive, task.get("original", {}))
-    info, text = worker_client.document(client, task)
+    payload = dict(payload)
+    mode = payload.pop("mode", None)
+    if len(api.video_modes(task["remote"])) > 1 and mode is None:
+        raise Problem("MODE_REQUIRED")
+    info, text = worker_client.document(client, task, mode)
     similar = []
     if info["kind"] == "brief":
         if set(payload) != {"job"}:
@@ -120,6 +132,7 @@ def preview(state, key, task, drive, root, client, message, payload):
         item = dict(title=info["title"], slug=paper)
         detail = text
     else:
+        task["selected_mode"] = info.get("mode", "lecture")
         video, body, timeline, prefix = prepare_video(task, info, text)
         before, item, result, changes, detail, similar = stage(
             drive, root, payload, video, body, timeline
@@ -164,6 +177,7 @@ def publish_assets(state, key, task, drive, folder):
     assets = task["pc_assets"]
     client = worker_client.connection(state, key, task)
     info = api.validate_manifest(task["remote"], client.call("manifest"))
+    info = api.select_variant(info, task.get("selected_mode"))
     if api.identity(info) != assets["manifest"]:
         raise Problem("REMOTE_CHANGED")
     client.call("pin")
@@ -177,7 +191,7 @@ def publish_assets(state, key, task, drive, folder):
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             base = Path(tmp)
             todo = {
-                name: api.verify_asset(row, client.asset(i))
+                name: api.verify_asset(row, client.asset(info.get("offset", 0) + i))
                 for name, (i, row) in batch.items()
                 if name not in current
             }
@@ -265,7 +279,9 @@ def attach(state, drive, root, scope, message, payload):
         raise Problem("NOT_FOUND")
     body = path.read_text(encoding="utf8")
     meta = parse_frontmatter(body)
-    if meta.get("source_id") != "video:" + key or "\n## 全文整理\n" not in body:
+    if meta.get("source_id") != "video:" + key or not _complete(
+        meta, body, meta.get("note_mode", "lecture")
+    ):
         raise Problem("SOURCE_CONFLICT")
     video = dict(id=key, title=notes.plain(meta.get("title"), 240))
     if key.startswith("local-"):

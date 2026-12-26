@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from ._youtube import child_env
-from .bodies import save_checkpoint
+from .modes import save as save_checkpoint
 from .client import data_uri
 
 FRAME_STEP = 4
@@ -115,7 +115,8 @@ def _captions(raw: str, chunk: list[int]) -> dict[int, dict]:
             raise ValueError("图注秒数与截图不符")
         t = int(second)
         desc, usable = item.get("desc"), item.get("usable")
-        if not isinstance(desc, str) or not desc.strip() or not isinstance(usable, bool):
+        # A blank image may have an empty caption only when explicitly rejected.
+        if not isinstance(desc, str) or not isinstance(usable, bool) or (usable and not desc.strip()):
             raise ValueError("图注缺少画面描述或可用标记")
         captions[t] = {"t": t, "desc": desc.strip()[:40], "usable": usable}
     return captions

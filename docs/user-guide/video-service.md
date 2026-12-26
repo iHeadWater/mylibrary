@@ -61,12 +61,16 @@ MCP 和 HTTP 共用一套任务。表中列出 MCP 的参数。HTTP 已在路径
 | `check_video_environment` | 仅 MCP | 无 |
 | `get_video_info` | `POST /v1/videos/info` | `url` |
 | `download_video` | `POST /v1/videos/download` | `url`、`request_id` |
-| `submit_video_job` | `POST /v1/jobs` | `url`、`request_id` |
+| `submit_video_job` | `POST /v1/jobs` | `url`、`request_id`、可选 `modes` |
 | `get_video_job` | `GET /v1/jobs/{job}` | `job` |
 | `authorize_video_job` | `POST /v1/jobs/{job}/authorize` | `job`、`confirmation` |
-| `read_video_preview` | `GET /v1/jobs/{job}/preview?offset=0` | `job`、可选 `offset`（字符位置） |
-| `read_video_image` | `GET /v1/jobs/{job}/images/{image}` | `job`、`image`（从 1 开始） |
+| `read_video_preview` | `GET /v1/jobs/{job}/preview?offset=0&mode=brief` | `job`、可选 `offset`（字符位置）和 `mode` |
+| `read_video_image` | `GET /v1/jobs/{job}/images/{image}?mode=brief` | `job`、`image`（从 1 开始）、可选 `mode` |
 | `cancel_video_job` | `POST /v1/jobs/{job}/cancel` | `job` |
+
+提交视频笔记时，`modes` 可传 1～3 项，例如 `["podcast", "brief"]`。参见[模式说明](video-notes.md#modes)。默认生成一份，未配置时为课程。服务按来源、客户端和实际模式组合查重。相同请求号改模式返回 `JOB_CONFLICT`。纯下载不接受模式参数。
+
+`needs_consent` 返回待批准的 `modes` 和按时长上限估算的处理量 `estimated_max`。补帧和重试可能产生额外费用。用户按本批次确认材料范围与费用，不需要逐个选择模型。状态为 `ready` 后，多版结果包含各模式的配图数量 `images_by_mode`。通过 `mode` 选择要读的一份，后续分页与取图保持同一模式。省略时按课程、访谈、精读的顺序展示已选的第一份。导入时请用 `--mode` 明确指定一个版本。
 
 新请求使用新 `request_id`，网络重发沿用原值。下面的 PowerShell 示例仅创建图文任务申请。先把对应客户端的令牌通过环境变量 `VIDEO_CLIENT_TOKEN` 提供给当前终端。
 
