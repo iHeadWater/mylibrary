@@ -6,6 +6,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
@@ -32,7 +33,16 @@ def save(path: Path, data) -> None:
         with stream:
             json.dump(data, stream, ensure_ascii=False, indent=1, allow_nan=False)
             stream.write("\n")
-        tmp.replace(path)
+        # Windows readers (including sync clients) may briefly hold the old
+        # file open. Retry only the rename, never the operation that produced it.
+        for attempt in range(6):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * 2**attempt)
     finally:
         tmp.unlink(missing_ok=True)
 

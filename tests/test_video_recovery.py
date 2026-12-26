@@ -1,9 +1,48 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from hydrolitagent.literature.video_notes import modes, outline, proofread
+
+
+def test_transient_reader_lock_does_not_repeat_a_completed_model_call(tmp_path, monkeypatch):
+    path = tmp_path / "progress.json"
+    modes.save(path, {"done": 1})
+    replace = Path.replace
+    attempts = []
+
+    def locked(tmp, dest):
+        attempts.append(tmp)
+        if len(attempts) < 3:
+            assert json.loads(path.read_bytes()) == {"done": 1}
+            raise PermissionError("busy")
+        return replace(tmp, dest)
+
+    monkeypatch.setattr(Path, "replace", locked)
+    modes.save(path, {"done": 2})
+    assert len(attempts) == 3 and len(set(attempts)) == 1
+    assert json.loads(path.read_bytes()) == {"done": 2}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_permanent_lock_leaves_old_checkpoint_intact(tmp_path, monkeypatch):
+    dest = tmp_path / "records.json"
+    modes.save(dest, [1])
+    attempts = []
+
+    def denied(tmp, path):
+        attempts.append(1)
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "replace", denied)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    with pytest.raises(PermissionError):
+        modes.save(dest, [2])
+    assert 1 < len(attempts) < 10
+    assert json.loads(dest.read_bytes()) == [1]
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_failed_proofreading_does_not_cache_a_fabricated_success(tmp_path):

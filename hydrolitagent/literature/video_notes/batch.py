@@ -39,21 +39,24 @@ class Progress:
 
     def checkpoint(self, status):
         counters = self.client.summary()
-        modes.save(
-            self.record,
-            {
-                "status": status,
-                "stage": self.stage,
-                "mode": self.mode,
-                "elapsed_seconds": round(time.monotonic() - self.started, 3),
-                "asr_calls": self.asr.calls if self.asr else 0,
-                "vision_calls": self.client.cloud.calls if self.client.cloud else 0,
-                **{
-                    key: counters.get(key, 0)
-                    for key in ("calls", "total_prompt", "total_completion")
-                },
+        data = {
+            "status": status,
+            "stage": self.stage,
+            "mode": self.mode,
+            "elapsed_seconds": round(time.monotonic() - self.started, 3),
+            "asr_calls": self.asr.calls if self.asr else 0,
+            "vision_calls": self.client.cloud.calls if self.client.cloud else 0,
+            **{
+                key: counters.get(key, 0)
+                for key in ("calls", "total_prompt", "total_completion")
             },
-        )
+        }
+        try:
+            modes.save(self.record, data)
+        except PermissionError:
+            # Only this diagnostic file is optional. A failed transcript,
+            # writing or frame checkpoint must still stop the run.
+            self.log("用量记录暂时不可写，已保留生成断点。")
 
     def enter(self, stage):
         now = time.monotonic()

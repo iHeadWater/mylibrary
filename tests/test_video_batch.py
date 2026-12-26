@@ -122,3 +122,26 @@ def test_pause_preserves_metering_and_resumes_without_retranscribing(tmp_path, m
     assert sorted(
         json.loads(p.read_bytes())["status"] for p in (tmp_path / "attempts").glob("*.json")
     ) == ["complete", "paused"]
+
+
+def test_a_locked_meter_does_not_cancel_progress_or_hide_a_content_failure(
+    tmp_path, monkeypatch
+):
+    calls = prepare(monkeypatch, tmp_path)
+    save = modes.save
+
+    def busy(path, data):
+        if path.parent.name == "attempts":
+            raise PermissionError("meter locked")
+        return save(path, data)
+
+    monkeypatch.setattr(modes, "save", busy)
+    assert cli.main(["run", "test", "--mode", "podcast"]) == 0
+    assert calls == ["transcript", "podcast"]
+
+    def denied(*args, **kwargs):
+        raise PermissionError("real checkpoint blocked")
+
+    monkeypatch.setattr(modes, "generate", denied)
+    with pytest.raises(PermissionError, match="real checkpoint blocked"):
+        cli.main(["run", "test", "--mode", "podcast"])
