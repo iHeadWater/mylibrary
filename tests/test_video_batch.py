@@ -100,3 +100,25 @@ def test_changed_input_cannot_reuse_old_polishing(tmp_path, monkeypatch):
     modes.save(tmp_path / "transcript.json", [{"text": "different", "start": 0, "end": 1}])
     with pytest.raises(ValueError, match="checkpoint"):
         cli.main(["run", "test", "--mode", "podcast"])
+
+
+def test_pause_preserves_metering_and_resumes_without_retranscribing(tmp_path, monkeypatch):
+    calls = prepare(monkeypatch, tmp_path)
+    with monkeypatch.context() as patch:
+
+        def stop(*args, log):
+            log("[5] write")
+            raise RuntimeError("do not log my private material")
+
+        patch.setattr(modes, "generate", stop)
+        with pytest.raises(RuntimeError):
+            cli.main(["run", "test", "--mode", "podcast"])
+    (first,) = (tmp_path / "attempts").glob("*.json")
+    data = json.loads(first.read_text(encoding="utf8"))
+    assert (data["status"], data["stage"], data["mode"]) == ("paused", "writing", "podcast")
+    assert data["calls"] == 1 and "private" not in first.read_text(encoding="utf8")
+    assert cli.main(["run", "test", "--mode", "podcast"]) == 0
+    assert calls.count("transcript") == 1
+    assert sorted(
+        json.loads(p.read_bytes())["status"] for p in (tmp_path / "attempts").glob("*.json")
+    ) == ["complete", "paused"]

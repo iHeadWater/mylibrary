@@ -108,7 +108,7 @@ DASHSCOPE_API_KEY=sk-...
 
 模型请求在重试后仍失败时，程序保留断点并停止。检查失败步骤和费用后，沿用同一来源、工作目录与模式重新运行。已完成的音频块、校对批次、正文章节和图注可复用。服务重试需要新的批准。不会自动转给其他模型或服务商。
 
-产物根下的 `video-notes/<名字>/` 含媒体、`meta.json`、`transcript.json` 和 `polished.json`。课程版保留原目录，访谈与精读分别放在该目录下的 `modes/podcast/` 和 `modes/brief/`。每份草稿都有 `note.md`、`note.html`、`images/`、`outline.json`、`bodies.json` 和 `run.json`。运行报告记录模式、模型、耗时、调用和用量，计数仅对应本次执行，实际计费以供应商账单为准。
+产物根下的 `video-notes/<名字>/` 含媒体、`meta.json`、`transcript.json` 和 `polished.json`。课程版保留原目录，访谈与精读分别放在该目录下的 `modes/podcast/` 和 `modes/brief/`。每份草稿都有 `note.md`、`note.html`、`images/`、`outline.json`、`bodies.json` 和 `run.json`。运行报告记录模式、模型、耗时、调用和用量。每次启动的计数独立保存在工作目录的 `attempts/`，暂停后可核对阶段和已用调用量，强制退出时只能看到最近的记录。实际计费以供应商账单为准。
 
 如果要重新转写已下载的在线视频，在独立工作目录里只放经过核对的 `meta.json` 和 `media.mp4`，然后使用原始链接与新的 `--work-dir`。不要把旧版 `transcript.json` 复制过去。
 

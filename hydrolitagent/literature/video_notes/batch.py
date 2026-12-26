@@ -24,11 +24,36 @@ def bind(path: Path, identity: dict) -> None:
 
 
 class Progress:
-    def __init__(self, log):
+    """Record counters, never prompts, credentials or upstream error messages."""
+
+    def __init__(self, log, work, client, cloud_asr):
         self.log = log
         self.elapsed = {}
         self.stage = "inputs"
         self.start = time.monotonic()
+        self.started = self.start
+        self.client = client
+        self.asr = cloud_asr
+        self.mode = None
+        self.record = work / "attempts" / f"{time.time_ns()}.json"
+
+    def checkpoint(self, status):
+        counters = self.client.summary()
+        modes.save(
+            self.record,
+            {
+                "status": status,
+                "stage": self.stage,
+                "mode": self.mode,
+                "elapsed_seconds": round(time.monotonic() - self.started, 3),
+                "asr_calls": self.asr.calls if self.asr else 0,
+                "vision_calls": self.client.cloud.calls if self.client.cloud else 0,
+                **{
+                    key: counters.get(key, 0)
+                    for key in ("calls", "total_prompt", "total_completion")
+                },
+            },
+        )
 
     def enter(self, stage):
         now = time.monotonic()
@@ -42,12 +67,27 @@ class Progress:
                     message[1]
                 ]
             )
+        self.checkpoint("running")
         self.log(message)
 
 
 def execute(work, meta, video, subs, *, selected, client, cloud_asr, models_dir, log):
     """Keep old lecture paths. New strategies have independent writable directories."""
-    progress = Progress(log)
+    progress = Progress(log, work, client, cloud_asr)
+    try:
+        result = _run(
+            work, meta, video, subs, selected, client, cloud_asr, models_dir, progress
+        )
+    except (Exception, KeyboardInterrupt):
+        progress.checkpoint("paused")
+        log(f"已暂停，检查 {progress.stage} 后使用相同参数续跑。")
+        raise
+    progress.checkpoint("complete")
+    return result
+
+
+def _run(work, meta, video, subs, selected, client, cloud_asr, models_dir, progress):
+    log = progress.log
     duration = meta["duration"]
     chunk, group = modes.settings(selected)
     text_model = getattr(client.local, "model", "custom")
@@ -111,7 +151,8 @@ def execute(work, meta, video, subs, *, selected, client, cloud_asr, models_dir,
     results = {}
     for name in selected:
         dest = modes.draft_dir(work, name)
-        progress = Progress(log)
+        progress.mode = name
+        progress.elapsed = {}
         progress.enter("outline")
         if dest != work:
             for file in ("meta.json", "transcript.json", "polished.json"):
