@@ -37,7 +37,8 @@ def environment(root, spec):
         OMP_NUM_THREADS="1",
     )
     if spec["kind"] != "brief":
-        for key in ("DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "DEEPSEEK_API_KEY"):
+        for key in ("DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "DEEPSEEK_API_KEY",
+                    "DASHSCOPE_ASR_MODEL", "DASHSCOPE_VISION_MODEL", "VIDEO_NOTES_TEXT_MODEL"):
             if key in os.environ:
                 env[key] = os.environ[key]
     return env

@@ -39,9 +39,31 @@ uv run --locked --extra video-notes hydrolitagent video fetch "https://youtu.be/
 
 `fetch` 不下载音视频、不转写、不生成笔记。支持单个视频，字幕按时间排序校验，最长两小时。若平台拒绝访问或没有可用字幕，可提供同片 SRT/VTT 和标题，也可在归档预览中选择只保存链接。确认归档前可以同时预览新主题。完整图文模式可在获得媒体后进行语音转写。
 
+## 选择笔记模式 {#modes}
+
+每次默认只生成一份课程讲义。可设置长期默认模式，也可以在同一条命令里选择多种模式。多选会增加写作和读图费用，兼容的媒体、转写和校对结果共用一次。
+
+| 模式 | 适用内容 | 抽帧及成稿 |
+|---|---|---|
+| `lecture` | 课程、报告和操作演示 | 每 4 秒取候选帧，按段落挑选图表、公式或界面。逐节写讲义，末尾附全文整理。 |
+| `podcast` | 对话、人物访谈和长演讲 | 每 30 秒取候选帧，按话题细分，每节首段后放一张代表图。优先选相关画面，其次选本节内的人物镜头，必要时补帧。末尾附全文整理。 |
+| `brief` | 按话题快速阅读 | 只在重点片段选取至多 5 张候选图。长片提炼数千字，20 分钟起提供合计 10～15 分钟的连续精听，短片相应缩短。 |
+
+抽帧间隔决定哪些画面进入筛选，成稿中的图片间隔随内容变化。本机打开 `note.html` 可根据章节回看，精读版还可一次播放全部精选片段。保留原片和相对目录结构。缺少本机原片时，在线笔记的时间链接仍可跳转到原平台。
+
+访谈校对稿较长时，先按原片章节划分，每次在至多 16 个讲解段、约 6000 字内规划话题，并核对标题所依据的短语是否在本节。已通过的窗口保存为 `outline.window.*.json`。无法可靠切分时从本地原稿提取标题，建议在入库前对照原片抽查专名、金额和发言人。
+
+```sh
+uv run hydrolitagent video config show --json
+uv run hydrolitagent video config set-default-mode podcast
+uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4 --mode podcast --mode brief
+```
+
+优先级从高到低为本次 `--mode`、环境变量 `VIDEO_NOTES_DEFAULT_MODE`、用户偏好、`lecture`。本机偏好保存在 `~/.config/hydrolitagent/video.json`。服务端读取部署环境变量，未设置时用 `lecture`，不会继承操作员的个人偏好。重复指定的模式只生成一次。2 小时以上的视频请使用本机 `video run`，视频服务和共享 Worker 仍限 2 小时。
+
 ## 生成图文笔记 {#generate}
 
-运行前在 `.env` 设置 `DEEPSEEK_API_KEY`，必要时指定 `DEEPSEEK_BASE_URL`。文字整理需要 DeepSeek。使用本地转写时，首次运行会下载 faster-whisper 的 small 模型。已有字幕可用 `--subs` 跳过转写。
+运行前在 `.env` 设置 `DEEPSEEK_API_KEY` 和下方百炼配置，必要时指定 `DEEPSEEK_BASE_URL`。文字整理需要 DeepSeek。使用本地转写时，首次运行会下载 faster-whisper 的 small 模型。已有字幕可用 `--subs` 跳过转写。
 
 !!! warning "先确认材料可以交给模型"
     `video run` 可能向所配置的模型发送音频、转写文本或画面，并产生费用。`--cloud off` 只关闭百炼转写与视觉。未获准发送材料时，停在下载或提取字幕这一步。
@@ -61,10 +83,10 @@ uv run --locked --extra video-notes hydrolitagent video run "周会.mp4" --subs 
 
 ### 转写和画面理解用哪个模型 {#models}
 
-配置了私有 MaaS / DashScope 兼容端点时，`run` 会优先用云端：
+客户端按视频、笔记模式和材料范围确认费用即可。模型由运行环境选择，管理员可用下列变量覆盖。
 
-- **ASR**：`fun-asr-flash`，带句级/字级时间戳；音频按 5 分钟切块、base64 发送。
-- **画面理解**：`qwen3-vl-plus`，逐帧/批量描述；文本阶段（校对/切章/正文）仍走 DeepSeek。
+- **转写**默认使用百炼 `fun-asr-flash`。课程版按 300 秒切块、每批校对 12 句。包含访谈或精读时按 240 秒切块、每批校对 60 句。
+- **画面理解**默认使用 `qwen3-vl-plus` 分析候选帧，**校对、切章和写作**默认使用 `deepseek-flash`。
 
 ```bash
 # .env
@@ -72,29 +94,45 @@ DASHSCOPE_BASE_URL=https://<host>/compatible-mode/v1
 DASHSCOPE_API_KEY=sk-...
 # 若原生 ASR 接口与 OpenAI 兼容接口不同源，显式给根地址
 # DASHSCOPE_API_HOST=https://<host>
-# 可选覆盖模型
+# 可选的模型和偏好
 # DASHSCOPE_ASR_MODEL=fun-asr-flash-2026-06-15
 # DASHSCOPE_VISION_MODEL=qwen3-vl-plus
-# 默认的云端策略（auto / on / off），可被 --cloud 覆盖
+# VIDEO_NOTES_TEXT_MODEL=deepseek-flash
+# VIDEO_NOTES_DEFAULT_MODE=lecture
 # VIDEO_NOTES_CLOUD=auto
 ```
 
-`--cloud` 三档：
-
-| 值 | 行为 |
+| `--cloud` | 行为 |
 |---|---|
-| `auto`（默认） | 百炼端点可用时优先用它转写和读图，否则用本地 faster-whisper 转写、DeepSeek 读图 |
-| `on` | 启动时要求百炼配置和端点可用。开始处理后仍有下述回退行为 |
+| `auto`（默认） | 使用配置的云端转写和视觉服务，缺少配置或端点不可用时停止 |
+| `on` | 明确要求云端处理，启动前检查端点 |
 | `off` | 跳过百炼，使用已有字幕或本地转写。文本和选取的画面仍可能发送给 DeepSeek |
 
-本机模式下，百炼转写按 5 分钟分块，任一块最终失败会把整段音频改用本地转写。百炼视觉调用首次失败后，本进程改用 DeepSeek 读图。独立视频服务有[单独的模型要求](video-service.md)，不会自动切换到本地转写。
+模型请求在重试后仍失败时，程序保留断点并停止。检查失败步骤和费用后，沿用同一来源、工作目录与模式重新运行。已完成的音频块、校对批次、正文章节和图注可复用。服务重试需要新的批准。不会自动转给其他模型或服务商。
 
-产物在 `<产物根>/video-notes/<名字>/`：`note.md`、`note.html`、`images/`、`transcript.json`、
-`polished.json`、`outline.json`、`bodies.json`、`meta.json` 等。
+产物根下的 `video-notes/<名字>/` 含媒体、`meta.json`、`transcript.json` 和 `polished.json`。课程版保留原目录，访谈与精读分别放在该目录下的 `modes/podcast/` 和 `modes/brief/`。每份草稿都有 `note.md`、`note.html`、`images/`、`outline.json`、`bodies.json` 和 `run.json`。运行报告记录模式、模型、耗时、调用和用量。每次启动的计数独立保存在工作目录的 `attempts/`，暂停后可核对阶段和已用调用量，强制退出时只能看到最近的记录。实际计费以供应商账单为准。
+
+如果要重新转写已下载的在线视频，在独立工作目录里只放经过核对的 `meta.json` 和 `media.mp4`，然后使用原始链接与新的 `--work-dir`。不要把旧版 `transcript.json` 复制过去。
 
 ## 审阅并导入 {#import}
 
-先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
+多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
+
+### 从 Obsidian 打开播放器
+
+本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，请保留原来的 HTML、图片和视频目录。跨设备访问可继续使用原片链接。
+
+如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
+
+```sh
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only --into-vault
+uv run hydrolitagent topics build --topic <主题标识>
+```
+
+该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。文件链接含本机目录名，会随 Markdown 一同同步。在共享库中导入时可用 `--no-html-link` 省略它。独立 Worker 不会把其临时工作目录写进笔记。
+
+### 导入整份笔记
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
@@ -117,6 +155,7 @@ source: 视频笔记 - B站
 url: https://www.bilibili.com/video/BV1REx46NEc4/
 source_id: "video:BV1REx46NEc4"
 source_type: video
+note_mode: lecture
 platform: bilibili
 duration_s: 5321
 transcript: transcript.json

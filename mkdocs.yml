@@ -1,6 +1,6 @@
 site_name: mylibrary
 site_url: https://iheadwater.github.io/mylibrary/
-site_description: 面向水文与水资源科研的本地知识工作台：论文入库、精读证据卡、主题综合、周报与视频。
+site_description: 用 mylibrary 打造自己的主题知识库。围绕长期关心的问题，积累论文、多媒体资料和个人笔记，形成可追溯的专业上下文。
 repo_url: https://github.com/iHeadWater/mylibrary
 theme:
   name: material
@@ -69,14 +69,16 @@ nav:
   - 用户指南:
       - 使用指南: user-guide/index.md
       - 功能手册: user-guide/features.md
-      - 论文与 Zotero:
-          - 论文入库流水线: user-guide/paper-pipeline.md
+      - 建立你的主题知识库:
+          - 主题、学习路线与素材索引: user-guide/topics.md
+      - 积累多源研究资料:
+          - 论文入库与会议核验: user-guide/paper-pipeline.md
           - 论文 PDF 下载: user-guide/download-pdf.md
-          - Zotero 入库（linked_file）: user-guide/zotero-sync.md
-          - Zotero MCP 工具: user-guide/mcp-tools.md
-          - Zotero 配置参考: user-guide/config.md
-      - 文献卡与主题卡:
-          - 概述: user-guide/cards/index.md
+          - Zotero 附件同步: user-guide/zotero-sync.md
+          - 视频下载与笔记: user-guide/video-notes.md
+          - 网页采集与笔记: user-guide/mobile-capture.md
+      - 把资料转化为专业知识:
+          - 文献卡与主题卡: user-guide/cards/index.md
           - 单篇论文输入: user-guide/cards/paper-input.md
           - 单篇主体卡草稿: user-guide/cards/subject-card-draft.md
           - 主体卡校验门禁: user-guide/cards/subject-card-validation.md
@@ -88,26 +90,25 @@ nav:
                   - 初步主题与人工筛选: user-guide/cards/主题模板/01_初步主题与人工筛选模板.md
                   - 既定主题深度综合: user-guide/cards/主题模板/02_既定主题深度综合模板.md
                   - 主题工作流运行账: user-guide/cards/主题模板/03_主题工作流运行账模板.md
-          - 统一主题池: user-guide/cards/unified-theme-pool.md
+          - 论文候选主题池: user-guide/cards/unified-theme-pool.md
           - 在 Obsidian 里读产物: user-guide/cards/reading-in-obsidian.md
-          - 运行维护: user-guide/cards/runtime-maintenance.md
-      - 内容与视频:
-          - 文献深度处理: user-guide/literature.md
-          - 论文动画课: user-guide/paper-video.md
-          - 视频下载与笔记: user-guide/video-notes.md
-          - 独立视频服务与 MCP: user-guide/video-service.md
-      - 主题素材与研究练习:
-          - 主题与素材: user-guide/topics.md
-          - 网页采集与笔记: user-guide/mobile-capture.md
-          - 科研品味训练: user-guide/research-taste.md
-      - 多客户端共享资料:
-          - Windows 本机与共享主题查询: user-guide/library-service.md
+      - 让 AI 使用你的专业 Context:
+          - 在本机或共享库中查询主题: user-guide/library-service.md
+          - Zotero MCP 工具: user-guide/mcp-tools.md
           - 通用 MCP 接入与权限: user-guide/library-mcp.md
           - 审批归档、Worker 与迁移: user-guide/library-archive.md
-      - 学者与机构论文统计:
-          - 概述: user-guide/scholars/index.md
-          - 名单格式: user-guide/scholars/roster.md
-          - 输出与导出: user-guide/scholars/outputs.md
+      - 基于知识库开展研究与创作:
+          - 学者与机构论文统计:
+              - 概述: user-guide/scholars/index.md
+              - 名单格式: user-guide/scholars/roster.md
+              - 输出与导出: user-guide/scholars/outputs.md
+          - 科研品味训练: user-guide/research-taste.md
+          - 文献综述与内容发布: user-guide/literature.md
+          - 论文动画课: user-guide/paper-video.md
+      - 部署、共享与运行维护:
+          - 独立视频服务与 MCP: user-guide/video-service.md
+          - Zotero 配置参考: user-guide/config.md
+          - 文献卡运行维护: user-guide/cards/runtime-maintenance.md
   - 开发:
       - 模块架构: development/architecture.md
       - 贡献指南: development/contributing.md

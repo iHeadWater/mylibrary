@@ -17,7 +17,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import online
+from . import online, player
 
 FULL_HEADING = "## 全文整理"
 CAPTION_PREFIX = "图｜"
@@ -126,6 +126,9 @@ def build_markdown(
     *,
     image_dir: str = "images",
     url: str | None = None,
+    seconds: list[int] | None = None,
+    mode: str = "lecture",
+    clips: list[dict] | None = None,
 ) -> tuple[str, int]:
     """返回 ``(markdown 文本, 图片数)``，顺带把用到的帧拷进 ``images/``。"""
     by_sec = {x["section"]: x["items"] for x in layout}
@@ -148,7 +151,8 @@ def build_markdown(
                 shutil.copy2(src, work / image_dir / fname)
                 parts.append(f"![[{image_dir}/{fname}]]\n{caption_line(it['desc'])}")
                 n_img += 1
-        parts_sec.append(f"## {cn_num(i + 1)}、{sec['title']}\n\n" + "\n\n".join(parts))
+        cue = player.cue(meta, seconds[i]) + "\n\n" if seconds else ""
+        parts_sec.append(f"## {cn_num(i + 1)}、{sec['title']}\n\n" + cue + "\n\n".join(parts))
 
     if meta.get("source") == "file":
         # 本地素材没有网页，记原始路径；`url:` 那一行就别硬造了
@@ -168,6 +172,12 @@ def build_markdown(
     byline = f"作者：{author}\n\n" if author else ""
 
     head = _frontmatter(meta, kind, origin) + byline
+    head = head.replace("source_type: video\n", f"source_type: video\nnote_mode: {mode}\n", 1)
+    if clips:
+        head += "## 精听片段\n\n" + "\n".join(
+            f"- {player.cue(meta, c['start'])} – {player.stamp(c['end'])}　{c['title']}"
+            for c in clips
+        ) + "\n\n"
     return head + "\n\n".join(parts_sec) + "\n", n_img
 
 
@@ -235,16 +245,27 @@ def write_note(
     shots: list[dict] | None = None,
     blocks: int | None = None,
     log=print,
+    mode="lecture",
+    video=None,
+    seconds=None,
+    clips=None,
 ) -> dict:
     """落地 ``note.md`` / ``note.html`` / ``run.json``，返回摘要。"""
-    text, n_img = build_markdown(meta, sections, bodies, layout, work)
-    note = text + build_full(full_parts)
+    text, n_img = build_markdown(meta, sections, bodies, layout, work, mode=mode,
+                                 seconds=seconds, clips=clips)
+    note = text if mode == "brief" else text + build_full(full_parts)
+    if n_img != sum(len(part["items"]) for part in layout):
+        raise ValueError("incomplete video images")
     (work / "note.md").write_text(note, encoding="utf-8")
-    (work / "note.html").write_text(render_html(note), encoding="utf-8")
+    rendered = render_html(note.replace("<", "&lt;"))
+    if video is not None and seconds:
+        rendered = player.enhance(rendered, video, work, meta, mode, sections, seconds, clips or [])
+    (work / "note.html").write_text(rendered, encoding="utf-8")
 
     chars_structured = len(note.split(FULL_HEADING)[0])
     summary = {
         "video": meta["title"],
+        "mode": mode,
         "duration": meta["duration"],
         "blocks": blocks,
         "sections": len(sections),

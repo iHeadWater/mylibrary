@@ -104,13 +104,14 @@ def ensure_transcript(
     subs: Path | None = None,
     cloud_asr=None,
     duration: float | None = None,
+    strict: bool = False,
     log=print,
 ) -> list[dict]:
     """``transcript.json`` 是逐字稿唯一事实源，已有就不再转。
 
     ``subs`` 给了就直接用字幕：人工校对过的字幕通常比 small 模型准，还省掉
     ASR 那几十分钟。没有字幕时优先用 ``cloud_asr``（云端的句级/字级时间戳），
-    任一块失败就整段回退本地 faster-whisper，不混拼两家文本。
+    正式任务使用 strict=True，云端失败时保留已完成的分块并抛出错误。
     """
     path = work / "transcript.json"
     if not path.exists():
@@ -122,14 +123,17 @@ def ensure_transcript(
             try:
                 segs = cloud_asr.transcribe(video, work, duration, log=log)
             except Exception as exc:  # noqa: BLE001 - 云端失败必须回退
+                if strict:
+                    raise
                 log(f"[2] 云端转写失败，回退本地：{exc}")
                 segs = transcribe(video, models_dir)
         else:
             log("[2] 转写…")
             segs = transcribe(video, models_dir)
-        path.write_text(
-            json.dumps(segs, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
-        )
+        from .modes import save
+        if not segs:
+            raise ValueError("empty transcript")
+        save(path, segs)
     segs = json.loads(path.read_text(encoding="utf-8"))
     log(f"[2] {len(segs)} 段，{sum(len(s['text']) for s in segs)} 字")
     return segs

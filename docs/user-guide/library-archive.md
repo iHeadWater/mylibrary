@@ -184,6 +184,8 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 
 每次 MCP 调用都传 `vault`。本地客户端调用 `submit_job` 和 `preview_change` 时各用一个新的 `request_id`。重发同一请求时沿用原值。可信网关不传 `request_id`。
 
+视频可在 `submit_job` 中附加 `modes`，例如 `["podcast", "brief"]`。三种模式与[本机笔记](video-notes.md#modes)一致。视频精读使用 `modes: ["brief"]`，论文快读卡仍使用单独的 `brief` 对象。按整批确认费用。通过 `read_preview`、`read_image` 的 `mode` 选取版本，分页时保持选择。多模式任务的 `preview_change` 必须带单个 `mode`，不指定会返回 `MODE_REQUIRED`。每次只归档一个版本，已有来源继续查重。服务与节点同步升级到协议 `3d791f3.2`，保留旧版单稿读取。
+
 1. 调用 `check_worker` 查看心跳和视频配置。`online` 及 `video_configured=true` 只反映当前配置，无法证明平台可访问或付费模型可用。下载、解码、抽帧、转写和模型调用只在 Worker 运行。
 2. 用 `submit_job` 申请计算。在线单集传 `url`。本地视频先通过 `POST /v1/files` 上传，经独立批准后用 `preserve_file` 备份原片，再传 `preserved`。快读卡传 `brief`，包含已核实的 `READY` 输入 `paper` 和正文 `body`。
 3. 收到 `needs_consent` 时，核对数据范围、处理节点与费用风险。本人独立批准后，由原会话调用 `authorize_job`。若计算失败，先查费用与尝试次数，再由本人决定是否重新批准。

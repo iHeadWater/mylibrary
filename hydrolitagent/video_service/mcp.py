@@ -21,7 +21,7 @@ def create_server(api: VideoAPI, *, stdio=False):
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {key: FIELDS[key] for key in fields},
-                        "required": [key for key in fields if key != "offset"],
+                        "required": [key for key in fields if key not in ("offset", "mode", "modes")],
                     },
                 )
                 for name, (description, fields) in TOOLS.items()

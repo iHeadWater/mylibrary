@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from hydrolitagent.literature.video_notes import online
+from hydrolitagent.literature.video_notes import modes as profiles
 
 from . import approval, contract, preview
 from .errors import VideoError
@@ -67,6 +68,9 @@ def _status(db, row):
     )
     if row["error"]:
         info.update(error=row["error"], failed_attempt=row["attempt"] - 1)
+    if video:
+        info["modes"] = row["modes"].split(",")
+        info["estimated_max"] = profiles.estimate(info["modes"], contract.MAX_SECONDS)
     if row["result"]:
         info.update(json.loads(row["result"])["public"])
     info.update(approval.challenge(db, row))
@@ -117,7 +121,7 @@ def _running(db, job, attempt):
     )
 
 
-def execution_spec(root, job, attempt):
+def execution_spec(root, job, attempt, *, include_modes=False):
     """Read the approved source inside the child. Only reuse this client's media."""
     with _transaction(root) as db:
         row = db.execute(
@@ -134,7 +138,8 @@ def execution_spec(root, job, attempt):
             (row["client"], row["source"]),
         ).fetchone()
         cached = root / other["job"] / "work" if other else None
-        return row["source"], row["kind"], cached
+        spec = (row["source"], row["kind"], cached)
+        return (*spec, row["modes"].split(",")) if include_modes else spec
 
 
 class VideoJobs:
@@ -144,14 +149,25 @@ class VideoJobs:
             self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
             with closing(sqlite3.connect(self.root / "jobs.sqlite3", timeout=10)) as db:
                 db.executescript(_SCHEMA)
+                # Older submissions were all lectures. Serialize a first start
+                # by two local hosts so only one migrates the existing queue.
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if "modes" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+                        db.execute("ALTER TABLE jobs ADD COLUMN modes TEXT NOT NULL DEFAULT 'lecture'")
+                    db.execute("CREATE INDEX IF NOT EXISTS jobs_modes ON jobs(client,source,kind,modes)")
         except (sqlite3.Error, OSError):
             raise VideoError("STATE_UNAVAILABLE") from None
 
-    def submit(self, *, client, request_id, url, kind="video"):
+    def submit(self, *, client, request_id, url, kind="video", modes=None):
         contract.identifier(client)
         contract.identifier(request_id)
-        if kind not in ("video", "download"):
+        if kind not in ("video", "download") or (kind == "download" and modes is not None):
             raise VideoError("INVALID_REQUEST")
+        try:
+            selection = ",".join(profiles.resolve(modes, service=True)) if kind == "video" else "lecture"
+        except ValueError:
+            raise VideoError("INVALID_REQUEST") from None
         try:
             source = online.identify(url)
         except online.SourceError as exc:
@@ -163,15 +179,16 @@ class VideoJobs:
             ).fetchone()
             if prior:
                 row = _owned(db, client, prior["job"])
-                if (row["source"], row["kind"]) != (source, kind):
+                if ((row["source"], row["kind"]) != (source, kind)
+                        or (modes is not None and row["modes"] != selection)):
                     raise VideoError("JOB_CONFLICT")
                 return _status(db, row)
 
             # Different messages about the same video share one paid attempt.
             match = db.execute(
-                """SELECT job FROM jobs WHERE client=? AND source=? AND kind=?
+                """SELECT job FROM jobs WHERE client=? AND source=? AND kind=? AND modes=?
                    AND status!='cancelled' AND NOT (status='failed' AND kind='download')""",
-                (client, source, kind),
+                (client, source, kind, selection),
             ).fetchone()
             if match:
                 job = match["job"]
@@ -180,9 +197,9 @@ class VideoJobs:
                 job = secrets.token_hex(16)
                 status = "queued" if kind == "download" else "needs_consent"
                 db.execute(
-                    """INSERT INTO jobs(job,client,source,kind,status,stage,queued_at)
-                       VALUES(?,?,?,?,?,?,?)""",
-                    (job, client, source, kind, status, status, time.time()),
+                    """INSERT INTO jobs(job,client,source,kind,status,stage,queued_at,modes)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (job, client, source, kind, status, status, time.time(), selection),
                 )
             db.execute("INSERT INTO requests VALUES(?,?,?)", (client, request_id, job))
             return _status(db, _owned(db, client, job))
@@ -223,12 +240,20 @@ class VideoJobs:
                 raise VideoError("NOT_READY")
             return self.root / job / "work", json.loads(row["result"])
 
-    def preview(self, *, client, job, offset=0):
+    def _variant(self, client, job, mode):
         work, result = self._draft(client, job)
+        variants = result.get("variants") or {"lecture": result}
+        chosen = next(iter(variants)) if mode is None else mode
+        if chosen not in profiles.NAMES or chosen not in variants:
+            raise VideoError("INVALID_REQUEST")
+        return profiles.draft_dir(work, chosen), variants[chosen]
+
+    def preview(self, *, client, job, offset=0, mode=None):
+        work, result = self._variant(client, job, mode)
         return dict(job=job, status="ready", **preview.page(work, result, offset))
 
-    def image(self, *, client, job, image):
-        work, result = self._draft(client, job)
+    def image(self, *, client, job, image, mode=None):
+        work, result = self._variant(client, job, mode)
         return dict(job=job, status="ready", **preview.image(work, result, image))
 
     def run_once(self) -> bool:

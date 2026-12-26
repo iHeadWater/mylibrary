@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHON_DOTENV_DISABLED=1 \
 COPY hydrolitagent/__init__.py hydrolitagent/_config.py hydrolitagent/
 COPY hydrolitagent/literature/__init__.py hydrolitagent/literature/_paths.py hydrolitagent/literature/
 COPY hydrolitagent/literature/video_notes/*.py hydrolitagent/literature/video_notes/
-COPY hydrolitagent/literature/video_notes/assets/style.md hydrolitagent/literature/video_notes/assets/
+COPY hydrolitagent/literature/video_notes/assets/style.md hydrolitagent/literature/video_notes/assets/player.html hydrolitagent/literature/video_notes/assets/
 COPY hydrolitagent/video_service/*.py hydrolitagent/video_service/
 RUN chmod -R a+rX /app
 

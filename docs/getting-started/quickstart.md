@@ -1,8 +1,40 @@
 # 5 分钟上手
 
-## 先跑通一条命令
+## 从一个问题开始
 
-按[安装与配置](installation.md)装好依赖，在克隆的 `mylibrary` 目录中运行：
+想知道“山洪预警能提前多久”，可以先建一个主题，收下一份资料，留一个下次阅读要回答的问题。这个过程只需[基础安装](installation.md)，无需 Zotero 或模型密钥。
+
+在仓库根目录运行两条只读命令，查看主题库位置和已有主题。
+
+```bash
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics list --json
+```
+
+确认 `vault` 指向目标库，且 `confirmed` 和 `available` 都是 `true`。如果还没选库，先按[主题库选择说明](../user-guide/topics.md#vault)选择并重新核对。示例使用 `flood-learn` 作为主题标识。已有同名主题时，跳过 `new`，把后续命令里的 `flood-learn` 换成已有标识。
+
+```bash
+uv run hydrolitagent topics new flood-learn --title "山洪预警"
+uv run hydrolitagent topics show flood-learn --json
+```
+
+把示例链接和标题换成自己的第一份资料，再查看更新后的主题。
+
+```bash
+uv run hydrolitagent topics add flood-learn https://example.org/course --title "预警课程"
+uv run hydrolitagent topics show flood-learn --json
+```
+
+打开 `show` 返回的学习路线（`index` 字段），写下“课程里的提前量是算到水位超警，还是算到洪峰到达？”保存后运行下面两条命令，再打开 `generated` 指向的素材索引，核对课程链接和返回学习路线的入口。生成页由程序维护。
+
+```bash
+uv run hydrolitagent topics build --topic flood-learn --json
+uv run hydrolitagent topics show flood-learn --json
+```
+
+接下来可以看[使用指南](../user-guide/index.md)，了解怎样比较论文、核对视频片段、让助手读到上次留下的问题。
+
+### 暂时不建库也可以体验科研判断练习 {#try}
 
 ```bash
 uv run hydrolitagent taste start
@@ -14,15 +46,16 @@ uv run hydrolitagent taste start
 
 > 可以对打开了仓库的助手说「按 research-taste 带我做这道题，先别给答案」。回答后再对照证据，详见[科研品味训练](../user-guide/research-taste.md)。
 
-## 接下来想做什么
+## 接下来想做什么 {#_2}
 
 | 你手头有 | 推荐入口 |
 |---|---|
+| 讲义、网页或已有笔记 | [加入主题](../user-guide/topics.md) · [保存网页摘录](../user-guide/mobile-capture.md) |
 | DOI、标题、PDF 或 OpenReview 链接 | 继续看下方入库示例，已有条目可先[核验会议论文](../user-guide/paper-pipeline.md#conference) |
 | 自己的 Zotero 库 | [检索文献](#find) · [精读成卡](#cards) |
 | YouTube、B 站链接或本地视频 | [下载与制作笔记](../user-guide/video-notes.md) |
 | 已有的 Obsidian 主题库 | [定位主题](../user-guide/topics.md#vault) · [Windows 本机只读查询](../user-guide/library-service.md#windows) |
-| 想让几个客户端共用资料 | [按资料类型选择 MCP 服务](../user-guide/index.md#services) |
+| 想让助手接着上次的问题继续 | [按资料类型选择 MCP 服务](../user-guide/index.md#services) |
 
 下面的场景可以单独使用。先在[安装与配置](installation.md)中查看对应一行，再在仓库根目录运行命令或直接告诉助手你的目标。
 
@@ -107,7 +140,7 @@ uv run hydrolitagent cards index
 `reading/themes/`，并自检相对链接。然后在 Obsidian 里 **Open folder as vault** 选 `outputs/`，
 从 `HOME.md` 开始。机器原稿不动，详见[在 Obsidian 里读产物](../user-guide/cards/reading-in-obsidian.md)。
 
-## 下一步
+## 下一步 {#_3}
 
 - [前提与配置](installation.md) — 通用前提 + 按能力看额外要什么 + 凭据放哪
 - [功能手册](../user-guide/features.md) — 所有功能的步骤、产物和示例

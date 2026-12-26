@@ -5,7 +5,7 @@ import json
 import secrets
 import sys
 
-from hydrolitagent.literature.video_notes import download, online
+from hydrolitagent.literature.video_notes import download, modes, online
 
 from ._api import error, safe_code
 from .auth import LOCAL, AuthConfigError
@@ -18,6 +18,12 @@ def _parser():
     commands = parser.add_subparsers(dest="cmd", required=True)
     for name, help_text in LEGACY.items():
         commands.add_parser(name, help=help_text)
+    config = commands.add_parser("config", help="查看或保存默认笔记模式")
+    actions = config.add_subparsers(dest="action", required=True)
+    actions.add_parser("show").add_argument("--json", action="store_true")
+    choose = actions.add_parser("set-default-mode")
+    choose.add_argument("mode", choices=modes.NAMES)
+    choose.add_argument("--json", action="store_true")
     setup = commands.add_parser("setup", help="离线检查下载环境，不调用模型")
     setup.add_argument("--json", action="store_true")
     media = commands.add_parser("download", help="只下载媒体到本地")
@@ -54,6 +60,7 @@ def _parser():
         command.add_argument("--json", action="store_true")
         if name == "preview":
             command.add_argument("--offset", type=int, default=0)
+            command.add_argument("--mode", choices=modes.NAMES)
     return parser
 
 
@@ -103,7 +110,10 @@ def _approve(jobs, client, job):
             "may_incur_cost",
             "max_seconds",
             "confirmation",
+            "modes",
+            "estimated_max",
         )
+        if key in data
     }
     summary.update(client=client, status=data["status"], attempt=data.get("attempt", 1))
     print(json.dumps(summary, ensure_ascii=True, indent=2), file=sys.stderr)
@@ -129,6 +139,8 @@ def _approve(jobs, client, job):
 
 
 def _execute(args):
+    if args.cmd == "config":
+        return modes.config(args)
     if args.cmd == "setup":
         return download.diagnostics()
     if args.cmd == "download":
@@ -156,7 +168,8 @@ def _execute(args):
     if args.cmd == "status":
         return jobs.get(client=args.client, job=args.job)
     if args.cmd == "preview":
-        return jobs.preview(client=args.client, job=args.job, offset=args.offset)
+        return jobs.preview(client=args.client, job=args.job, offset=args.offset,
+                            **({"mode": args.mode} if args.mode else {}))
     return jobs.cancel(client=args.client, job=args.job)
 
 

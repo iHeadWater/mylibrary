@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from hydrolitagent.literature.video_notes import download, online
+from hydrolitagent.literature.video_notes import download, modes, online
 
 from . import contract, preview
 from .errors import VideoError
@@ -105,10 +105,12 @@ def _resume(work: Path):
         raise VideoError("INVALID_CHECKPOINT")
 
 
-def _run_pc(work, key, progress):
+def _run_pc(work, key, progress, *, selected=()):
     from hydrolitagent.literature.video_notes import __main__ as pc
 
     args = ["run", online.watch_url(key), "--work-dir", str(work), "--cloud", "on"]
+    for mode in selected:
+        args.extend(["--mode", mode])
     with contextlib.redirect_stdout(_Progress(progress)):
         try:
             if pc.main(args):
@@ -137,11 +139,15 @@ def _reuse_media(work, cached, key):
     tmp.replace(work / "media.mp4")
 
 
-def execute(work, key, kind, progress, *, cached=None):
+def execute(work, key, kind, progress, *, cached=None, selected=None):
     work.mkdir(exist_ok=True, mode=0o700)
     progress("source")
     if kind == "video":
         _resume(work)
+        for name in (selected or ()):
+            directory = modes.draft_dir(work, name)
+            if directory != work and directory.exists():
+                _resume(directory)
     meta, raw = None, None
     if not (work / "meta.json").exists() or (
         kind == "video" and not (work / "transcript.json").exists()
@@ -170,8 +176,17 @@ def execute(work, key, kind, progress, *, cached=None):
 
     progress("transcript")
     _transcript(work, key, raw, duration)
-    _run_pc(work, key, progress)
+    _run_pc(work, key, progress, **({"selected": selected} if selected else {}))
     progress("verify")
-    result = preview.verify(work)
-    result["public"] = dict(public, images=len(result["images"]))
+    variants = {
+        name: preview.verify(modes.draft_dir(work, name), mode=name)
+        for name in (selected or ("lecture",))
+    }
+    counts = {name: len(item["images"]) for name, item in variants.items()}
+    if sum(counts.values()) > contract.MAX_IMAGES:
+        raise VideoError("INVALID_IMAGE")
+    result = variants["lecture"] if list(variants) == ["lecture"] else {"variants": variants}
+    result["public"] = dict(public, images=next(iter(counts.values())))
+    if "variants" in result:
+        result["public"]["images_by_mode"] = counts
     return result

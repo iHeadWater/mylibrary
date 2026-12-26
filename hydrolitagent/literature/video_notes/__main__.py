@@ -31,15 +31,14 @@ from hydrolitagent.literature._paths import resolve_literature_root
 from . import (
     asr,
     assemble,
-    bodies as bodies_mod,
+    batch,
     cloud,
     download,
     frames,
-    layout,
+    links,
     local,
+    modes,
     online,
-    outline,
-    proofread,
     subs as subs_mod,
 )
 from .client import DeepSeek
@@ -209,12 +208,13 @@ def cmd_fetch(args) -> int:
 
 def cmd_run(args) -> int:
     log = make_log(args.quiet)
+    selected = modes.resolve(getattr(args, "modes", None))
     mode = (args.cloud or os.environ.get("VIDEO_NOTES_CLOUD") or "auto").strip().lower()
     config = cloud.CloudConfig.from_env()
     cloud_ready = False
     if mode != "off":
         cloud_ready = cloud.ensure_available(config, log=log)
-    if mode == "on" and not cloud_ready:
+    if mode != "off" and not cloud_ready:
         raise SystemExit(
             "--cloud on 需要 DASHSCOPE_BASE_URL / DASHSCOPE_API_KEY，且端点可访问"
         )
@@ -222,51 +222,15 @@ def cmd_run(args) -> int:
         log(f"[cloud] ASR={config.asr_model} / vision={config.vision_model}")
     elif mode == "off":
         log("[cloud] --cloud off，使用本地 faster-whisper + DeepSeek")
-    else:
-        log("[cloud] 未配置或不可用，使用本地 faster-whisper + DeepSeek")
 
     local_client = DeepSeek()
     vision = cloud.CloudVision(config, log=log) if cloud_ready else None
-    client = cloud.VisionClient(local_client, vision, log=log)
-    cloud_asr = cloud.CloudASR(config, log=log) if cloud_ready else None
-
+    client = cloud.VisionClient(local_client, vision, log=log, strict=True)
+    chunk_seconds, _ = modes.settings(selected)
+    cloud_asr = cloud.CloudASR(config, log=log, chunk_seconds=chunk_seconds) if cloud_ready else None
     work, meta, video, subs = prepare_run(args.target, args, log)
-    for sub in ("frames", "images"):
-        (work / sub).mkdir(parents=True, exist_ok=True)
-
-    segs = asr.ensure_transcript(
-        work,
-        video,
-        MODELS_DIR,
-        subs=subs,
-        cloud_asr=cloud_asr,
-        duration=meta.get("duration"),
-        log=log,
-    )
-    polished = proofread.ensure_polished(work, segs, client, log=log)
-    blocks = proofread.merge_blocks(polished)
-    log(f"[3] 合并成 {len(blocks)} 段讲解")
-
-    sections = outline.ensure_outline(work, blocks, meta, client, log=log)
-    written, full_parts = bodies_mod.ensure_bodies(
-        work, sections, blocks, meta, client, log=log
-    )
-    shots = frames.ensure_shots(work, video, meta, client, log=log)
-    arranged = layout.ensure_layout(
-        work, sections, written, blocks, shots, client, log=log
-    )
-    summary = assemble.write_note(
-        work,
-        meta,
-        sections,
-        written,
-        arranged,
-        full_parts,
-        usage=client.summary(),
-        shots=shots,
-        blocks=len(blocks),
-        log=log,
-    )
+    summary = batch.execute(work, meta, video, subs, selected=selected, client=client,
+                            cloud_asr=cloud_asr, models_dir=MODELS_DIR, log=log)
     print(json.dumps(summary, ensure_ascii=False))
 
     if args.clean_media:
@@ -361,6 +325,40 @@ def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
     return path, True
 
 
+def _link_existing(vault, key, uri, *, write, log):
+    """Update the desktop shortcut without importing a different edition."""
+    from hydrolitagent.topics.publish import atomic_write_text
+    from hydrolitagent.topics.scan import parse_frontmatter, video_paths
+
+    if not uri:
+        print("缺少可用的交互式 note.html", file=sys.stderr)
+        return 2
+    matches = []
+    for path in video_paths(vault, key):
+        original = path.read_bytes().decode("utf-8")
+        if parse_frontmatter(original.removeprefix("\ufeff")).get("source_id") == f"video:{key}":
+            matches.append((path, original))
+    if len(matches) != 1:
+        print("请先核对库内视频笔记，必须恰有一份来源 ID 匹配的笔记", file=sys.stderr)
+        return 2
+    path, original = matches[0]
+    if path.resolve().parent != (vault / "sources/videos").resolve() or path.is_symlink():
+        print("请核对视频笔记路径", file=sys.stderr)
+        return 2
+    updated = links.attach(original, uri)
+    if updated == original:
+        log("交互式视频笔记入口已存在")
+    elif not write:
+        print(f"预演：仅在 {path} 顶部添加或更新本机播放入口，保留正文和配图")
+    elif path.read_bytes() != original.encode("utf-8"):
+        print("原笔记已有新编辑，请重新预演", file=sys.stderr)
+        return 2
+    else:
+        atomic_write_text(path, updated)
+        log(f"已更新 {path} 的本机播放入口")
+    return 0
+
+
 def cmd_import(args) -> int:
     log = make_log(args.quiet)
     work = Path(args.work_dir).expanduser() if args.work_dir else None
@@ -375,6 +373,17 @@ def cmd_import(args) -> int:
     elif work is None:
         print("请提供视频链接、BV 号、文件或 --work-dir", file=sys.stderr)
         return 2
+    if work is not None:
+        if getattr(args, "mode", None):
+            work = modes.draft_dir(work, args.mode)
+        else:
+            candidates = [d for name in modes.NAMES
+                          if ((d := modes.draft_dir(work, name)) / "note.md").is_file()]
+            if len(candidates) > 1:
+                print("有多个模式的草稿，请用 --mode 指定要导入的一份", file=sys.stderr)
+                return 2
+            if candidates:
+                work = candidates[0]
     if work is None or not (work / "note.md").exists():
         where = work if work is not None else video_notes_root()
         print(f"{where} 下没有 note.md，先跑一次 run", file=sys.stderr)
@@ -389,10 +398,15 @@ def cmd_import(args) -> int:
     dest_note = vault / VAULT_SOURCES / f"{name}.md"
     media = vault / VAULT_MEDIA / name
     images = sorted((work / "images").glob("*.jpg"))
+    uri = None if getattr(args, "no_html_link", False) else links.player_uri(work)
+    if getattr(args, "link_only", False):
+        return _link_existing(vault, meta["id"], uri, write=args.into_vault, log=log)
 
     if not args.into_vault:
         print(f"预演：会写入 {dest_note}")
         print(f"        和 {len(images)} 张图 → {media}/")
+        if uri:
+            print("        正文顶部加入本机 HTML 文件链接，保留原工作目录以供回看。")
         print("        追加 log.md。确认无误后加 --into-vault 真正执行。")
         return 0
     if online.YOUTUBE.fullmatch(meta.get("id") or ""):
@@ -406,6 +420,8 @@ def cmd_import(args) -> int:
         return 2
 
     text = assemble.to_vault_links(note_text(work), name)
+    if uri:
+        text = links.attach(text, uri)
     dest_note.parent.mkdir(parents=True, exist_ok=True)
     media.mkdir(parents=True, exist_ok=True)
     dest_note.write_text(text, encoding="utf-8")
@@ -508,6 +524,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="从 YouTube、BV 号或本地文件跑到一份带配图的笔记")
     run.add_argument("target", help="YouTube 单集链接、BV 号或本地音视频文件路径")
+    run.add_argument("--mode", dest="modes", action="append", choices=modes.NAMES,
+                     help="笔记模式，可重复传入以生成多个版本")
     run.add_argument("--title", help="本地文件的标题，默认取文件名")
     run.add_argument("--subs", help="用这份字幕文件代替转写（.srt / .vtt）")
     run.add_argument("--no-subs", action="store_true", help="忽略同级字幕，强制转写")
@@ -538,6 +556,10 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--work-dir", help="产物目录，默认按素材 id 自动找到")
     imp.add_argument("--force", action="store_true", help="覆盖 vault 里已有的同名笔记")
     imp.add_argument("--quiet", action="store_true")
+    imp.add_argument("--mode", choices=modes.NAMES, help="只导入指定模式的草稿")
+    link = imp.add_mutually_exclusive_group()
+    link.add_argument("--link-only", action="store_true", help="只为已有同源笔记添加或更新本机 HTML 入口")
+    link.add_argument("--no-html-link", action="store_true", help="导入时不写入本机 HTML 文件链接")
     imp.set_defaults(func=cmd_import)
 
     migrate = sub.add_parser(

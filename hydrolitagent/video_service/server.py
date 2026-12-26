@@ -40,10 +40,15 @@ async def _arguments(request, tool):
     if "image" in args:
         args["image"] = _number(args["image"])
     query = request.query_params.multi_items()
-    if query:
-        if tool != "read_video_preview" or len(query) != 1 or query[0][0] != "offset":
+    for field, value in query:
+        if field in args:
             raise ValueError
-        args["offset"] = _number(query[0][1])
+        if tool == "read_video_preview" and field == "offset":
+            args[field] = _number(value)
+        elif tool in ("read_video_preview", "read_video_image") and field == "mode":
+            args[field] = value
+        else:
+            raise ValueError
     body = await request.body()
     if body:
         if (

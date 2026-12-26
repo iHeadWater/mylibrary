@@ -12,10 +12,24 @@ import json
 from pathlib import Path
 
 from . import fmt
+from .modes import save as save_checkpoint
 from .proofread import strip_heading
 
 STYLE_PATH = Path(__file__).with_name("assets") / "style.md"
 HEADINGS = {"正文": "body", "全文整理": "spoken"}
+
+
+def _read_parts(path: Path, limit: int) -> list[str]:
+    if not path.exists():
+        return []
+    parts = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(parts, list)
+        or len(parts) > limit
+        or not all(isinstance(part, str) and part.strip() for part in parts)
+    ):
+        raise ValueError(f"{path.name} 断点与章节不符")
+    return parts
 
 
 def load_style(path: Path | None = None) -> dict[str, str]:
@@ -59,7 +73,10 @@ def write_body(client, sec: dict, blocks: list[dict], meta: dict, style: str) ->
         max_tokens=2400,
         temperature=0.4,
     )
-    return strip_heading(body)
+    body = strip_heading(body)
+    if not body:
+        raise ValueError("模型返回空正文")
+    return body
 
 
 def write_full(
@@ -79,13 +96,15 @@ def write_full(
         max_tokens=3000,
         temperature=0.6,
     )
+    if not part.strip():
+        raise ValueError("模型返回空全文整理")
     if not part.startswith("###"):
         part = f"### 第 {index} 部分\n\n" + part
     return part
 
 
 def group_size(n_sections: int) -> int:
-    """每份「全文整理」覆盖几节。节多时 5 节一组，避免单次输出被截断。"""
+    """每份「全文整理」覆盖几节。达到 8 节时分成最多 5 组。"""
     n_group = 5 if n_sections >= 8 else 3
     return (n_sections + n_group - 1) // n_group
 
@@ -100,33 +119,25 @@ def ensure_bodies(
     style: dict[str, str] | None = None,
     log=print,
 ) -> tuple[list[str], list[str]]:
-    """返回 ``(逐节正文, 全文整理分段)``。两份都各自缓存。"""
+    """按正文节数和全文整理组数分别续写，每次仅保存已完成的前缀。"""
     style = style or load_style()
 
     bodies_path = work / "bodies.json"
-    if not bodies_path.exists():
-        bodies: list[str] = []
-        for i, sec in enumerate(sections):
-            body = write_body(client, sec, blocks, meta, style["body"])
-            bodies.append(body)
-            log(f"  [{i + 1}/{len(sections)}] {sec['title']} → {len(body)} 字")
-        bodies_path.write_text(
-            json.dumps(bodies, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
-        )
-    bodies = json.loads(bodies_path.read_text(encoding="utf-8"))
-    assert len(bodies) == len(sections), "正文条数与章节数不一致"
+    bodies = _read_parts(bodies_path, len(sections))
+    for sec in sections[len(bodies) :]:
+        body = write_body(client, sec, blocks, meta, style["body"])
+        bodies.append(body)
+        save_checkpoint(bodies_path, bodies)
+        log(f"  [{len(bodies)}/{len(sections)}] {sec['title']} → {len(body)} 字")
 
     full_path = work / "full.json"
-    if not full_path.exists():
-        size = group_size(len(sections))
-        full_parts: list[str] = []
-        for gi in range(0, len(sections), size):
-            chunk = list(zip(sections[gi : gi + size], bodies[gi : gi + size]))
-            part = write_full(client, chunk, style["spoken"], index=gi // size + 1)
-            full_parts.append(part)
-            log(f"  全文整理 [{gi // size + 1}] → {len(part)} 字")
-        full_path.write_text(
-            json.dumps(full_parts, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-        )
-    return bodies, json.loads(full_path.read_text(encoding="utf-8"))
+    size = group_size(len(sections))
+    starts = range(0, len(sections), size)
+    full_parts = _read_parts(full_path, len(starts))
+    for start in starts[len(full_parts) :]:
+        chunk = list(zip(sections[start : start + size], bodies[start : start + size]))
+        part = write_full(client, chunk, style["spoken"], index=len(full_parts) + 1)
+        full_parts.append(part)
+        save_checkpoint(full_path, full_parts)
+        log(f"  全文整理 [{len(full_parts)}] → {len(part)} 字")
+    return bodies, full_parts

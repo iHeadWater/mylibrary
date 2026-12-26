@@ -7,6 +7,12 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
 
 只处理用户指定的视频。不要改动服务凭据、自动选择知识库、授权付费计算或自动入库。使用同一客户端身份查询任务。不要在会话里索取或粘贴令牌、cookies、代理密码或带签名的媒体地址。
 
+## 模式和费用
+
+默认只生成一个模式。课程 `lecture` 和访谈 `podcast` 含详细正文与全文整理，精读 `brief` 含摘要和精选回看。视频任务可传 `modes` 数组多选，先说明新增处理量、材料范围和计费风险，按批次取得授权。模型由配置提供，不要求用户指定。出错保留进度，不自动更换模型。多份稿件用 `mode` 指定预览与图片的版本，交付前分别核对。归档单独确认一个版本。
+
+本机通过 `video config show` 查看默认设置，`video run` 可重复传 `--mode`。服务端提交用 `submit_video_job` 的 `modes`。本机 `video import` 仅传一个 `--mode`。
+
 ## 选择入口
 
 - 只要本机媒体时，运行 `uv run --locked --extra video-notes hydrolitagent video download <URL> --json`。保留返回的 work_dir、媒体路径和核实时长。若需要明确位置，传 `--work-dir <空目录>`。

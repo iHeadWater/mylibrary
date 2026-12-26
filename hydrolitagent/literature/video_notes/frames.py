@@ -15,10 +15,9 @@ import subprocess
 from pathlib import Path
 
 from ._youtube import child_env
+from .modes import CAPTION_BATCH, FRAME_STEP, frame_times, save as save_checkpoint
 from .client import data_uri
 
-FRAME_STEP = 4
-CAPTION_BATCH = 5
 NEIGHBOUR = 3
 # 这些描述说明画面没有信息量，配图阶段不必再考虑
 LOGO_WORDS = ("片头", "标题画面", "纯黑", "台标")
@@ -44,11 +43,6 @@ def ffmpeg_bin() -> str:
             "PATH 里找不到 ffmpeg：装好后重试（macOS 可下载静态构建放进 ~/.local/bin）"
         )
     return exe
-
-
-def frame_times(duration: float, *, step: int = FRAME_STEP) -> list[int]:
-    """全片固定网格。掐掉首尾各 2 秒，避开片头片尾的黑场。"""
-    return list(range(2, int(duration) - 2, step))
 
 
 def extract(video: Path, t: int, dest: Path) -> Path:
@@ -96,6 +90,31 @@ def load_done(work: Path) -> dict[int, dict]:
     return done
 
 
+def _captions(raw: str, chunk: list[int]) -> dict[int, dict]:
+    """整批校验完成后才能合入断点。兼容早期直接返回数组的视觉接口。"""
+    result = json.loads(raw)
+    items = result.get("items") if isinstance(result, dict) else result
+    if not isinstance(items, list) or len(items) != len(chunk):
+        raise ValueError("图注条数与截图不符")
+    captions = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("图注格式错误")
+        try:
+            second = float(item["t"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("图注缺少有效秒数") from exc
+        if second not in chunk or second in captions:
+            raise ValueError("图注秒数与截图不符")
+        t = int(second)
+        desc, usable = item.get("desc"), item.get("usable")
+        # A blank image may have an empty caption only when explicitly rejected.
+        if not isinstance(desc, str) or not isinstance(usable, bool) or (usable and not desc.strip()):
+            raise ValueError("图注缺少画面描述或可用标记")
+        captions[t] = {"t": t, "desc": desc.strip()[:40], "usable": usable}
+    return captions
+
+
 def ensure_shots(
     work: Path,
     video: Path,
@@ -104,12 +123,15 @@ def ensure_shots(
     *,
     step: int = FRAME_STEP,
     log=print,
+    prompt: str = CAPTION_PROMPT,
 ) -> list[dict]:
     path = work / "shots.json"
     done = load_done(work)
+    cached = len(done)
+    all_times = frame_times(meta["duration"], step=step)
 
     todo: list[int] = []
-    for t in frame_times(meta["duration"], step=step):
+    for t in all_times:
         if t in done:
             continue
         near = min(done, key=lambda x: abs(x - t)) if done else None
@@ -118,7 +140,6 @@ def ensure_shots(
             done[t] = {**done[near], "t": t}  # 三秒内视为同一画面，沿用图注
         else:
             todo.append(t)
-    all_times = frame_times(meta["duration"], step=step)
     log(f"[6] 共需 {len(all_times)} 帧，已有图注 {len(done)} 帧，待看 {len(todo)} 帧")
 
     for i in range(0, len(todo), CAPTION_BATCH):
@@ -133,29 +154,14 @@ def ensure_shots(
             parts.append(
                 {"type": "image_url", "image_url": {"url": data_uri(frame_paths(work, t))}}
             )
-        parts.append({"type": "text", "text": CAPTION_PROMPT})
+        parts.append({"type": "text", "text": prompt})
         raw = client.ask_vision(parts, max_tokens=1800)
-        try:
-            got = json.loads(raw)
-            items = got["items"] if isinstance(got, dict) and "items" in got else got
-        except Exception:  # noqa: BLE001
-            log(f"  图注解析失败：{raw[:100]}")
-            items = []
-        by_t = {round(float(x.get("t", -1))): x for x in items if isinstance(x, dict)}
-        for t in chunk:
-            x = by_t.get(t) or {}
-            done[t] = {
-                "t": t,
-                "desc": str(x.get("desc") or "").strip()[:40],
-                "usable": bool(x.get("usable")),
-            }
-        path.write_text(
-            json.dumps([done[t] for t in sorted(done)], ensure_ascii=False, indent=1)
-            + "\n",
-            encoding="utf-8",
-        )
+        done.update(_captions(raw, chunk))
+        save_checkpoint(path, [done[t] for t in sorted(done)])
         log(f"  看图 {min(i + CAPTION_BATCH, len(todo))}/{len(todo)}")
 
     shots = [done[t] for t in sorted(done)]
+    if not todo and (len(done) != cached or not path.exists()):
+        save_checkpoint(path, shots)
     log(f"[6] {len(shots)} 帧，其中可当配图 {sum(1 for s in shots if s['usable'])} 帧")
     return shots

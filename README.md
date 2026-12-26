@@ -1,10 +1,8 @@
-<p align="center">
-  <img src="docs/assets/brand/hero-en.webp" alt="mylibrary — turn papers into reusable research assets" width="100%">
-</p>
+<h1 align="center">mylibrary · Build your knowledge base, topic by topic</h1>
 
 <p align="center">
   <a href="https://iheadwater.github.io/mylibrary/"><b>Documentation</b></a> ·
-  <a href="docs/getting-started/quickstart.md">Quickstart</a> ·
+  <a href="docs/user-guide/topics.md">Start a topic</a> ·
   <a href="docs/user-guide/index.md">User guide</a> ·
   <a href="docs/user-guide/features.md">Feature manual</a> ·
   <a href="README-zh.md">简体中文</a>
@@ -16,29 +14,52 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2ea043?style=flat-square" alt="AGPL-3.0"></a>
 </p>
 
-mylibrary is a local-first research workspace for hydrology and water resources. It connects your Zotero library to close reading, evidence cards, research themes, weekly reviews and videos. Each step keeps a link to the source.
+mylibrary helps you build a local collection around questions you keep coming back to. Bring together papers, recorded lectures, interviews, web pages, code and your own notes. Each topic has an **index of sources** that mylibrary updates and a **reading plan** that you write.
 
-## Why mylibrary
+What changed your mind? Which claims still need checking? Keep your reasoning alongside the sources. Over time, this becomes **your own research context**. When you read a new paper, prepare a talk or work with an AI assistant, you can pick up where you left off.
 
-- **Turn a paper into a review or a video.** [Add a paper](docs/user-guide/paper-pipeline.md) by DOI, arXiv ID, title, OpenReview link or local PDF. Check conference metadata and attachments, write a [weekly review](docs/user-guide/literature.md) or make an [animated explainer](docs/user-guide/paper-video.md).
-- **Check a claim against the source.** [Evidence cards](docs/user-guide/cards/index.md) keep verbatim quotes and page references. `PASS` covers checks on quotes, locations and coverage. Scientific judgment stays with the reader.
-- **Follow a research question.** Group papers into [candidate themes](docs/user-guide/cards/unified-theme-pool.md), follow the evidence in [Obsidian](docs/user-guide/cards/reading-in-obsidian.md) and practice designing experiments with [research judgment exercises](docs/user-guide/research-taste.md).
-- **Learn from video.** Download a single video or generate [illustrated notes](docs/user-guide/video-notes.md). Review them before adding them to a [topic](docs/user-guide/topics.md).
-- **Use one library from several clients.** Work with a coding assistant, the CLI or MCP. The local Windows service reads topics. The shared service can also offer note retrieval, archiving and computation.
+## How a topic grows
+
+Suppose your question is [“Can AI do research end to end?”](docs/assets/screenshots/topics-index-ai-scientist.png) Start with two papers and a video of the authors explaining their work. Add the project code, experiment notes and a lab meeting outline. Leave yourself a question in the reading plan.
+
+> The paper says the experiments ran automatically. In the demo, who chose the dataset and who defined the evaluation metric? Compare those two steps when reading the next paper.
+
+Months later, the index takes you back to the papers and the demo. Your question tells you what to look for next.
+
+## What you can do with mylibrary
+
+| Goal | Where to start |
+|---|---|
+| **Build a personal knowledge base** | Give each [topic](docs/user-guide/topics.md) a question and a reading plan. Use the index to find your notes, code, handouts and links in one place. |
+| **Collect sources in different formats** | [Add papers to Zotero](docs/user-guide/paper-pipeline.md), make [illustrated notes](docs/user-guide/video-notes.md) from lectures and interviews, and save [web excerpts with commentary](docs/user-guide/mobile-capture.md). |
+| **Develop your understanding** | Check quotes and page numbers on [evidence cards](docs/user-guide/cards/index.md), identify [candidate themes](docs/user-guide/cards/unified-theme-pool.md) across papers and compare the evidence in [Obsidian](docs/user-guide/cards/reading-in-obsidian.md). |
+| **Give AI your research context** | Ask an assistant to [find a topic and read your plan](docs/user-guide/library-service.md), then check a paper with [Zotero MCP](docs/user-guide/mcp-tools.md). A shared library can also grant access to web and video notes. |
+| **Research, write and teach** | [Follow research groups](docs/user-guide/scholars/index.md), [practice scientific reasoning](docs/user-guide/research-taste.md), [write and publish reviews](docs/user-guide/literature.md) or [make an animated explainer](docs/user-guide/paper-video.md). Save useful outputs with the original topic. |
+| **Deploy, share and maintain** | [Check your setup](docs/user-guide/cards/runtime-maintenance.md), [run a video service](docs/user-guide/video-service.md), [manage access](docs/user-guide/library-mcp.md) and [approve changes and computation](docs/user-guide/library-archive.md). |
+
+<details>
+<summary>Hydrology and water resources example · From evidence cards to a candidate theme</summary>
+
+<img src="docs/assets/brand/hero-en.webp" alt="A hydrology paper's evidence card and a candidate research theme" width="100%">
+</details>
 
 ## Quickstart
 
-Requires **Python 3.12–3.14** and [uv](https://docs.astral.sh/uv/). Check where the project writes its output and open a built-in exercise. The exercise runs without Zotero, a vault or model credentials.
+Requires **Python 3.12–3.14** and [uv](https://docs.astral.sh/uv/). Check which vault mylibrary uses and list your existing topics. Both queries are read-only.
 
 ```bash
 git clone https://github.com/iHeadWater/mylibrary.git
 cd mylibrary
 uv sync --locked
-uv run hydrolitagent paths --check
-uv run hydrolitagent taste start
+uv run hydrolitagent topics config show --json
+uv run hydrolitagent topics list --json
 ```
 
-Look for `view.question`. You can also open the repo in your coding assistant and ask it to “use research-taste to give me one question and wait for my answer.” See [Installation](docs/getting-started/installation.md) and [Quickstart](docs/getting-started/quickstart.md) for the dependencies used by each workflow.
+Once you've [confirmed your vault](docs/user-guide/topics.md), open the repo in your coding assistant and try this request.
+
+> “Find my topic on flash flood warnings. If it doesn't exist, create it. Add this handout and course link, then show me the index.”
+
+You can also run `uv run hydrolitagent taste start` for a built-in exercise without a vault, Zotero or model credentials. See [Installation](docs/getting-started/installation.md) and [Quickstart](docs/getting-started/quickstart.md) for other workflows.
 
 Once Zotero is configured, try this request.
 
@@ -48,12 +69,7 @@ Setup and platform issues are covered in [Troubleshooting](docs/getting-started/
 
 ## Documentation
 
-- [User guide](docs/user-guide/index.md) · [Feature manual](docs/user-guide/features.md) — example requests, commands, outputs and screenshots
-- **Research** · [Local web capture](docs/user-guide/mobile-capture.md) · [Author and institution statistics](docs/user-guide/scholars/index.md) · [Evidence cards and human-reviewed synthesis](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow)
-- **Publishing** · [WeChat drafts and figures](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat) · [Bilibili submissions](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili) · [Animated explainers](docs/user-guide/paper-video.md)
-- **Connect an assistant** · [Zotero MCP](docs/user-guide/mcp-tools.md) · [Standalone video service](docs/user-guide/video-service.md) · [Local Windows and shared topic queries](docs/user-guide/library-service.md)
-- **Share a library** · [MCP access and permissions](docs/user-guide/library-mcp.md) · [Approvals, archiving and migration](docs/user-guide/library-archive.md)
-- **Maintenance and experiments** · [Runtime checks](docs/user-guide/cards/runtime-maintenance.md) · [Knowledge graphs](https://iheadwater.github.io/mylibrary/user-guide/features/#graph) · [Architecture](docs/development/architecture.md)
+The [user guide](docs/user-guide/index.md) follows a question about flash flood warnings from the first source to a lab meeting. The [feature manual](docs/user-guide/features.md) groups 20 features under the six goals above, including [human-reviewed synthesis](https://iheadwater.github.io/mylibrary/user-guide/features/#research-workflow), [WeChat drafts](https://iheadwater.github.io/mylibrary/user-guide/features/#wechat), [Bilibili submissions](https://iheadwater.github.io/mylibrary/user-guide/features/#bilibili) and [experimental knowledge graphs](https://iheadwater.github.io/mylibrary/user-guide/features/#graph).
 
 These guides cover the source tree and are currently in Chinese. The shared service in the [unreleased changes](docs/releases/unreleased.md) defaults to read-only access. Writes and computation require explicit setup and owner approval. Mobile integration is pending.
 
@@ -69,6 +85,6 @@ See [Architecture](docs/development/architecture.md) and the [contributing guide
 
 ## Ecosystem and license
 
-mylibrary handles paper ingestion, reading and content production. Upstream research monitoring is provided by [dailyinfo](https://github.com/iHeadWater/dailyinfo).
+Use [dailyinfo](https://github.com/iHeadWater/dailyinfo) to discover new research. Keep the sources worth revisiting and your thoughts on them in mylibrary.
 
 Issues and pull requests are welcome. mylibrary is licensed under the [GNU Affero General Public License v3.0](LICENSE).

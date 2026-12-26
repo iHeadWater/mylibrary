@@ -738,6 +738,42 @@ def finish_video(worker, library=None):
     return key
 
 
+def test_select_one_video_mode_for_worker_archive(worker, library):
+    pytest.importorskip("numpy")
+    from test_video_modes_worker import URL as clip_url, make_work
+    from hydrolitagent.worker import pipeline
+
+    before = snapshot(library.vault)
+    proposal = library("submit_job", url=clip_url, modes=["brief", "podcast"])
+    assert proposal["modes"] == ["podcast", "brief"]
+    assert worker.claim() is None
+    library.grant(proposal, "authorize_job")
+    library("authorize_job", "charge", **choice(proposal))
+    key, spec = worker.claim()
+    assert spec["modes"] == proposal["modes"]
+    for mode in spec["modes"]:
+        make_work(worker.root / key / "work", mode)
+    pipeline.import_video(worker.root / key, spec)
+    worker.finish(key, "ready")
+    hashes = set()
+    for mode in spec["modes"]:
+        result = library("read_preview", "read-" + mode, job=key, mode=mode)
+        assert f"note_mode: {mode}" in result["markdown"]
+        image = library("read_image", "img-" + mode, job=key, image=1, mode=mode)
+        hashes.add(image["sha256"])
+    assert len(hashes) == 2
+    with pytest.raises(Problem, match="MODE_REQUIRED"):
+        library("preview_change", "missing", job=key, new_topic=SPEC, note=NOTE)
+    preview = library("preview_change", "select", job=key, mode="brief", new_topic=SPEC, note=NOTE)
+    assert snapshot(library.vault) == before
+    library.grant(preview, "commit_change")
+    receipt = library("commit_change", "accept", **choice(preview))
+    assert receipt["images"] == 1
+    source = (library.vault / receipt["source"]).read_text("utf8")
+    assert "## 精听片段" in source and "## 全文整理" not in source
+    assert (library.vault / receipt["transcript"]).is_file()
+
+
 def test_youtube_to_topic_with_real_pc_import_and_second_topic(worker, library):
     before = snapshot(library.vault)
     proposal = library("submit_job", url=URL)

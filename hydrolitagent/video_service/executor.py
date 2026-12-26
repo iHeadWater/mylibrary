@@ -135,9 +135,11 @@ def _child(root, job, attempt):
         jobs.record_progress(directory.parent, job, int(attempt), stage)
 
     try:
-        source, kind, cached = jobs.execution_spec(Path(root), job, int(attempt))
+        source, kind, cached, selected = jobs.execution_spec(
+            Path(root), job, int(attempt), include_modes=True
+        )
         data = pipeline.execute(
-            directory / "work", source, kind, progress, cached=cached
+            directory / "work", source, kind, progress, cached=cached, selected=selected
         )
     except (VideoError, SourceError) as exc:
         data = {"error": str(VideoError(str(exc)))}

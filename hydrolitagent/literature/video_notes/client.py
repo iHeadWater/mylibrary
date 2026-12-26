@@ -88,7 +88,7 @@ class DeepSeek:
         )
         # 刻意不读 DEEPSEEK_MODEL：那个变量在 .env.example 里默认指向
         # deepseek-chat，而看图这条路要 flash。要换模型请显式传参。
-        self.model = model or DEFAULT_MODEL
+        self.model = model or os.getenv("VIDEO_NOTES_TEXT_MODEL", "").strip() or DEFAULT_MODEL
         self.usage: list[dict] = []
 
     # ---------------------------------------------------------------- 底层
@@ -129,11 +129,11 @@ class DeepSeek:
                 last = exc
                 wait = 2**k
                 print(
-                    f"  接口异常（第 {k + 1}/{tries} 次）：{exc!r}，{wait}s 后重试",
+                    f"  接口异常（第 {k + 1}/{tries} 次）：{type(exc).__name__}，{wait}s 后重试",
                     flush=True,
                 )
                 time.sleep(wait)
-        raise RuntimeError(f"接口连续 {tries} 次失败：{last!r}")
+        raise RuntimeError(f"接口连续 {tries} 次失败：{type(last).__name__}")
 
     # ---------------------------------------------------------------- 入口
     def ask(
