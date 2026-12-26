@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
+from .bodies import save_checkpoint
 from .frames import LOGO_WORDS
 
 TOLERANCE = 2  # 模型给的秒数允许 ±2 秒偏差，就近吸附到真实帧
@@ -96,14 +98,21 @@ def arrange(
     *,
     log=print,
 ) -> list[dict]:
-    layout: list[dict] = []
-    for si, (sec, body) in enumerate(zip(sections, bodies)):
+    return list(_arrange_sections(client, sections, bodies, blocks, shots, start=0, log=log))
+
+
+def _arrange_sections(
+    client, sections, bodies, blocks, shots, *, start: int, log
+) -> Iterator[dict]:
+    """从第一个未完成的章节起生成编排结果，无图的章节同样占一条。"""
+    for si in range(start, len(sections)):
+        sec, body = sections[si], bodies[si]
         paras = split_paras(body)
         t0 = blocks[sec["from"] - 1]["start"]
         t1 = blocks[sec["to"] - 1]["end"]
         cands = candidates(shots, t0, t1)
         if not cands or not paras:
-            layout.append({"section": si + 1, "items": []})
+            yield {"section": si + 1, "items": []}
             log(f"  第 {si + 1} 节 → 无可用画面")
             continue
         raw = client.ask(
@@ -115,17 +124,19 @@ def arrange(
             temperature=0.2,
             json_mode=True,
         )
-        try:
-            items = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))["items"]
-        except Exception:  # noqa: BLE001
-            items = []
+        match = re.search(r"\{.*\}", raw, re.S)
+        result = json.loads(match.group(0) if match else raw)
+        items = result.get("items") if isinstance(result, dict) else None
+        if not isinstance(items, list) or not all(
+            isinstance(it, dict) and "para" in it and "t" in it for it in items
+        ):
+            raise ValueError(f"第 {si + 1} 节配图格式错误")
         valid = accept_items(items, len(paras), cands)
-        layout.append({"section": si + 1, "items": valid})
+        yield {"section": si + 1, "items": valid}
         log(
             f"  第 {si + 1} 节 → {len(valid)} 张："
             + "，".join(f"段{v['para']}@{v['t']}s {v['desc']}" for v in valid)
         )
-    return layout
 
 
 def ensure_layout(
@@ -139,10 +150,23 @@ def ensure_layout(
     log=print,
 ) -> list[dict]:
     path = work / "layout.json"
-    if not path.exists():
-        log("[7] 配图编排…")
-        layout = arrange(client, sections, bodies, blocks, shots, log=log)
-        path.write_text(
-            json.dumps(layout, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    layout = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if (
+        not isinstance(layout, list)
+        or len(layout) > len(sections)
+        or not all(
+            isinstance(entry, dict)
+            and entry.get("section") == i
+            and isinstance(entry.get("items"), list)
+            for i, entry in enumerate(layout, 1)
         )
-    return json.loads(path.read_text(encoding="utf-8"))
+    ):
+        raise ValueError("配图断点与章节不符")
+    if len(layout) < len(sections):
+        log("[7] 配图编排…")
+    for entry in _arrange_sections(
+        client, sections, bodies, blocks, shots, start=len(layout), log=log
+    ):
+        layout.append(entry)
+        save_checkpoint(path, layout)
+    return layout
