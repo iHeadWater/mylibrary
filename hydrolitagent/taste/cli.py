@@ -46,7 +46,7 @@ def _parser() -> _Parser:
     target.add_argument("--case", default=DEFAULT_CASE, metavar="ID", help="Bundled case ID")
     target.add_argument("--file", type=Path, metavar="PATH", help="Case JSON to check")
     sources = subparsers.add_parser("sources", help="List referenced card candidates", allow_abbrev=False)
-    sources.add_argument("--vault", type=Path, help="Literature vault directory")
+    sources.add_argument("--vault", type=Path, help="Topic vault root (defaults to the topics configuration)")
     sources.add_argument("--topic", default="cs-conference-papers", help="Topic slug")
 
     for subparser in (opening, advance, validate, sources):

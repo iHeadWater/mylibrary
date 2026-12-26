@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from hydrolitagent import _config
+from hydrolitagent.topics import vault as topic_vault
 from hydrolitagent.topics.config import (
     MAPPING_FILENAME,
     REFS_FILENAME,
@@ -63,18 +64,37 @@ def _absolute_path(value: Path | str, *, base: Path | None = None) -> Path:
 
 
 def configured_vault() -> Path:
-    """Use the standard path configuration without resolving vault redirects."""
+    """Follow topics' precedence while checking lexical paths before resolve()."""
     project = _config.PROJECT_ROOT
-    value = os.environ.get(_config.LITERATURE_ROOT_ENV)
-    if not value:
+    dotenv = {}
+    if topic_vault.ENV not in os.environ:
         dotenv_path = project / ".env"
         _reject_redirect(dotenv_path)
         dotenv = _config.read_dotenv_values(dotenv_path)
-        value = (
-            dotenv.get(_config.LITERATURE_ROOT_ENV)
-            or os.environ.get(_config.ROOT_ENV)
-            or dotenv.get(_config.ROOT_ENV)
-        )
+    override = os.environ.get(topic_vault.ENV, dotenv.get(topic_vault.ENV))
+    if override is not None:
+        if not override.strip() or "\x00" in override:
+            raise ValueError("invalid topic vault")
+        return _absolute_path(override, base=project)
+
+    _reject_redirect(topic_vault.preference())
+    try:
+        saved = topic_vault.saved_choice()
+        if saved is not None:
+            _reject_redirect(saved.root)
+            if saved.obsidian:
+                _reject_redirect(saved.root / ".obsidian", under=saved.root)
+            saved.require(writing=False)
+            return saved.root
+    except TopicsError:
+        raise ValueError("invalid topic vault preference") from None
+
+    value = (
+        os.environ.get(_config.LITERATURE_ROOT_ENV)
+        or dotenv.get(_config.LITERATURE_ROOT_ENV)
+        or os.environ.get(_config.ROOT_ENV)
+        or dotenv.get(_config.ROOT_ENV)
+    )
     if value:
         return _absolute_path(value, base=project)
 

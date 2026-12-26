@@ -10,6 +10,7 @@ import pytest
 
 from hydrolitagent import _config
 from hydrolitagent.cli import main
+from hydrolitagent.topics import vault as topic_vault
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -169,7 +170,71 @@ def _call_main(monkeypatch, capsys, *arguments):
     return exit_status.value.code, json.loads(output.out), output.out + output.err
 
 
-def test_configured_relative_vault_cannot_bypass_redirect_checks(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def source_preferences(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    config = root / "profile" / "topics.json"
+    monkeypatch.setattr(_config, "PROJECT_ROOT", root)
+    monkeypatch.setattr(topic_vault, "preference", lambda: config)
+    monkeypatch.delenv(topic_vault.ENV, raising=False)
+    monkeypatch.setenv(_config.LITERATURE_ROOT_ENV, str(root / "literature"))
+    return config
+
+
+def test_sources_share_topic_vault_selection_without_writing(source_preferences, tmp_path, monkeypatch, capsys):
+    root = tmp_path.resolve()
+    for name in ("saved", "dotenv", "environment", "argument"):
+        topic = _source_topic(root / name)
+        card = root / name / "cards" / name / "card.md"
+        card.parent.mkdir(parents=True)
+        card.write_text("Synthetic card", encoding="utf-8")
+        (topic / "refs.toml").write_text(
+            f'[[ref]]\nkind = "file"\nvalue = "cards/{name}/card.md"\n', encoding="utf-8"
+        )
+    topic_vault.remember(root / "saved")
+    original = source_preferences.read_bytes()
+
+    def check(name, *args):
+        before = _snapshot(root)
+        status, result, _ = _call_main(monkeypatch, capsys, "sources", *args)
+        assert status == 0
+        assert result["candidates"] == [{"key": name, "kind": "card"}]
+        assert _snapshot(root) == before
+        assert source_preferences.read_bytes() == original
+
+    check("saved")
+    (root / ".env").write_text(f"{topic_vault.ENV}=dotenv\n", encoding="utf-8")
+    check("dotenv")
+    monkeypatch.setenv(topic_vault.ENV, "environment")
+    check("environment")
+    check("argument", "--vault", str(root / "argument"))
+
+
+@pytest.mark.parametrize("kind", ["invalid", "offline", "missing_marker"])
+def test_sources_never_fall_back_from_unusable_preference(
+    source_preferences, tmp_path, monkeypatch, capsys, kind
+):
+    root = tmp_path.resolve()
+    _source_topic(root / "literature")
+    saved = root / "saved"
+    if kind == "missing_marker":
+        _source_topic(saved)
+    source_preferences.parent.mkdir()
+    source_preferences.write_text(
+        "{" if kind == "invalid" else json.dumps({"vault": str(saved), "obsidian": True}),
+        encoding="utf-8",
+    )
+    before = _snapshot(root)
+    status, result, output = _call_main(monkeypatch, capsys, "sources")
+    assert (status, result) == (2, {"ok": False, "error": "SOURCE_DISCOVERY_FAILED"})
+    assert str(root) not in output
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("setting", [_config.LITERATURE_ROOT_ENV, topic_vault.ENV])
+def test_configured_relative_vault_cannot_bypass_redirect_checks(
+    tmp_path, monkeypatch, capsys, source_preferences, setting
+):
     project = tmp_path / "synthetic-project"
     alias = project / "synthetic-junction-canary"
     alias.mkdir(parents=True)
@@ -182,7 +247,7 @@ def test_configured_relative_vault_cannot_bypass_redirect_checks(tmp_path, monke
     card.write_text("Synthetic target card", encoding="utf-8")
     before = _snapshot(tmp_path)
     monkeypatch.setattr(_config, "PROJECT_ROOT", project)
-    monkeypatch.setenv("HYDROLITAGENT_LITERATURE_ROOT", alias.name)
+    monkeypatch.setenv(setting, alias.name)
     monkeypatch.chdir(tmp_path)
     resolve = Path.resolve
     is_junction = getattr(Path, "is_junction", lambda path: False)
