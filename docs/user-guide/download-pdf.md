@@ -531,7 +531,7 @@ uv run python scripts/download_paper.py --add-from-pdf report.pdf \
 ### OpenReview 会议论文（NeurIPS / ICML / ICLR 等）
 
 有 OpenReview 的已录用会议论文可直接从官方 note 取题名、作者、摘要、venue 和 PDF，
-按 `conferencePaper` 入库；不要让 arXiv 预印本路径把它落成 `preprint`：
+按 profile 入库；不要让 arXiv 预印本路径把它落成 `preprint`：
 
 ```bash
 # 新论文：官方 PDF + 会议元数据一步入库
@@ -545,15 +545,27 @@ uv run python scripts/download_paper.py \
     --sync-conference NeurIPS2026_Zotero映射_62篇_20261217.csv --json
 ```
 
-- manifest 是 CSV，必需列 `zotero_key` + `openreview_url`；也兼容
-  `Zotero Key` / `OpenReview` 表头。`--sync-conference` 只改父条目的会议元数据，
+- manifest 是 CSV，必需列 `zotero_key`，以及 `openreview_url` / `official_url` 至少一个；
+  也兼容 `Zotero Key` / `OpenReview Forum` 表头。`--sync-conference` 只改父条目的会议元数据，
   不删附件、不改 notes，重复运行幂等（已最新时输出 `unchanged`）；`--dry-run` 只报告差异。
+  可选列 `title`、`authors_count`、`official_url`、`presentation`：有官方页链接时只从该页
+  定位 OpenReview forum，题录仍取自官方 note；题名或完整作者数不匹配就拒绝写入。
+  `presentation` 可为 TMLR 论文另记 `presented: ICLR 2026 Journal Track Poster`。
 - OpenReview 的 API 前有 Turnstile；脚本会启动可见 Chrome 窗口验证，通过后整批复用同一个
   context。遇到 429 自动退避重试；超过重试次数会退出，不会静默写半批。
-- 会议正式字段来自 `configs/conference_profiles.toml`（按 `venueid` 前缀匹配）：填
-  `proceedingsTitle`、`conferenceName`、`publisher`、`date`，并把官方 venue（Oral / Spotlight /
-  poster / Track）与 `openreview: <forum>` 写进 `extra`。没有 profile 的会议退到 BibTeX 的
-  `booktitle`/`year`，缺失字段不猜测。新会议只需加一个 profile，不改代码。
+- 会议正式字段来自 `configs/conference_profiles.toml`（按 `venueid` 前缀匹配）：会议条目
+  填 `proceedingsTitle`、`conferenceName`、`publisher`、`date`（以及可选的 `eventPlace`、
+  `libraryCatalog`）；`item_type = "journalArticle"` 的 profile（如 TMLR）填
+  `publicationTitle`、`ISSN`。官方非空题名、完整作者表、摘要会纠正旧值；tags、collections、
+  笔记、附件和本地 extra 保留。没有 profile 的会议退到 BibTeX 的 `booktitle`/`year`。
+- 批量匹配用一次 Zotero 父条目快照（key → forum → 归一化题名），不依赖写入后可能滞后的
+  标题搜索；多个候选报歧义，不自动合并或删除。
+- PDF 会报告 `current` / `stale` / `missing` / `unreadable` / `ambiguous` / `unchecked`。
+  普通同步保留不同 SHA 的旧 PDF；显式 `--refresh-pdf` 才重新下载，并在唯一旧附件的原文件名、
+  原附件 key 上原子替换。多个候选或不可读的附件不会被猜着覆盖。
+- `--verify-conference <manifest.csv> [--check-pdf] [--json]` 只读比较 Zotero 与官方 note
+  （类型、题名、完整作者、摘要、venue、托管 extra、重复项与附件）。`--check-pdf` 会下载当前
+  官方 PDF 比 SHA；旧版是警告，字段/身份问题才判失败。注意普通 `--sync-conference` 默认不碰附件。
 - `--batch` 的清单每行也识别 OpenReview URL 或 `openreview:<id>`，可以和 DOI / arXiv 行混排。
 
 ### SSRN
@@ -600,7 +612,10 @@ uv run python scripts/download_paper.py --add-from-pdf <file.pdf> \
 
 # OpenReview 会议论文：官方 PDF + 会议元数据（新论文 / 已有条目回填）
 uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync
+uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync --refresh-pdf
 uv run python scripts/download_paper.py --sync-conference <manifest.csv> [--dry-run] [--json]
+uv run python scripts/download_paper.py --sync-conference <manifest.csv> --refresh-pdf
+uv run python scripts/download_paper.py --verify-conference <manifest.csv> --check-pdf --json
 
 # 补全缺口：扫描最近入库但没有可读 PDF 的条目；--fix 会对有 DOI 的条目重跑下载
 uv run python scripts/download_paper.py --missing-pdf [--since YYYY-MM-DD] [--limit N] [--json] [--verify]

@@ -1,0 +1,15 @@
+# Explicit opt-in only. rclone.conf must be a dedicated read-only Drive grant.
+services:
+  mylibrary:
+    networks: [outbound]
+    environment:
+      RCLONE_CONFIG: /drive/rclone.conf
+    volumes:
+      - type: bind
+        source: ${LIBRARY_HOME:?}/rclone.conf
+        target: /drive/rclone.conf
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  outbound: {}

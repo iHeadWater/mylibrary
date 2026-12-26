@@ -356,6 +356,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_cards_subparser(subparsers)
     add_scholars_subparser(subparsers)
     add_topics_subparser(subparsers)
+    subparsers.add_parser("video", add_help=False, help="视频下载、图文笔记与独立视频服务")
+    subparsers.add_parser("capture", add_help=False, help="网页笔记、私聊选题与归档")
     subparsers.add_parser("taste", help="Practice research judgment with staged cases")
     return parser
 
@@ -381,6 +383,10 @@ def main() -> None:
     # `cards` 是一整套独立子 CLI（自带 parser 与 5 条命令）。这里直接透传 argv，
     # 不走 argparse 的 REMAINDER —— 后者会把 `cards --help` 里的 `--help` 当成
     # 外层选项，报 "unrecognized arguments: --help"。
+    if argv and argv[0] == "video":
+        from hydrolitagent.video_service.__main__ import main as video_main
+
+        raise SystemExit(video_main(argv[1:]))
     if argv and argv[0] == "cards":
         from hydrolitagent.cards.cli import main as cards_main
 
@@ -389,6 +395,10 @@ def main() -> None:
         from hydrolitagent.scholars.cli import main as scholars_main
 
         raise SystemExit(scholars_main(argv[1:]))
+    if argv and argv[0] == "capture":
+        from hydrolitagent.capture.cli import main as capture_main
+
+        raise SystemExit(capture_main(argv[1:]))
     if argv and argv[0] == "topics":
         from hydrolitagent.topics.cli import main as topics_main
 

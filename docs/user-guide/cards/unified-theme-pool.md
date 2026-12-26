@@ -4,6 +4,10 @@
 
 候选主题可以**自动**补充、修正、合并、拆分；**正式主题不自动覆盖**；人**不**逐卡、逐次审批。
 
+![本次运行：主题池只读审计与候选 dry-run 预览](../../assets/screenshots/features/04-themes-terminal.png){width=820}
+
+![主题阅读页示例](../../assets/screenshots/theme-page.png){width=820}
+
 ## 怎么用
 
 跟 agent 说「看看能聚出哪些主题」或「主题池现在什么样」。自己敲的话：

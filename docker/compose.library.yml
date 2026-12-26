@@ -1,0 +1,56 @@
+# P1 only. No model keys, gateway mounts, worker or publishing credentials.
+x-client: &client
+  image: mylibrary-read:1
+  pull_policy: never
+  user: "${LIBRARY_UID:?}:${LIBRARY_GID:?}"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:size=96m,noexec,nosuid,nodev"]
+  mem_limit: 512m
+  memswap_limit: 512m
+  cpus: 1
+  pids_limit: 64
+  networks: [access]
+  logging:
+    driver: json-file
+    options: {max-size: "2m", max-file: "2"}
+x-ro: &ro
+  type: bind
+  read_only: true
+  bind: {create_host_path: false}
+
+services:
+  mylibrary:
+    <<: *client
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.library
+    restart: unless-stopped
+    volumes:
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/server
+        target: /server
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/sample
+        target: /vault
+    healthcheck:
+      test: ["CMD","python","-m","hydrolitagent.library_service.check","health"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+      start_interval: 2s
+  pc:
+    <<: *client
+    profiles: [tools]
+    command: ["python","-m","hydrolitagent.library_service.check","pc"]
+    volumes:
+      - <<: *ro
+        source: ${LIBRARY_HOME:?}/clients/${LIBRARY_PROBE_ID:-desktop}
+        target: /client
+
+networks:
+  access:
+    internal: true

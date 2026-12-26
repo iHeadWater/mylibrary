@@ -37,6 +37,7 @@ from .config import (
     load_all_mappings,
     load_refs,
     load_registry,
+    parse_refs,
     render_refs,
     render_registry,
     resolve_in_vault,
@@ -53,6 +54,7 @@ from .scan import (
     scan_theme_pages,
     scan_video_drafts,
     scan_videos,
+    video_paths,
 )
 
 CONFIG_ERROR_CODES = frozenset(
@@ -137,6 +139,13 @@ def _parser() -> argparse.ArgumentParser:
     remove.add_argument("--dry-run", action="store_true", help="只报告，不改文件")
     remove.add_argument("--json", action="store_true", help="输出机器可读报告")
     remove.add_argument("--quiet", action="store_true", help="只输出错误")
+
+    search = subparsers.add_parser("search", help="按主题、子题、路线标题和素材检索（只读）")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=3)
+    search.add_argument("--vault")
+    search.add_argument("--json", action="store_true")
+    search.add_argument("--quiet", action="store_true")
 
     list_cmd = subparsers.add_parser("list", help="列出全部主题及其位置（只读）")
     list_cmd.add_argument("--vault", help="vault 根目录（仅本次覆盖主题库）")
@@ -424,8 +433,7 @@ def _location_fields(mapping, vault_root: Path, topics_root: Path) -> dict:
     }
 
 
-def cmd_list(args) -> dict:
-    vault = _vault_root(args)
+def list_topics(vault: Path) -> dict:
     root = resolve_topics_root(vault)
     mappings, warnings = load_all_mappings(root, vault_root=vault)
     all_warnings = list(warnings)
@@ -444,10 +452,9 @@ def cmd_list(args) -> dict:
     }
 
 
-def cmd_show(args) -> dict:
-    vault = _vault_root(args)
+def show_topic(vault: Path, slug: str) -> dict:
     root = resolve_topics_root(vault)
-    slug = args.slug.strip()
+    slug = slug.strip()
     mappings, warnings = load_all_mappings(root, vault_root=vault)
     mapping = next((item for item in mappings if item.slug == slug), None)
     if mapping is None:
@@ -507,7 +514,12 @@ def _vault_rel(vault_root: Path, target: Path) -> str:
         ) from exc
 
 
-def _index_template(slug: str, title: str, generated: Path, topic_dir: Path) -> str:
+def _index_template(
+    slug: str, title: str, generated: Path, topic_dir: Path,
+    goal: str = "", steps: tuple[str, ...] = (),
+) -> str:
+    goal = goal or "<!-- 这个主题要回答什么问题 -->"
+    route = "\n".join(f"{i}. {step}" for i, step in enumerate(steps or ("",), 1))
     rel = Path(os.path.relpath(generated, topic_dir)).as_posix()
     return (
         f"# {title}\n"
@@ -517,11 +529,11 @@ def _index_template(slug: str, title: str, generated: Path, topic_dir: Path) -> 
         "\n"
         "## 目标\n"
         "\n"
-        "<!-- 这个主题要回答什么问题 -->\n"
+        f"{goal}\n"
         "\n"
         "## 路线\n"
         "\n"
-        "1. \n"
+        f"{route}\n"
     )
 
 
@@ -567,20 +579,31 @@ def _new_error(operation: str, code: str, message: str, **extra) -> dict:
 
 
 def cmd_new(args) -> dict:
-    vault = _vault_root(args)
+    return create_topic(
+        _vault_root(args), args.slug, args.title, path=args.path,
+        dry_run=args.dry_run, no_build=args.no_build,
+    )
+
+
+def create_topic(
+    vault: Path, slug: str, title: str, *, path: str | None = None,
+    dry_run: bool = False, no_build: bool = False,
+    goal: str = "", steps: tuple[str, ...] = (),
+) -> dict:
+    """Create a PC-compatible topic, optionally with an initial learning route."""
     topics_root = resolve_topics_root(vault)
-    slug = args.slug.strip()
+    slug = slug.strip()
     if not SLUG_PATTERN.fullmatch(slug):
         raise TopicsError("TOPIC_INVALID", f"主题标识不合法：{slug}")
-    title = " ".join(args.title.split())
+    title = " ".join(title.split())
     if not title:
         raise TopicsError("TITLE_REQUIRED", "标题不能为空")
 
-    if not args.path and is_redirected(topics_root / slug):
+    if not path and is_redirected(topics_root / slug):
         raise TopicsError("TOPIC_DIR_REDIRECTED", f"主题目录是链接：{slug}")
     target = (
-        resolve_in_vault(vault, args.path, code="PATH_OUTSIDE_VAULT", label="主题路径")
-        if args.path
+        resolve_in_vault(vault, path, code="PATH_OUTSIDE_VAULT", label="主题路径")
+        if path
         else (topics_root / slug)
     )
     target = target.resolve()
@@ -607,23 +630,23 @@ def cmd_new(args) -> dict:
 
     generated = topics_root / "_generated" / f"{slug}.md"
     planned = {
-        INDEX_FILENAME: _index_template(slug, title, generated, target),
+        INDEX_FILENAME: _index_template(slug, title, generated, target, goal, steps),
         MAPPING_FILENAME: _mapping_template(slug, title),
         REFS_FILENAME: REFS_HEADER,
     }
     created: list[str] = []
     kept: list[str] = []
-    if not args.dry_run:
+    if not dry_run:
         target.mkdir(parents=True, exist_ok=True)
         for name, text in planned.items():
-            path = target / name
-            if name == INDEX_FILENAME and path.exists():
+            file = target / name
+            if name == INDEX_FILENAME and file.exists():
                 kept.append(name)
                 continue
-            if path.exists():
+            if file.exists():
                 kept.append(name)
                 continue
-            atomic_write_text(path, text)
+            atomic_write_text(file, text)
             created.append(name)
         if register:
             _write_registry(
@@ -639,7 +662,7 @@ def cmd_new(args) -> dict:
     report = {
         "operation": "topics_new",
         "ok": True,
-        "dry_run": bool(args.dry_run),
+        "dry_run": bool(dry_run),
         "slug": slug,
         "title": title,
         "path": str(target),
@@ -648,7 +671,7 @@ def cmd_new(args) -> dict:
         "kept": kept,
         "exit_code": 0,
     }
-    if not args.dry_run and not args.no_build:
+    if not dry_run and not no_build:
         built = build(vault, topic=slug)
         report["build"] = built
         report["exit_code"] = int(built.get("exit_code", 0))
@@ -674,7 +697,7 @@ def _prepare(args) -> dict | None:
         return dict(operation="topics_config", action=args.action, ok=True, exit_code=0,
                     saved_vault=saved, candidates=[] if args.choice.confirmed else list(map(str, vaults.candidates())),
                     **args.choice.status())
-    writing = args.command not in {"list", "show"} and not getattr(args, "dry_run", False)
+    writing = args.command not in {"list", "show", "search"} and not getattr(args, "dry_run", False)
     if writing and not args.choice.confirmed:
         args.choice = vaults.select(args, args.choice)
     if writing or args.choice.confirmed:
@@ -747,6 +770,32 @@ def _place_file(
     return action, ref
 
 
+def youtube_placeholder(key: str) -> Ref:
+    from hydrolitagent.literature.video_notes import online
+
+    return Ref("link", online.youtube_link(key), "YouTube · " + key.removeprefix("youtube-"))
+
+
+def record_video_ref(path: Path, old: tuple[Ref, ...], ref: Ref) -> None:
+    """Append without rewriting comments. Promote only an untouched placeholder."""
+    text = path.read_bytes().decode("utf-8") if path.exists() else ""
+    expected = (*old, ref)
+    stanza = render_refs([ref]).split("\n", 1)[1]
+    if ref.kind == "video" and ref.value.startswith("youtube-"):
+        previous = youtube_placeholder(ref.value)
+        marker = render_refs([previous]).split("\n", 1)[1]
+        if previous in old and text.count(marker) == 1:
+            expected = tuple(ref if r == previous else r for r in old)
+            text = text.replace(marker, stanza)
+        else:
+            text += "\n" + stanza
+    else:
+        text += "\n" + stanza
+    if parse_refs(text.removeprefix("\ufeff"), path=path) != (expected, ()):
+        raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
+    atomic_write_text(path, text)
+
+
 def cmd_add(args) -> dict:
     vault = _vault_root(args)
     _, mapping = _find_mapping(args.slug, vault)
@@ -754,6 +803,24 @@ def cmd_add(args) -> dict:
     refs_path = topic_dir / REFS_FILENAME
 
     kind, value = _classify(args.source.strip())
+    youtube = None
+    if kind == "link":
+        from hydrolitagent.literature.video_notes import online
+
+        try:
+            key = online.identify(value)
+        except online.SourceError:
+            pass  # Other URLs are ordinary topic links.
+        else:
+            if online.YOUTUBE.fullmatch(key):
+                youtube = key
+                matches = video_paths(vault, key)
+                if len(matches) > 1:
+                    raise TopicsError("DUPLICATE_VIDEO", "发现多份同一视频的笔记，请先核对")
+                if matches:
+                    kind, value = "video", key
+                else:
+                    value = online.youtube_link(key)
     if kind != "file" and (args.dest or args.link or args.move):
         raise TopicsError(
             "SOURCE_ARGS_UNSUPPORTED", "URL/BV 来源不支持 --dest/--link/--move"
@@ -789,16 +856,19 @@ def cmd_add(args) -> dict:
                 new_ref = candidate
     else:
         candidate = Ref(kind, value, args.title or "", args.sub or "")
+        if youtube and kind == "link" and not args.title and not args.sub:
+            candidate = youtube_placeholder(youtube)
         if (candidate.kind, candidate.value) in existing:
             action = "unchanged"
         else:
             new_ref = candidate
             action = "added"
 
-    if new_ref is not None:
-        refs = refs + (new_ref,)
-        if not args.dry_run:
-            atomic_write_text(refs_path, render_refs(refs))
+    if new_ref is not None and not args.dry_run:
+        if youtube:
+            record_video_ref(refs_path, refs, new_ref)
+        else:
+            atomic_write_text(refs_path, render_refs((*refs, new_ref)))
 
     report = {
         "operation": "topics_add",
@@ -923,10 +993,15 @@ def main(argv: list[str] | None = None) -> int:
             report = cmd_add(args)
         elif args.command == "remove":
             report = cmd_remove(args)
+        elif args.command == "search":
+            from .search import catalog, rank
+
+            candidates = rank(catalog(_vault_root(args)), args.query, args.limit)
+            report = dict(operation=operation, ok=True, candidates=candidates, exit_code=0)
         elif args.command == "list":
-            report = cmd_list(args)
+            report = list_topics(_vault_root(args))
         else:
-            report = cmd_show(args)
+            report = show_topic(_vault_root(args), args.slug)
     except (TopicsError, OSError) as exc:
         code = exc.code if isinstance(exc, TopicsError) else "IO_ERROR"
         report = _new_error(operation, code, str(exc), **_error_context(args))
@@ -971,6 +1046,9 @@ def _print_command_report(report: dict, quiet: bool) -> None:
             print("  已在 topics/_registry.toml 登记")
     elif command == "add":
         print(f"{prefix}{report['action']}：{report['value']}")
+    elif command == "search":
+        for item in report["candidates"]:
+            print(item["slug"], item["title"], "、".join(item["matched"]), sep="\t")
     elif command == "list":
         print(f"VAULT  {report['vault']}")
         if not report["topics"]:

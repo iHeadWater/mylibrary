@@ -1,13 +1,15 @@
-site_name: Hydro AI Papers
+site_name: mylibrary
 site_url: https://iheadwater.github.io/mylibrary/
-site_description: 水利科研的入库与消费两侧 —— 论文下载与 Zotero 入库；读库、精读、主题、公众号/播客；以及长期知识资产（文献卡、主题池）
+site_description: 面向水文与水资源科研的本地知识工作台：论文入库、精读证据卡、主题综合、周报与视频。
 repo_url: https://github.com/iHeadWater/mylibrary
 theme:
   name: material
   language: zh
   features:
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
-    - navigation.expand
+    - navigation.top
     - search.highlight
     - content.code.copy
     - content.code.annotate
@@ -46,6 +48,10 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - admonition
   - footnotes
+  - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   # attr_list 必须早于 toc 生效（attr_list treeprocessor 优先级 8，toc 为 5），
   # 否则 toc 先按 slugify 生成 id，显式 {#id} 会被忽略。
   # 用途：让中文标题能带 ASCII 锚点（如 `## 精读产物根 {#reading-output-root}`），
@@ -61,7 +67,8 @@ nav:
       - 5 分钟上手: getting-started/quickstart.md
       - 环境排障: getting-started/troubleshooting.md
   - 用户指南:
-      - 总览: user-guide/index.md
+      - 使用指南: user-guide/index.md
+      - 功能手册: user-guide/features.md
       - MCP Server 工具: user-guide/mcp-tools.md
       - 论文入库流水线: user-guide/paper-pipeline.md
       - 论文 PDF 下载: user-guide/download-pdf.md
@@ -69,6 +76,10 @@ nav:
       - 论文动画课: user-guide/paper-video.md
       - 视频笔记: user-guide/video-notes.md
       - 主题素材索引: user-guide/topics.md
+      - 通用 MCP 接入与权限: user-guide/library-mcp.md
+      - 共享主题查询: user-guide/library-service.md
+      - 共享归档、Worker 与迁移: user-guide/library-archive.md
+      - 本地网页采集: user-guide/mobile-capture.md
       - 文献深度处理: user-guide/literature.md
       - Zotero 配置参考: user-guide/config.md
       - 文献卡与主题卡:
@@ -112,8 +123,11 @@ nav:
           - 下载增加浏览器兜底: adr/0006-download-browser-fallback.md
           - 外部产物根与 Windows 沙箱: adr/0007-external-product-root-vs-windows-sandbox.md
           - 主题位置清单（不建数据库）: adr/0008-topic-location-catalog.md
+          - 共享查询的权限边界: adr/0009-library-query-service.md
+          - 多客户端共用一个知识库: adr/0010-library-mcp-clients.md
   - 版本说明:
       - 全部版本: releases/index.md
+      - 未发布候选变更: releases/unreleased.md
       - v0.1.7: releases/v0.1.7.md
       - v0.1.6: releases/v0.1.6.md
       - v0.1.5: releases/v0.1.5.md

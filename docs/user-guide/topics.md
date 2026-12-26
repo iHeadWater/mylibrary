@@ -56,8 +56,8 @@ uv run hydrolitagent topics show flood-learn
 然后在 Obsidian 里打开主题文件夹：`index.md` 是学习路线，`materials/` 里是素材本体，
 `index.md` 里有链接跳到自动生成的素材索引。
 
-如果主题要放在另一个 Obsidian vault 里，给 `topics new` / `topics add` / `topics build` /
-`topics remove` / `topics list` / `topics show` 传 `--vault <vault 根>`。注册表、生成页、
+如果主题要放在另一个 Obsidian vault 里，除 `topics config` 外，给 `topics` 各命令传
+`--vault <vault 根>`。注册表、生成页、
 视频笔记扫描与只读查询都跟着这个 vault 走；视频笔记也要导入同一个 vault
 （`video_notes import ... --vault <vault 根>`）。
 
@@ -103,6 +103,7 @@ uv run --no-sync python -c "from hydrolitagent.cli import main; main()" taste st
 | 本地自有文件（pdf/ppt/图片/自己写的笔记） | `add <文件>` | 复制到 `materials/`（`--sub` 建子目录；`--dest` 指定其他目录） |
 | 已在 vault 里的文件 | `add <路径> --link` | 不搬，写 `refs.toml` |
 | 网页 / DOI / 数据集页 | `add <url>` | 写 `refs.toml` |
+| YouTube 单条视频 | `add <YouTube 链接>` | 已入库时按视频 ID 引用，未入库时只记录可点击的短链。导入完整笔记后再次添加可升级原样保留的占位链接。 |
 | B 站视频 / 本地视频笔记 | `add <BV号或笔记名>` | 写 `refs.toml`；笔记本身仍在 `sources/videos/` |
 | 论文 | `mapping.toml` 的 `themes`；单篇用卡片页路径 `--link` | 不复制 |
 | 本地视频原始文件 | 先 `video-notes run/import`，再 `add <笔记名>` | 原始 mp4 不留在主题里 |
@@ -163,12 +164,23 @@ uv run hydrolitagent topics show flood-learn # 目录、入口、映射、引用
 uv run hydrolitagent topics show flood-learn --json
 ```
 
+### 按关键词找主题
+
+`topics search` 用主题标题、slug、子题标题、`index.md` 的路线标题和 `refs.toml` 的素材标题做确定性匹配，返回候选、命中字段和匹配依据；它不生成或修改任何文件，也不依赖已生成的位置索引：
+
+```bash
+uv run hydrolitagent topics search "山洪 预警"
+uv run hydrolitagent topics search "CUDA" --json --limit 5
+```
+
+默认最多返回 3 条，`--limit` 可设为 1–50；可以用 `--vault` 只在本次查询中指定另一个主题库。网页笔记预览也会用这个查询给候选主题。
+
 **第一次什么时候落盘？** 位置索引由 `topics build` 写入：对已有 vault 实现后跑一次
 `topics build` 会一次性补建全部现有主题；日常 `topics new` / `add` / `remove` 默认会
 顺带 build，所以新建或改动主题时自动更新。之后每次 build 幂等，内容没变报
 `unchanged`，`--topic` 只筛生成页、清单仍覆盖全部主题。
 
-`list` / `show` 是只读查询，**不会**创建或修改任何文件；索引尚未生成时它们仍从目录 +
+`search` / `list` / `show` 是只读查询，**不会**创建或修改任何文件；索引尚未生成时它们仍从目录 +
 注册表实时解析，并提示运行 `topics build`（JSON 的 `catalog_exists` 为 `false`）。
 `topics build --dry-run` 只计算不写盘。
 

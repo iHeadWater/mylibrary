@@ -114,8 +114,9 @@ def test_text_to_segments_distributes_by_length():
 def test_run_ffmpeg_sets_mp3_format_for_part_file(tmp_path, monkeypatch):
     seen = {}
 
-    def fake_run(cmd, check):
+    def fake_run(cmd, check, env):
         seen["cmd"] = cmd
+        assert "DASHSCOPE_API_KEY" not in env
         Path(cmd[-1]).write_bytes(b"mp3")
 
     monkeypatch.setattr(cloud.subprocess, "run", fake_run)

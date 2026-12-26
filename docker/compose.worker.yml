@@ -1,0 +1,47 @@
+# Single-owner node. Terminate HTTPS on this host before forwarding to loopback.
+x-node: &node
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile.worker
+  image: mylibrary-worker:1
+  read_only: true
+  user: "11001:11001"
+  init: true
+  restart: unless-stopped
+  pids_limit: 128
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+  volumes:
+    - jobs:/jobs
+services:
+  api:
+    <<: *node
+    environment:
+      MYLIBRARY_DEDICATED_NODE: ${MYLIBRARY_DEDICATED_NODE:?dedicated node only}
+      MYLIBRARY_NODE_TOKEN: ${MYLIBRARY_NODE_TOKEN:?provide API token}
+    ports: ["127.0.0.1:8765:8765"]
+    mem_limit: 512m
+    cpus: 1
+    command: ["gunicorn","--no-control-socket","--bind=0.0.0.0:8765","--threads=4","--timeout=3600","hydrolitagent.worker.node:application()"]
+  runner:
+    <<: *node
+    environment:
+      MYLIBRARY_DEDICATED_NODE: ${MYLIBRARY_DEDICATED_NODE:?dedicated node only}
+      DASHSCOPE_BASE_URL: https://dashscope.aliyuncs.com/compatible-mode/v1
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    mem_limit: 4g
+    cpus: 2
+    healthcheck:
+      test: ["CMD","python","-m","hydrolitagent.worker.service","standalone-runner-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+      start_interval: 2s
+volumes:
+  jobs:

@@ -186,7 +186,7 @@ outputs/
 # 单篇制卡的工作输入：由 paper-input 生成，含本机 PDF 绝对路径
 /paper-input.json
 
-# legacy 真实配置（含本机路径/人名）；仓库只提交 .example
+# 旧统计工具已归档，仍忽略本地恢复的私人配置
 _legacy/configs/platform.toml
 _legacy/configs/manual_records.toml
 .graph_state.toml

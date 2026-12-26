@@ -1,0 +1,21 @@
+# Query API and optional publisher. No media binaries, model SDKs or gateway.
+FROM python:3.12-slim
+RUN --mount=type=secret,id=build_ca \
+    if [ -f /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca; fi \
+ && apt-get update && apt-get install -y --no-install-recommends rclone ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir mcp==2.2.0
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1
+COPY hydrolitagent/__init__.py hydrolitagent/_config.py hydrolitagent/common.py hydrolitagent/
+COPY hydrolitagent/archive/*.py hydrolitagent/archive/
+COPY hydrolitagent/capture/__init__.py hydrolitagent/capture/source.py hydrolitagent/capture/
+COPY hydrolitagent/library_service/*.py hydrolitagent/library_service/
+COPY hydrolitagent/storage/*.py hydrolitagent/storage/
+COPY hydrolitagent/topics/*.py hydrolitagent/topics/
+COPY hydrolitagent/worker/__init__.py hydrolitagent/worker/client.py hydrolitagent/worker/contract.py hydrolitagent/worker/delivery.py hydrolitagent/worker/transport.py hydrolitagent/worker/
+COPY hydrolitagent/literature/__init__.py hydrolitagent/literature/
+COPY hydrolitagent/literature/video_notes/__init__.py hydrolitagent/literature/video_notes/naming.py hydrolitagent/literature/video_notes/subs.py hydrolitagent/literature/video_notes/local.py hydrolitagent/literature/video_notes/online.py hydrolitagent/literature/video_notes/
+RUN chmod -R a+rX /app
+USER 11002:11002
+CMD ["python", "-m", "hydrolitagent.library_service.server"]

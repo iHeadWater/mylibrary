@@ -876,6 +876,7 @@ def download_paper(
     skip_existing: bool = False,
     cnki: bool = False,
     openreview: str | None = None,
+    refresh_pdf: bool = False,
 ) -> int:
     """Download a paper by DOI, arXiv id or OpenReview; return a process exit code.
 
@@ -898,7 +899,8 @@ def download_paper(
 
         return ingest_openreview(
             openreview, out_dir=out, sync=sync, resolve_only=resolve_only,
-            replace=replace, skip_existing=skip_existing, log=log,
+            replace=replace, skip_existing=skip_existing,
+            refresh_pdf=refresh_pdf, log=log,
         )
 
     if title and not doi and not arxiv:

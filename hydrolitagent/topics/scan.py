@@ -145,6 +145,11 @@ def _keys_for(stem: str, frontmatter: dict) -> tuple[str, ...]:
         keys.append(source_id)
         bare = source_id.split(":", 1)[1] if ":" in source_id else source_id
         keys.append(bare)
+        # A YouTube title can mention a completely different Bilibili video.
+        if bare.startswith("youtube-"):
+            if not BV_PATTERN.fullmatch(stem):
+                keys.append(stem)
+            return _unique(keys)
         match = BV_PATTERN.search(bare)
         if match:
             keys.append(match.group())
@@ -192,6 +197,14 @@ def scan_videos(root: Path) -> tuple[VideoNote, ...]:
             )
         )
     return tuple(videos)
+
+
+def video_paths(root: Path, key: str) -> list[Path]:
+    """Resolve a stable video identifier across PC and gateway imports."""
+    return [
+        video.path for video in scan_videos(root)
+        if key in video.keys and (not key.startswith("youtube-") or "video:" + key in video.keys)
+    ]
 
 
 def scan_video_drafts(root: Path) -> tuple[VideoDraft, ...]:

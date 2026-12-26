@@ -26,7 +26,7 @@ hydrolitagent/
 └── scholars/                # 按人/机构统计论文产出、位次与研究方向
 
 hydrolitagent/cards/         # 文献卡与主题卡（⑤ 沉淀成资产；默认 PDF→Markdown，跨平台）
-├── cli.py                   # 七条核心命令的注册与分发（含 run 的两阶段与 doctor）
+├── cli.py                   # 14 个子命令的注册与分发（含 run 的两阶段与 doctor）
 ├── paper_input.py           # 单篇 Zotero 论文输入（个人/群组库）
 ├── card_draft.py            # 单篇主体卡草稿生成
 ├── card_validation.py       # 主体卡确定性代码校验门禁
@@ -213,10 +213,8 @@ Skills 是面向 Agent 的封装层，每个 Skill 包含：
 | `skills/` | 工具链、文献卡与主题卡、水利科研及科研品味训练的 Agent 工作流 |
 | `docs/` | 文档站源码（mkdocs） |
 | `scripts/`、`configs/`、`docker/` | 入口脚本、提示词与路径配置、MCP Server 镜像 |
-| `tests/` | pytest 测试（原平台测试已并入这一套） |
+| `tests/` | pytest 测试 |
 | `证据卡/`、`主题/`、`运行记录/`、`文献链接/` | 科研产物（**路径可配**，默认在此，不入 Git） |
-| `_legacy/` | 专利/项目 Excel 统计（论文部分已迁至 `hydrolitagent/scholars/`） |
-| `equation_from_data/`、`google_floodhub/` | 论文复现 |
 
 ## 知识图谱
 

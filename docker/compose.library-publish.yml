@@ -1,0 +1,62 @@
+# Explicit write opt-in. Only the broker can touch the journal and writable vault.
+services:
+  mylibrary:
+    environment:
+      MYLIBRARY_PUBLISH: "1"
+    depends_on:
+      publisher: {condition: service_healthy}
+    volumes: ["publish_socket:/ipc:ro"]
+  publisher:
+    image: mylibrary-read:1
+    pull_policy: never
+    user: "${LIBRARY_UID:?}:${LIBRARY_GID:?}"
+    command: ["python","-m","hydrolitagent.library_service.broker"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=192m,noexec,nosuid,nodev"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 64
+    cpus: 1
+    networks: [journal]
+    environment:
+      MYLIBRARY_VIDEO_ROOT: /publish/state
+    volumes:
+      - publish_socket:/ipc
+      - type: bind
+        source: ${LIBRARY_HOME:?}/journal/state
+        target: /publish/state
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LIBRARY_HOME:?}/journal/binding.json
+        target: /publish/binding.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LIBRARY_HOME:?}/sample
+        target: /vault
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.socket(socket.AF_UNIX).connect('/ipc/publish.sock')"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+
+networks:
+  journal: {internal: true}
+
+volumes:
+  publish_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=${LIBRARY_UID:?},gid=${LIBRARY_GID:?},mode=0700"

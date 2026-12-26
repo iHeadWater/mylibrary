@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from . import subs as subs_mod
+from ._youtube import child_env
 
 MODEL_NAME = "small"
 SAMPLE_RATE = 16000
@@ -67,6 +68,7 @@ def decode_audio(video: Path, *, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
         ],
         check=True,
         capture_output=True,
+        env=child_env(),
     ).stdout
     return np.frombuffer(raw, dtype=np.float32)
 

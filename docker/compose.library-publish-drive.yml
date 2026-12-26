@@ -1,0 +1,11 @@
+services:
+  publisher:
+    networks: [outbound]
+    environment:
+      RCLONE_CONFIG: /drive/publish.conf
+    volumes:
+      - type: bind
+        source: ${LIBRARY_HOME:?}/publish.conf
+        target: /drive/publish.conf
+        read_only: true
+        bind: {create_host_path: false}

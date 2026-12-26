@@ -1,0 +1,83 @@
+name: mylibrary-video
+
+x-video: &video
+  image: mylibrary-video
+  pull_policy: never
+  user: "11003:11003"
+  read_only: true
+  init: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  logging:
+    driver: json-file
+    options: {max-size: "2m", max-file: "2"}
+
+services:
+  api:
+    <<: *video
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.video
+    command: ["python", "-m", "hydrolitagent.video_service", "serve", "--host", "0.0.0.0", "--port", "8767", "--external-worker"]
+    ports: ["127.0.0.1:8767:8767"]
+    environment:
+      MYLIBRARY_VIDEO_STATE: /state
+      MYLIBRARY_VIDEO_CLIENTS_FILE: /run/secrets/video-clients.json
+    volumes:
+      - state:/state
+      - type: bind
+        source: ${MYLIBRARY_VIDEO_CLIENTS_FILE:?provide a private clients file readable by UID 11003}
+        target: /run/secrets/video-clients.json
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs: ["/tmp:size=96m,noexec,nosuid,nodev"]
+    mem_limit: 512m
+    cpus: 1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import sys, urllib.request;
+          sys.exit(urllib.request.urlopen('http://127.0.0.1:8767/healthz', timeout=3).status != 200)
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  worker:
+    <<: *video
+    command: ["python", "-m", "hydrolitagent.video_service.worker"]
+    environment:
+      MYLIBRARY_VIDEO_STATE: /state
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # A proxy may be used with or without the optional cookie overlay.
+      MYLIBRARY_YOUTUBE_PROXY: ${MYLIBRARY_YOUTUBE_PROXY:-}
+    volumes: [state:/state]
+    tmpfs: ["/tmp:size=512m,noexec,nosuid,nodev"]
+    mem_limit: 4g
+    cpus: 2
+    # Check the consumer under Docker init and state access even during a long job.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, pathlib, sys;
+          alive = any(p.read_bytes().split(b'\0')[1:3] == [b'-m', b'hydrolitagent.video_service.worker']
+          for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'));
+          sys.exit(not (alive and os.access(os.environ['MYLIBRARY_VIDEO_STATE'], os.R_OK | os.W_OK | os.X_OK)))
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  state:
