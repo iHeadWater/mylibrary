@@ -528,25 +528,24 @@ uv run python scripts/download_paper.py --add-from-pdf report.pdf \
 若同名条目是别的东西（例如项目页存下来的 `blogPost`），默认去重会命中它而不会建论文条目；
 这时加 `--pdf-allow-duplicate` 新建正确类型的条目。
 
-### OpenReview 会议论文（NeurIPS / ICML / ICLR 等）
+### OpenReview 会议论文（NeurIPS / ICML / ICLR 等） {#openreview}
 
 有 OpenReview 的已录用会议论文可直接从官方 note 取题名、作者、摘要、venue 和 PDF，
 按 profile 入库；不要让 arXiv 预印本路径把它落成 `preprint`：
 
 ```bash
-# 新论文：官方 PDF + 会议元数据一步入库
-uv run python scripts/download_paper.py \
-    --openreview https://openreview.net/forum?id=GtXyIhzAqI --sync
+# 下载官方 PDF 并同步 Zotero
+uv run python scripts/download_paper.py --openreview GtXyIhzAqI --sync
 
-# 已有 Zotero 条目（例如先按 arXiv 入库的预印本）→ 回填/升级会议信息
-uv run python scripts/download_paper.py \
-    --sync-conference NeurIPS2026_Zotero映射_62篇_20261217.csv --dry-run
-uv run python scripts/download_paper.py \
-    --sync-conference NeurIPS2026_Zotero映射_62篇_20261217.csv --json
+# 已有条目只读核验、预演回填
+uv run python scripts/download_paper.py --verify-conference manifest.csv --check-pdf --json
+uv run python scripts/download_paper.py --sync-conference manifest.csv --dry-run --json
 ```
 
+清单样例、报告解读和正式执行顺序见[会议论文核验与回填](paper-pipeline.md#conference)。
+
 - manifest 是 CSV，必需列 `zotero_key`，以及 `openreview_url` / `official_url` 至少一个；
-  也兼容 `Zotero Key` / `OpenReview Forum` 表头。`--sync-conference` 只改父条目的会议元数据，
+  也兼容 `Zotero Key` / `OpenReview Forum` 表头。`--sync-conference` 默认只改父条目的会议元数据，
   不删附件、不改 notes，重复运行幂等（已最新时输出 `unchanged`）；`--dry-run` 只报告差异。
   可选列 `title`、`authors_count`、`official_url`、`presentation`：有官方页链接时只从该页
   定位 OpenReview forum，题录仍取自官方 note；题名或完整作者数不匹配就拒绝写入。
@@ -695,14 +694,13 @@ uv run python -m hydrolitagent.literature.download_pdf verify <pdf>
 不会。默认行为是“补挂”：条目已存在就往上面补附件；内容完全一样就跳过。要强制替换用
 `--replace`，要整篇跳过用 `--skip-existing`。
 
-**我只想下载，不想碰 Zotero。**
+**只想下载 PDF，怎样避免写入 Zotero？**
 
-去掉 `--sync`。不加就不写任何 Zotero 数据。
+对 DOI、arXiv、标题、OpenReview 或批量下载，去掉 `--sync`。只需查题录时，DOI、标题或 OpenReview 可用 `--resolve-only`。
 
-**它会偷偷改我的 Zotero 吗？**
+**哪些命令会直接写库？**
 
-不会。不加 `--sync` 全程只读；加了 `--sync` 只会做两件事之一：新建一条记录，或者给已有
-记录挂一个附件。
+`--attach`、`--add-from-pdf`、`--sync-conference` 以及 `--missing-pdf --fix` 无需 `--sync` 就可写库。`--dry-run` 仅适用于 `--add-from-pdf` 和 `--sync-conference`。已有会议论文可用 `--verify-conference` 只读核验。
 
 **下载失败，日志里有“拒绝不安全地址”？**
 

@@ -24,7 +24,7 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
     ---
 
-    用 DOI、arXiv、标题或本地 PDF 建 Zotero 条目，下载并挂载 PDF。
+    按 DOI、标题或链接入库，挂载 PDF，核对 OpenReview 会议论文。
 
     [:octicons-arrow-right-24: 论文入库](user-guide/paper-pipeline.md)
 
@@ -48,9 +48,9 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
     ---
 
-    从同一批文献产出周度综述、公众号文章与配图。
+    写周度综述，做公众号配图，或把讲解音频做成 B 站视频。
 
-    [:octicons-arrow-right-24: 文献深度处理](user-guide/literature.md)
+    [:octicons-arrow-right-24: 周报](user-guide/literature.md) · [公众号](user-guide/features.md#wechat) · [B 站投稿](user-guide/features.md#bilibili)
 
 -   :material-movie-open-outline: **做论文动画课**
 
@@ -64,27 +64,36 @@ mylibrary 是面向水文与水资源研究的本地知识工作台。它从 Zot
 
     ---
 
-    转写、校对、切章、正文与抽帧配图，确认后进入 vault。
+    下载 YouTube 或 B 站单集，也能从本地视频生成带图笔记，核对后再导入。
 
     [:octicons-arrow-right-24: 视频笔记](user-guide/video-notes.md)
 
 </div>
 
-## 更多能力
+## 继续做研究
 
-[Zotero MCP Server](user-guide/mcp-tools.md) ·
+[科研品味训练](user-guide/research-taste.md) ·
+[科研证据卡与人工主题综合](user-guide/features.md#research-workflow) ·
 [主题素材库](user-guide/topics.md) ·
-[共享主题查询与 MCP 接入](user-guide/library-service.md) ·
-[本地网页采集](user-guide/mobile-capture.md) ·
+[网页笔记](user-guide/mobile-capture.md) ·
 [学者与机构统计](user-guide/scholars/index.md) ·
-[科研证据卡与主题综合](user-guide/features.md#research-workflow) ·
-[运行维护](user-guide/cards/runtime-maintenance.md) ·
 [知识图谱](user-guide/features.md#graph)
+
+## 让助手连接资料
+
+| 想做的事 | 从这里开始 |
+|---|---|
+| 在 Zotero 里找论文、批注和全文 | [Zotero MCP](user-guide/mcp-tools.md) |
+| 让客户端提交视频任务，取回文稿和图片 | [独立视频服务](user-guide/video-service.md) |
+| 在同一台 Windows 电脑上查主题 | [Windows 本机只读服务](user-guide/library-service.md#windows) |
+| 多个客户端共用一个库，按需申请写入或计算 | [共享主题查询](user-guide/library-service.md#docker) · [客户端权限](user-guide/library-mcp.md) · [审批、归档与迁移](user-guide/library-archive.md) |
+
+共享服务默认只读。涉及切换旧部署或手机接入，先看[未发布候选变更](releases/unreleased.md)。
 
 ## 参考
 
-- [完整功能手册](user-guide/features.md) — 16 个功能的步骤、产出与示例
-- [MCP Server 工具](user-guide/mcp-tools.md) — 12 个工具的用途、参数与返回
+- [完整功能手册](user-guide/features.md) — 逐项查看助手请求、步骤、产物与截图
+- [运行自查](user-guide/features.md#runtime-checks) — 检查产物根、转换器和模型配置
 - [模块架构](development/architecture.md) — 代码结构、数据流与边界
 - [贡献指南](development/contributing.md) — 运行测试与添加新工具
 - [版本说明](releases/index.md) — 版本记录与发布状态

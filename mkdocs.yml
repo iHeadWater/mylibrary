@@ -69,19 +69,12 @@ nav:
   - 用户指南:
       - 使用指南: user-guide/index.md
       - 功能手册: user-guide/features.md
-      - MCP Server 工具: user-guide/mcp-tools.md
-      - 论文入库流水线: user-guide/paper-pipeline.md
-      - 论文 PDF 下载: user-guide/download-pdf.md
-      - Zotero 入库（linked_file）: user-guide/zotero-sync.md
-      - 论文动画课: user-guide/paper-video.md
-      - 视频笔记: user-guide/video-notes.md
-      - 主题素材索引: user-guide/topics.md
-      - 通用 MCP 接入与权限: user-guide/library-mcp.md
-      - 共享主题查询: user-guide/library-service.md
-      - 共享归档、Worker 与迁移: user-guide/library-archive.md
-      - 本地网页采集: user-guide/mobile-capture.md
-      - 文献深度处理: user-guide/literature.md
-      - Zotero 配置参考: user-guide/config.md
+      - 论文与 Zotero:
+          - 论文入库流水线: user-guide/paper-pipeline.md
+          - 论文 PDF 下载: user-guide/download-pdf.md
+          - Zotero 入库（linked_file）: user-guide/zotero-sync.md
+          - Zotero MCP 工具: user-guide/mcp-tools.md
+          - Zotero 配置参考: user-guide/config.md
       - 文献卡与主题卡:
           - 概述: user-guide/cards/index.md
           - 单篇论文输入: user-guide/cards/paper-input.md
@@ -98,6 +91,19 @@ nav:
           - 统一主题池: user-guide/cards/unified-theme-pool.md
           - 在 Obsidian 里读产物: user-guide/cards/reading-in-obsidian.md
           - 运行维护: user-guide/cards/runtime-maintenance.md
+      - 内容与视频:
+          - 文献深度处理: user-guide/literature.md
+          - 论文动画课: user-guide/paper-video.md
+          - 视频下载与笔记: user-guide/video-notes.md
+          - 独立视频服务与 MCP: user-guide/video-service.md
+      - 主题素材与研究练习:
+          - 主题与素材: user-guide/topics.md
+          - 网页采集与笔记: user-guide/mobile-capture.md
+          - 科研品味训练: user-guide/research-taste.md
+      - 多客户端共享资料:
+          - Windows 本机与共享主题查询: user-guide/library-service.md
+          - 通用 MCP 接入与权限: user-guide/library-mcp.md
+          - 审批归档、Worker 与迁移: user-guide/library-archive.md
       - 学者与机构论文统计:
           - 概述: user-guide/scholars/index.md
           - 名单格式: user-guide/scholars/roster.md

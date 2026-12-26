@@ -1,8 +1,19 @@
 # 未发布候选变更
 
-**状态**：未打 tag、未发布、未上线。本页只记录当前实现的破坏性变更与迁移须知；实际发布以 GitHub Release 与 `hatch-vcs` 标签为准。
+本页记录当前源码中的候选变更。尚未正式发布，真实宿主与手机网关的接入仍待联调。正式版本以 GitHub Release 和 Git 标签为准。
 
-这次切换把共享服务收敛为**通用 MCP 接入**：一个实例绑定一个库，多个客户端按权限读取，写入与计算由独立发布服务和 Worker 显式启用，批准只来自主人本地终端或可信网关的独立确认事件。
+## 使用入口
+
+| 能力 | 先试哪一步 |
+|---|---|
+| [会议论文核验](../user-guide/paper-pipeline.md#conference) | `--verify-conference` 只读检查题录，`--check-pdf` 可比较官方 PDF 与已有附件。回填前先预演 |
+| [科研品味训练](../user-guide/research-taste.md) | `uv run hydrolitagent taste start` 直接打开内置正式课。备课候选查询跟随主题库选择 |
+| [视频下载与图文笔记](../user-guide/video-notes.md) | 本机可分别提取字幕、下载媒体、生成笔记及预演导入 |
+| [独立视频服务](../user-guide/video-service.md) | 通过 stdio MCP 或带认证的 HTTP 提交单集链接，取回草稿与配图。完整计算单独批准，服务不写库 |
+| [Windows 本机查询](../user-guide/library-service.md#windows) | 同一用户下共享四个主题只读工具 |
+| [共享库 MCP](../user-guide/library-mcp.md) | 一个实例绑定一个库，客户端分别授权。默认只读，发布与 Worker 需另行开启 |
+
+下面的切换说明适用于共享库服务。已有旧部署先阅读[迁移前检查](../user-guide/library-archive.md#migration)。
 
 ## 破坏性变更
 

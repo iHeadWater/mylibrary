@@ -67,9 +67,9 @@ class TestZoteroSearch:
         ...
 ```
 
-## 添加新 MCP 工具
+## 添加 Zotero MCP 工具
 
-向 `server.py` 添加新工具的标准步骤：
+以下示例针对 `hydrolitagent/zotero/server.py`。修改独立视频服务或共享库时，先核对[各服务的职责](architecture.md#services)，再更新相应的工具定义、客户端契约和测试。
 
 ### 1. 编写工具函数
 

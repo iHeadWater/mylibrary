@@ -16,7 +16,7 @@ uv run python -c "from importlib.metadata import version; print(version('hydroli
 
 | 版本 | 日期 | 主要变化 | 详情 |
 |---|---|---|---|
-| **未发布候选** | 未发布 | 通用 MCP 接入、四权限与可信网关、独立批准、流式附件、Worker 接入；旧手机直连/旧上传入口与 `--hermes` 退役；配置迁移与回退 | [本站说明](unreleased.md) |
+| **未发布候选** | 未发布 | 会议论文核验、科研品味训练、独立视频服务、Windows 主题查询、共享库 MCP、审批归档与离线迁移 | [本站说明](unreleased.md) |
 | **v0.1.7** | 2026-12-18 | OpenReview 会议论文、扫描件 OCR、主题新建与位置查询、轻量快读卡、云端 ASR、下载与主题流水线改进 | [本站说明](v0.1.7.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.7) |
 | v0.1.6 | 2026-12-03 | 主题素材索引、产物可写性自查 `paths --check`、视频笔记文档、index/README 对齐与效果展示补全 | [本站说明](v0.1.6.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.6) |
 | v0.1.5 | 2026-12-01 | 主题池审计与孤儿归档、论文动画课、补 PDF 流程固化、制卡图注与中文双栏重建 | [本站说明](v0.1.5.md) · [Release](https://github.com/iHeadWater/mylibrary/releases/tag/v0.1.5) |
@@ -31,6 +31,6 @@ uv run python -c "from importlib.metadata import version; print(version('hydroli
 
 ## 未发布
 
-当前 `main` 之后有未发布候选（**未打 tag、未发布、未上线**）：破坏性变更、迁移与回退说明见[未发布候选变更](unreleased.md)。发布前不要把它当作已上线版本。
+当前源码的新增能力、旧入口退役和迁移步骤见[未发布候选变更](unreleased.md)。实际发版以 GitHub Release 为准。
 
 发版流程见[贡献指南](../development/contributing.md)。

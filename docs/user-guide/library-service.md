@@ -1,10 +1,8 @@
-# 共享主题查询与通用 MCP 接入
+# Windows 本机与共享主题查询
 
-MyLibrary 用一个共享服务向不同客户端提供同一份知识库：**默认只读**，写入和计算必须显式开启并经过独立批准。一个实例只绑定一个库别名、一个库标记和一个串行发布服务。服务不读取机器人名称、聊天平台配置或宿主私有目录。
+要在自己的 Windows 电脑上从不同助手查看同一份主题，先走[本机只读](#windows)。需要让每个客户端有独立凭据和权限时，按[容器部署](#docker)配置共享服务。一个共享实例绑定一个库，客户端通过库别名访问，不传本机路径。
 
-> **状态**：本文描述当前实现的部署与接入口径；相关入口**尚未正式发布或上线**，真实宿主与受信网关接入尚未完成。首次启用请先只读验证，再显式开启发布/Worker。旧手机直连入口和旧上传路径在切换时关闭；手机工作流需等待 MyOpenClaw 等宿主项目单独接入受信网关。迁移与回退步骤见[共享归档、Worker 与迁移切换](library-archive.md)。
-
-通用客户端的工具、权限、请求头和返回格式见[通用 MCP 接入](library-mcp.md)；仓库内的接入契约、示例与技能见 `integrations/mcp/`。
+> 共享服务处于[未发布候选](../releases/unreleased.md)阶段。旧部署先看[迁移与回退](library-archive.md#migration)。真实手机端与可信网关仍待宿主接入。
 
 ## 本机与容器形态
 
@@ -17,7 +15,7 @@ MyLibrary 用一个共享服务向不同客户端提供同一份知识库：**�
 
 只读查询不需要模型密钥、视频工具或 Docker socket。写入或处理视频见[共享归档与隔离任务](library-archive.md)。
 
-## Windows 本机共享只读服务
+## Windows 本机共享只读服务 {#windows}
 
 同一 Windows 用户的多个客户端/终端可以共用一个后台进程。只需在源码根目录运行以下 PowerShell 命令，无需 Docker、管理员权限或单独安装 OpenSSL。
 
@@ -40,7 +38,21 @@ uv run python -m scripts.library_windows config
 
 命令输出包含绝对路径的 MCP 客户端 JSON；将其中的 `mylibrary` 项合并到客户端的 `mcpServers`，保留其他服务，然后刷新工具列表。只向受信的本机客户端提供转接命令，不要把转接路径或凭据发到聊天或仓库。
 
-新客户端调用 `list_topics` 时传 `{"vault":"local"}`；其余三个只读工具参数见下表。Windows 本机入口仍只开放主题列表、详情、路线和搜索，不提供笔记读取、归档、Worker 或 Zotero 服务。
+**可选，直接注册到 Codex。** 如果你选择用命令行注册，在仓库根目录的 PowerShell 中先检查已有配置。
+
+```powershell
+codex mcp get mylibrary
+```
+
+已有同名项时核对路径即可，不要重复添加。仅当确认还没有该项时，才执行：
+
+```powershell
+codex mcp add mylibrary -- (Resolve-Path .venv\Scripts\python.exe).Path (Resolve-Path scripts\library_windows.py).Path stdio
+```
+
+再用 `codex mcp get mylibrary` 核对命令与路径，刷新工具列表。
+
+新客户端调用 `list_topics` 时传 `{"vault":"local"}`。其余三个只读工具见[工具与分页](#read-tools)，使用示例时也要把 `sample` 改成 `local`。Windows 本机入口仍只开放主题列表、详情、路线和搜索，不提供笔记读取、归档、Worker 或 Zotero 服务。
 
 ### 管理后台进程
 
@@ -56,7 +68,7 @@ uv run python -m scripts.library_windows config
 
 若报 `VAULT_MISMATCH`，先检查主题配置、盘符及同步状态。服务记录库路径和目录标识，遇到库被替换时会拒绝访问。确认要重新绑定时，先停止服务，将私有配置目录改名备份，核对目标库后再执行 `up`。若端口被 Docker 版或其他程序占用，先选择要保留的实例；两个版本共用端口，各自管理配置和进程。
 
-## 在受支持的 Linux/Docker 宿主机部署只读服务
+## 在 Docker 宿主机部署只读服务 {#docker}
 
 需要 Python 3.12、OpenSSL、Docker 和 Compose v2.24 或更新版本。使用本机 Docker 引擎和默认构建器。宿主启动器依赖仓库的 `scripts/`，仅安装 Python wheel 无法启动服务。
 
@@ -75,7 +87,7 @@ python3 -m scripts.library_service stop
 
 - 首次初始化在私有宿主目录（默认 `~/.local/share/mylibrary-read/`）生成独立 TLS 证书、客户端导出和样例库；已有目录会拒绝覆盖。
 - `up` 默认只读且不发布端口。需要本机桌面客户端访问时加 `--pc`，只把 `127.0.0.1:8766` 映射到回环；其他主机用受信隧道转发到本机同一端口。重建时继续传该参数。
-- 仅桌面客户端使用 `clients/desktop/client.json` 中的 `ca_pem` 作信任证书和 `token` 作 Bearer 凭据；通过受保护的凭据配置提供，不能粘贴到聊天或提交仓库。客户端不能单独信任证书时，不要跳过 TLS 校验。
+- 每个客户端使用自己的 `clients/<id>/client.json`，以 `ca_pem` 作信任证书、`token` 作 Bearer 凭据；通过受保护的凭据配置提供，不能粘贴到聊天或提交仓库。客户端不能单独信任证书时，不要跳过 TLS 校验。
 - `GET /healthz` 只返回 `{"ok":true,"api_version":1}`。`up`/`check` 的只读探测不依赖固定 `desktop`：优先选择启用且含 `topics.read` 的本地 `desktop`，否则按客户端 ID 排序选择首个启用且含 `topics.read` 的 `local`；从不使用网关身份探测；宿主按封闭校验后的 ID 显式设置内部 `LIBRARY_PROBE_ID`，不继承外部任意值。
 - 若没有任何可用本地只读客户端，`check` 改走受信 TLS 健康端点，成功只返回 `{"ok":true,"api_version":1,"check":"health_only"}`；这只是健康结果，不代表库查询成功，不会返回或伪报 `total`/权限/页摘要。已有可用授权客户端但查询失败时必须报错，不得降级为 `health_only`。`smoke` 仍使用全部模拟客户端做真实查询。
 - 新目录布局：`server/settings.json`（`schema_version=2` + 库绑定）、`server/clients.json`（客户端摘要注册表）、`server/{server.crt,server.key}`、`clients/<id>/client.json`，以及需要发布时的 `journal/`。服务端不保存明文令牌；`server/clients.json` 可按请求重载。
@@ -102,7 +114,7 @@ SUBJECT_ID="$MYLIBRARY_GATEWAY_SUBJECT_ID"
 python3 -m scripts.library_service client add --id gateway-example --type gateway --subject-id "$SUBJECT_ID"
 ```
 
-规则与边界：
+`client permissions --set` 设置该客户端的完整权限集合。保留已有权限时也要在列表中写出，执行后用 `client list` 核对。具体工具、请求头与返回格式见[通用 MCP 接入与权限](library-mcp.md)。
 
 - 四个权限为 `topics.read`、`notes.read`、`archive.write`、`worker.execute`。**归档权限与读取权限是不同授权**：`archive.write` 不包含读取主题/笔记权限，需要读取时另行授予 `topics.read` 或 `notes.read`；`worker.execute` 也不授予归档权限。
 - 客户端 ID 只能小写字母数字开头，其余为小写字母数字、下划线或短横线，最多 64 位；重复 ID、重复凭据摘要、未知字段或未知权限拒绝配置。
@@ -119,9 +131,9 @@ python3 -m scripts.library_service client add --id gateway-example --type gatewa
 - 重新启用：`python3 -m scripts.library_service client enable --id desktop`。沿用原客户端 ID，但不恢复已轮换的旧令牌；客户端需使用最新导出配置。
 - 轮换、禁用/启用均立即生效，客户端 ID 不变；可随时用 `client list` 复核当前状态。
 
-### 只读工具与分页
+### 只读工具与分页 {#read-tools}
 
-每个 MCP 请求都带工具定义指定的 `vault` 别名（Windows 为 `local`）。示例：
+每次调用都传对应的 `vault` 别名。下面用容器样例库 `sample` 演示。Windows 本机改为 `local`，且仅有前四个主题工具。笔记读取需要额外的 `notes.read`。
 
 | 工具 | 参数示例 | 返回要点 | 权限 |
 | --- | --- | --- | --- |
@@ -139,6 +151,10 @@ python3 -m scripts.library_service client add --id gateway-example --type gatewa
 - 结果带 `ok`、`vault`、`api_version`、`result_sha256`（仅页级摘要）和业务字段；失败返回稳定错误码，见[通用 MCP 接入](library-mcp.md)。
 - `UNAUTHORIZED` / `FORBIDDEN` / `VAULT_MISMATCH` / `VAULT_UNAVAILABLE` 等表示未获得结果，不能解释成零个主题。`TOPIC_INDEX_MISSING` 表示主题自身缺 `index.md`；缺少派生清单不影响主题发现。
 - 请求上限：元数据 MCP 32 KiB，普通发布 MCP 128 KiB，`web_note` 业务参数 1 MiB 加有界封装；单页结果约 1 MiB；最多 100 个主题。非法路径、主机路径、身份或权限字段一律拒绝。
+
+下图在隔离测试库 `demo` 查询，返回 `rain`、`river` 和两者的相对路径。使用自己的客户端时，请按实际配置传入 `vault`。
+
+![隔离样例库的主题只读查询](../assets/screenshots/features/19-library-read-terminal.png){width=820}
 
 ## 按需绑定 Drive
 
@@ -163,6 +179,6 @@ python3 -m scripts.library_service client add --id gateway-example --type gatewa
 
 - 切换时关闭旧手机 JSON 接口和旧上传路径；旧 `upgrade-client` 命令移除。
 - 配置和客户端注册迁移到 `schema_version=2`，保留原桌面客户端令牌和 TLS；旧手机凭据作废，旧回执与旧批准只归档不重放。
-- 完整迁移前置、dry-run、备份、切换后初始只读和回退限制见[共享归档、Worker 与迁移切换](library-archive.md)。
+- 详细步骤见[迁移与回退](library-archive.md#migration)。切换后先验证只读查询，再按需[启用发布](library-archive.md#publish)。
 
 设计依据见 [ADR 0010：多客户端共用一个知识库](../adr/0010-library-mcp-clients.md)。

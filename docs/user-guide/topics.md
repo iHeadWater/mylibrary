@@ -6,14 +6,18 @@
 `materials/`（本主题自有的文件），其余素材（视频、链接、已有 vault 笔记）只登记引用。
 `topics build` 把所有来源汇总成一张素材索引页。
 
-## 先选择主题库
+## 先选择主题库 {#vault}
+
+先运行 `uv run hydrolitagent topics config show --json`。核对 `vault`、`confirmed` 和 `available`。已确认且可用时直接继续。已确认的目录失效时，先恢复挂载或库标记，程序不会改用其他目录。
+
+首次需要保存长期选择时，指定已有的库根目录。只读查询和预演可以跳过选择。
 
 ```bash
+uv run hydrolitagent topics config set-vault "/path/to/Obsidian" --json
 uv run hydrolitagent topics config show --json
-uv run hydrolitagent topics config set-vault "/path/to/Obsidian"
-# 首次明确选择本地 outputs 可改用 topics config set-vault --local-outputs
-# 清除本机选择用 topics config unset-vault，主题文件仍保留
 ```
+
+明确选用仓库本地输出目录时，把第一条命令换成 `uv run hydrolitagent topics config set-vault --local-outputs --json`。核对第二条命令返回的实际目录，尤其留意环境变量是否覆盖了选择。`topics config unset-vault` 只清除本机偏好。
 
 选择库根，程序在下面追加 `topics/`。优先级从高到低如下。
 
@@ -25,74 +29,40 @@ uv run hydrolitagent topics config set-vault "/path/to/Obsidian"
 
 首次实际写入会在交互终端询问一次。可按编号选择本地 outputs 或从本机 Obsidian 注册表发现的库，也可输入已有目录。直接回车取消。已配置时显示位置，不重复问。list、show 和预演不保存。配置生效后，若断开挂载、库标记缺失或目录不可写，请先恢复目录或明确重新设置。可用性检查依据本机文件系统，无法证明云端已同步。
 
-脚本和 Agent 使用 `--json`。config show 输出 vault、source、confirmed、available、issue 及未确认时的候选路径，其他命令在 vault_status 中返回状态。无交互终端、--quiet 或 JSON 模式的未确认写入会退出 2，错误码为 `VAULT_SELECTION_REQUIRED`。由调用方询问、保存后重试。既有脚本若沿用仓库兜底，请先明确选择，或每次传 `--vault` 指向现有目录。
+脚本和助手使用 `--json`。`config show` 返回当前目录、来源、可用性和候选路径。无交互终端、`--quiet` 或 JSON 模式下，未确认的写入会以退出码 2 返回 `VAULT_SELECTION_REQUIRED`。先由用户选定目录，保存并核对实际位置后再重试。请勿把未确认的默认位置自动传给 `--vault`。
 
-设置只影响 topics 系列命令，不迁移文件，也不改动论文、视频和图谱的产物根。跨库迁移先核查重名，复制主题源目录并核对内容，保留原件。在新库运行 `topics build --topic <slug>` 并验证 list 和 show。外部登记位置或引用需单独核对，避免覆盖目标库的注册表和生成目录。
+本地网页采集、[Windows 本机主题查询](library-service.md#windows)和[备课候选查询](research-taste.md#sources)也会用这份主题库配置。更改选择不会搬动文件，也不改变论文、视频和图谱的产物根。跨库迁移先核查重名，复制主题源目录并核对内容，保留原件。在新库运行 `topics build --topic <slug>` 并验证 list 和 show。外部登记位置或引用需单独核对，避免覆盖目标库的注册表和生成目录。
 
 ## 快速开始
 
+先用 `uv run hydrolitagent topics list --json` 查重。下面以新建 `flood-learn` 为例。已存在就跳过 `new`，从 `show` 确认位置。
+
 ```bash
-# 1. 新建主题（默认 topics/<slug>/）
 uv run hydrolitagent topics new flood-learn --title "山洪学习路线"
-
-# 放到 vault 里其他目录（会登记到 topics/_registry.toml）
-uv run hydrolitagent topics new flood-learn --title "山洪学习路线" --path "学习/山洪"
-
-# 2. 加素材
-uv run hydrolitagent topics add flood-learn ./讲义.pdf            # 复制进 materials/
-uv run hydrolitagent topics add flood-learn ./周1.pdf --sub week1 # 放进 materials/week1/
+uv run hydrolitagent topics show flood-learn --json
 uv run hydrolitagent topics add flood-learn https://example.com/tutorial --title 教程
-uv run hydrolitagent topics add flood-learn BV1REx46NEc4          # 需先生成视频笔记
-uv run hydrolitagent topics add flood-learn sources/notes/清单.md --link
-
-# 3. 重建索引（new/add/remove 默认会重建当前主题）
-uv run hydrolitagent topics build --json
-
-# 4. 查主题位置（只读，不写盘；索引未生成也能用）
-uv run hydrolitagent topics list
-uv run hydrolitagent topics show flood-learn
 ```
 
-然后在 Obsidian 里打开主题文件夹：`index.md` 是学习路线，`materials/` 里是素材本体，
-`index.md` 里有链接跳到自动生成的素材索引。
+默认在 `topics/flood-learn/` 创建。要放到其他位置，在创建时给 `new` 加 `--path "学习/山洪"`，程序会登记相对路径。按手头的材料选择下面的命令。
 
-如果主题要放在另一个 Obsidian vault 里，除 `topics config` 外，给 `topics` 各命令传
-`--vault <vault 根>`。注册表、生成页、
-视频笔记扫描与只读查询都跟着这个 vault 走；视频笔记也要导入同一个 vault
-（`video_notes import ... --vault <vault 根>`）。
+```bash
+uv run hydrolitagent topics add flood-learn ./讲义.pdf
+uv run hydrolitagent topics add flood-learn ./周1.pdf --sub week1
+uv run hydrolitagent topics add flood-learn sources/notes/清单.md --link
+```
+
+在 `show` 返回的目录打开 `index.md`，写下学习目标和阅读顺序。`new`、`add`、`remove` 默认自动重建当前主题。手动编辑正文后，重建并检查生成页。
+
+```bash
+uv run hydrolitagent topics build --topic flood-learn --json
+uv run hydrolitagent topics show flood-learn --json
+```
+
+本次临时使用其他库时，给 `config show`、`list` 和后续每条命令都加同一个 `--vault "<库根>"`。视频笔记也要[导入同一个库](video-notes.md#import)。
 
 ## 科研品味训练
 
-在 mylibrary 助手里说「开始一轮 taste 训练」，就能用 AI for Science 论文练习提出可检验的问题或设计关键实验。
-仓库内置一节已核对公开全文的正式课和一节演示课。每轮先做一个判断，再看原文证据和小算例，最后做一道迁移题。
-新手可以要一个小提示。已经有自己的想法时，可以直接说「我有想法了，先别问我细节」以结束本轮。
-如果客户端没有自动加载授课指引，请让助手先打开仓库里的 `skills/research-taste/SKILL.md`。
-
-在仓库根目录也可以用命令查看各阶段的材料。
-
-```bash
-uv run hydrolitagent taste start                       # 正式课 case-002
-uv run hydrolitagent taste start --case case-001       # 已展示答案的演示课
-uv run hydrolitagent taste validate --case case-001    # 检查课包结构
-```
-
-Windows 上若命令入口报 `Failed to canonicalize script path`，可用同一个 CLI 的 Python 入口。
-
-```powershell
-uv run --no-sync python -c "from hydrolitagent.cli import main; main()" taste start
-```
-
-同样可将 `start` 换成 `step`、`validate` 或 `sources` 并带上相应参数。若 uv 报缓存目录写入失败，在 `uv run` 后加 `--no-cache`。
-
-`start` 返回当前材料和 `state`。继续时把 `state` 对象的 JSON 交给
-`uv run hydrolitagent taste step --state - --event <事件>` 的标准输入。
-首题可以用 `hint`、`answered` 或 `skip`，看完首题解释后用 `next` 进入迁移。
-训练需要自然语言反馈时，由助手依据用户的理由和本阶段证据来讲解。
-会话状态只在这一轮使用，回答文本留在对话。想复习时请助手生成复习单，下次对话时带回来。
-如果已经看过内置题，可以请助手换一道标明「教学假设」或「复习变式」的问题。换一篇论文开正式课需要先核对其公开全文并备课。
-
-备课时可用 `uv run hydrolitagent taste sources --vault <vault 根> --topic cs-conference-papers`
-只读查询主题登记的论文候选。候选还需核对公开全文中的原文位置、实验数据和适用边界，才可以做成正式课。
+用 `uv run hydrolitagent taste start` 打开正式课，想看演示则加 `--case case-001`。内置练习不访问主题库。备课时可用 `taste sources` 只读查询主题已登记的卡片引用，不读取卡片正文。步骤和复习方法见[科研品味训练](research-taste.md)。
 
 ## 素材怎么放
 
@@ -250,13 +220,19 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 ## 与视频笔记的关系
 
-视频先走 `video-notes` 生成并**人工确认后**导入 vault：
+先生成[视频笔记](video-notes.md)，查看 `note.md` 并预演导入。若主题库和文献产物根不同，两次 `video import` 都要加同一个 `--vault "<库根>"`。
 
 ```bash
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes run BV1REx46NEc4
-uv run --extra video-notes python -m hydrolitagent.literature.video_notes import BV1REx46NEc4 --into-vault
-uv run hydrolitagent topics add flood-learn BV1REx46NEc4
+uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
 ```
 
-导入后的笔记在 `sources/videos/`，`topics build` 才能索引到。详细说明见
-[视频笔记](video-notes.md)。
+确认目标与内容无误，再写入 `sources/videos/` 并登记到已存在的主题。
+
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --into-vault
+uv run hydrolitagent topics add flood-learn BV1REx46NEc4
+uv run hydrolitagent topics show flood-learn --json
+```
+
+若要从多台设备访问同一份主题库，见[共享主题查询](library-service.md)和[审批归档与迁移](library-archive.md)。

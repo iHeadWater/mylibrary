@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 
 def _load_cli():
     script = Path(__file__).resolve().parents[1] / "scripts" / "download_paper.py"
@@ -12,6 +14,61 @@ def _load_cli():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize(
+    "option, target",
+    [
+        ("--dry-run", ["--doi", "10.1234/test", "--sync"]),
+        ("--dry-run", ["--openreview", "TEST123", "--sync"]),
+        ("--dry-run", ["--batch", "papers.txt", "--sync"]),
+        ("--dry-run", ["--doi", "10.1234/test", "--attach", "draft.pdf"]),
+        ("--dry-run", ["--missing-pdf", "--fix"]),
+        ("--resolve-only", ["--arxiv", "2501.08086", "--sync"]),
+        ("--resolve-only", ["--batch", "papers.txt"]),
+        ("--resolve-only", ["--doi", "10.1234/test", "--attach", "draft.pdf"]),
+        ("--resolve-only", ["--sync-conference", "papers.csv"]),
+        ("--check-pdf", ["--sync-conference", "papers.csv"]),
+    ],
+)
+def test_invalid_preview_options_stop_before_dispatch(monkeypatch, capsys, option, target):
+    cli = _load_cli()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("preview request reached a write-capable command")
+
+    monkeypatch.setattr(cli, "download_paper", unexpected)
+    monkeypatch.setattr(cli, "_run_batch", unexpected)
+    monkeypatch.setattr("hydrolitagent.literature.zotero_sync.sync_pdf", unexpected)
+    monkeypatch.setattr("hydrolitagent.literature.conference_papers.sync_conference_manifest", unexpected)
+    monkeypatch.setattr("hydrolitagent.zotero.missing_pdfs.main", unexpected)
+    with pytest.raises(SystemExit) as err:
+        cli.main([*target, option])
+    assert err.value.code == 2
+    assert option in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("target", ["--doi", "--title", "--openreview"])
+def test_metadata_lookup_still_dispatches_without_pdf(monkeypatch, target):
+    cli = _load_cli()
+    seen = {}
+    monkeypatch.setattr(cli, "download_paper", lambda **kw: seen.update(kw) or 0)
+    assert cli.main([target, "example", "--resolve-only"]) == 0
+    assert seen["resolve_only"] is True
+
+
+def test_local_pdf_preview_keeps_dry_run(monkeypatch, tmp_path):
+    cli = _load_cli()
+    seen = {}
+
+    def preview(path, **kwargs):
+        seen.update(path=path, **kwargs)
+        return {"action": "dry-run"}
+
+    monkeypatch.setattr("hydrolitagent.literature.local_pdf.add_local_pdf", preview)
+    pdf = tmp_path / "report.pdf"
+    assert cli.main(["--add-from-pdf", str(pdf), "--dry-run", "--json"]) == 0
+    assert seen["path"] == pdf and seen["dry_run"] is True
 
 
 def test_attach_calls_sync_pdf_in_process(monkeypatch, tmp_path):

@@ -514,7 +514,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--cloud",
         choices=("auto", "on", "off"),
-        help="云端 ASR/视觉：auto=可用就用、失败回退（默认）；on=必须云端；off=只用本地",
+        help="DashScope 转写和视觉：auto=可用时优先（默认），on=必须可用，"
+             "off=本地转写。off 仍调用 DeepSeek 处理文本和图像",
     )
     run.add_argument(
         "--work-dir", help="产物目录，默认 <literature_root>/video-notes/<名字>"

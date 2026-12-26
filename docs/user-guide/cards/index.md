@@ -18,10 +18,15 @@ agent 走的是这条链路：
                    paper-input   evidence-generate  evidence-validate  themes-run
 ```
 
-也可以自己敲（命令一律**从仓库根**执行）：
+也可以在仓库根目录运行命令。先把 `ABCD1234` 换成自己的 Zotero 父条目键，并保存输入文件。
 
 ```bash
-uv run hydrolitagent cards paper-input --user-library --item-key ABCD1234 --json
+uv run python scripts/paper_input.py --user-library --item-key ABCD1234 --output paper-input.json
+```
+
+检查 `paper-input.json` 中的 `status`。只有 `READY` 才继续。下面列出常用命令，请按需选择。`direct` 会调用模型，草稿路径要替换为上一步的实际输出。
+
+```bash
 uv run hydrolitagent cards evidence-generate --paper-input paper-input.json --ai-provider direct --json
 uv run hydrolitagent cards evidence-validate --draft <草稿目录>/draft.json --paper-input paper-input.json --json
 uv run hydrolitagent cards themes-run --json

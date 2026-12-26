@@ -1,12 +1,12 @@
-# MCP Server 工具
+# Zotero MCP 工具
 
-本页说明 **Zotero MCP Server**。共享知识库服务（主题查询、网页/视频笔记、归档与 Worker）的通用 MCP 接入口径见[通用 MCP 接入与权限](library-mcp.md)。
+用 12 个只读工具检索文献、查看附件和批注、读取索引全文。需要下载并写入条目时，参见[论文入库流水线](paper-pipeline.md)。
 
-Zotero MCP Server 通过 streamable HTTP 传输在端口 8002 上暴露 12 个工具(不是 SSE)。消费者通过 `http://zotero-mcp:8002/mcp` 连接。
+如果你要查询主题和网页笔记，使用[共享库 MCP](library-mcp.md)。要让客户端提交视频任务，使用[独立视频服务](video-service.md)。各服务拥有不同的地址和工具。
 
 > ⚠️ **工具名与 dailyinfo 的 Zotero 插件 MCP 不同，勿混用**：本仓库取全文是 **`zotero_get_fulltext`**，dailyinfo 插件叫 **`zotero_get_item_fulltext`**——后者在本 server 不存在，反之亦然。批量脚本/提示词跨仓复用时先核对工具名。
 
-检索类工具读的就是本地 Zotero 库里的这份数据（条目、创建者、出版物、期刊标签）：
+先用题名、作者或标签选定条目，再查询附件或读全文。
 
 ![Zotero 收藏里的条目列表](../assets/screenshots/zotero-query.webp){width=820}
 
@@ -19,7 +19,7 @@ uv run python -m hydrolitagent.zotero.server
 
 - 服务使用 streamable HTTP，端口 **8002**，端点路径 `/mcp`。容器里消费者连接 `http://zotero-mcp:8002/mcp`；本机运行时可连接 `http://127.0.0.1:8002/mcp`。在支持 Streamable HTTP 的 MCP 客户端里添加这个地址即可。
 - 10 个 Web API 工具需要 `.env` 中的 `ZOTERO_API_KEY`、`ZOTERO_LIBRARY_ID`；2 个 Local API 工具需要 Zotero Desktop 正在运行并开启“允许其他应用程序与 Zotero 通信”。本机运行时用 `ZOTERO_LOCAL_BASE_URL=http://127.0.0.1:23119`（容器内默认指向宿主机的 `host.docker.internal:23119`）。
-- 这 12 个工具全部只读；论文下载和入库由 `scripts/download_paper.py` 等单独命令完成。
+- 服务监听 `0.0.0.0:8002`，请仅在受信环境内使用。工具能被发现只表示连接成功，仍需按上面两类配置实际数据源。
 
 ## 工具概览
 

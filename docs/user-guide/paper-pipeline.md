@@ -1,13 +1,13 @@
 # 论文入库流水线
 
-从 DOI / arXiv ID / 标题 / OpenReview / CNKI 中文 DOI / 本地 PDF 到 Zotero 条目和可读 PDF 的完整流程。入库后，Zotero 条目下面挂着 HTML 快照与 **linked_file** 附件，PDF 本体留在本地，不占 Zotero 云端配额：
+用 DOI、arXiv ID、标题、OpenReview 链接、CNKI 中文 DOI 或本地 PDF 建立 Zotero 条目。附件以 `linked_file` 指向论文目录里的文件。已有会议论文可以先[核对题录和 PDF](#conference)，再决定要更新哪些内容。
 
 ![Zotero 条目下的 linked_file 附件](../assets/screenshots/zotero-ingest.webp){width=820}
 
 ## 最短路径
 
 ```bash
-# 首次只检查，不下载
+# 检查 Zotero Web API 并测试论文目录可写性
 uv run python scripts/download_paper.py --setup-check
 
 # DOI：开放获取直接下载；付费墙按需打开浏览器完成机构登录
@@ -16,15 +16,23 @@ uv run python scripts/download_paper.py --doi "10.5194/nhess-21-559-2021" --sync
 # arXiv；只有标题时 Crossref 检索；OpenReview 会议论文
 uv run python scripts/download_paper.py --arxiv 2501.08086 --sync
 uv run python scripts/download_paper.py --title "Global prediction of extreme floods in ungauged watersheds" --sync
-uv run python scripts/download_paper.py --openreview <forum-url-or-id> --sync
+uv run python scripts/download_paper.py --openreview GtXyIhzAqI --sync
 ```
 
-不加 `--sync` 只下载 PDF；加 `--sync` 才创建/更新 Zotero 条目并挂 `linked_file`。第一次下载前可以加 `--dry-run`，只解析元数据可以加 `--resolve-only`。
+上面的下载命令去掉 `--sync` 就只下载。`--attach`、`--add-from-pdf`、`--sync-conference` 和 `--missing-pdf --fix` 可直接写库。
+
+| 想先看看 | 用什么命令 |
+|---|---|
+| 只查 DOI、标题或 OpenReview 元数据 | 分别用 `--doi`、`--title` 或 `--openreview`，加 `--resolve-only` |
+| 预览新增本地 PDF 或回填会议数据 | `--add-from-pdf` 或 `--sync-conference` 加 `--dry-run` |
+| 只读核查会议论文 | `--verify-conference manifest.csv --json`，再加 `--check-pdf` 可核对附件 |
+
+`scripts/download_paper.py` 的 `--dry-run` 仅适用于表中两种操作。
 
 ## 流程概览
 
 ```text
-输入（DOI / arXiv / 标题 / OpenReview / 中文 DOI / 本地 PDF）
+在线输入（DOI / arXiv / 标题 / OpenReview / 中文 DOI）
   → 解析元数据
   → 下载 PDF（开放获取走 curl；付费墙走浏览器 + 机构会话）
   → 校验 PDF（大小、头部；样张/预览件不当全文）
@@ -59,20 +67,44 @@ uv run python scripts/download_paper.py \
 
 标题模式通过 Crossref 解析 DOI。遇到多个候选、空标题键或零重合候选时会列出候选并**退出码 2**，不会猜一个写入 Zotero；此时用 `--doi` 指定。中文标题不要用 `--title` 猜，先查 DOI 或走 CNKI 路径。
 
-### OpenReview 会议论文
+### OpenReview 会议论文 {#conference}
+
+**新论文**用 `--openreview` 传论坛链接或 ID。下面第一条只查元数据，第二条下载官方 PDF 并同步 Zotero。
 
 ```bash
-# 新论文：官方 PDF + 会议元数据一步入库
-uv run python scripts/download_paper.py --openreview https://openreview.net/forum?id=<id> --sync
-
-# 已有 Zotero 条目（例如先按 arXiv 入库）：批量原地回填会议字段
-uv run python scripts/download_paper.py --sync-conference <manifest.csv> --dry-run
-uv run python scripts/download_paper.py --sync-conference <manifest.csv> --json
+uv run python scripts/download_paper.py --openreview GtXyIhzAqI --resolve-only
+uv run python scripts/download_paper.py --openreview GtXyIhzAqI --sync
 ```
 
-OpenReview 的 `venue` / `_bibtex` 提供官方标题、作者、摘要、venue 与年份。`configs/conference_profiles.toml` 按 `venueid` 前缀决定条目类型（会议论文用 `conferencePaper`，TMLR 用 `journalArticle`），并补齐正式刊名或会议字段（`proceedingsTitle`、`conferenceName`）、`publisher` 和 `date`。
+**已有 Zotero 条目**可以按清单原地核对。例如，先前按 arXiv 收录的预印本，后来有了正式会议信息。
 
-回填会原地更新条目，重复运行幂等，默认不改附件和笔记。只有指定 `--refresh-pdf` 才会刷新旧 PDF。可用 `--verify-conference <manifest.csv> --check-pdf --json` 只读核验。新条目的字段映射与适用范围见[论文 PDF 下载](download-pdf.md)的 OpenReview 一节。
+1. 准备 `manifest.csv`。把以下示例替换为同一篇论文的实际父条目键和论坛地址。也可用 `official_url` 提供能找到论坛链接的会议官网页面。建议加 `title` 和 `authors_count` 两列，题名或作者人数不符时停止该条回填。
+
+    ```csv
+    zotero_key,openreview_url
+    ABCD1234,https://openreview.net/forum?id=GtXyIhzAqI
+    ```
+
+2. 先核验。`--check-pdf` 会下载官方 PDF 到临时目录，比较文件的 SHA-256，不改 Zotero 或原附件。只核对题录时去掉该选项。
+
+    ```bash
+    uv run python scripts/download_paper.py --verify-conference manifest.csv --check-pdf --json
+    ```
+
+    逐条查看 `items` 中的 `problems` 和 `warnings`。`ok=true` 表示题录核验通过，PDF 仍可能有警告。`pdf.status=current` 表示内容一致，`stale` 表示内容有差异。遇到缺失、不可读、多个附件或尚未核验时，先查明原因。
+
+    ![用模拟 Zotero 和 OpenReview 数据离线运行会议论文核验](../assets/screenshots/features/01-conference-terminal.png){width=820}
+
+3. 先预演回填，核对题名、作者、摘要和会议字段。确认清单无误后只对选定行执行第二条命令。
+
+    ```bash
+    uv run python scripts/download_paper.py --sync-conference manifest.csv --dry-run --json
+    uv run python scripts/download_paper.py --sync-conference manifest.csv --json
+    ```
+
+4. 默认保留笔记和附件。确需更新官方 PDF 时，单独列出要刷新的行，加 `--refresh-pdf` 预演后再执行。若唯一的可读附件已过期，会沿用原附件键和文件名更新内容。最后重跑第 2 步，检查 `summary.pdf_checked` 和 `summary.pdf_current`。
+
+`configs/conference_profiles.toml` 按 `venueid` 前缀映射会议论文和期刊，例如 TMLR 会写成 `journalArticle`。详细规则见[OpenReview 下载与映射](download-pdf.md#openreview)。
 
 ### 中文期刊（CNKI 注册 DOI）
 
@@ -165,8 +197,6 @@ uv run python -m hydrolitagent.zotero.zot_link_gdrive <ZOTERO_KEY> <filename>
 | 浏览器 | `uv run playwright install chromium` | 只有付费墙/机构访问下载才需要 |
 
 完整配置与凭据说明见[前提与配置](../getting-started/installation.md)和[Zotero 配置参考](config.md)。
-
-> 旧版 `scripts/run_paper_pipeline.sh` 依赖外部 `paper-fetch` 项目，仍保留给旧容器/兼容流程；新机器直接用上面的 `scripts/download_paper.py`。容器里的 myopenclaw/Hermes 入口另行保留。
 
 ## 排错
 
