@@ -112,3 +112,24 @@ def test_untrusted_clip_titles_do_not_create_markup(tmp_path):
     )
     assert "<script>alert" not in body and "<Example>" not in body
     assert '<h2 id="chapter-0">' in body and 'src="media.mp4"' in body
+
+
+def test_player_uses_an_existing_selected_frame_as_poster(tmp_path):
+    from hydrolitagent.literature.video_notes.player import enhance
+
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "f0022.jpg").write_bytes(b"chosen")
+    meta = {"title": "Demo", "id": "BV1REx46NEc4", "duration": 90}
+    html = enhance(
+        '<main><img src="https://example.invalid/image">'
+        '<figure><img src="images/f0022.jpg" alt="demo"></figure></main>',
+        tmp_path / "media.mp4",
+        tmp_path,
+        meta,
+        "podcast",
+        [],
+        [],
+        [],
+    )
+    assert 'poster="images/f0022.jpg"' in html
