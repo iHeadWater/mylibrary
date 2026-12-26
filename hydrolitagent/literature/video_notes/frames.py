@@ -123,6 +123,7 @@ def ensure_shots(
     *,
     step: int = FRAME_STEP,
     log=print,
+    prompt: str = CAPTION_PROMPT,
 ) -> list[dict]:
     path = work / "shots.json"
     done = load_done(work)
@@ -153,7 +154,7 @@ def ensure_shots(
             parts.append(
                 {"type": "image_url", "image_url": {"url": data_uri(frame_paths(work, t))}}
             )
-        parts.append({"type": "text", "text": CAPTION_PROMPT})
+        parts.append({"type": "text", "text": prompt})
         raw = client.ask_vision(parts, max_tokens=1800)
         done.update(_captions(raw, chunk))
         save_checkpoint(path, [done[t] for t in sorted(done)])

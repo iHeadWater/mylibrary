@@ -633,6 +633,34 @@ def test_portrait_beats_unusable_scenery_and_logo(tmp_path, jpeg):
     assert draft.layout[0]["items"] == [{"para": 1, "t": 2, "desc": "主持人提问"}]
 
 
+def test_portrait_beats_a_sponsor_interstitial_even_if_marked_as_a_graphic(tmp_path, jpeg):
+    blocks = blocks_for(1, 94)
+    meta = prepare(tmp_path, blocks, 94, jpeg)
+    client = Interview([section(1, 1)])
+    client.descriptions = {
+        2: shot(2, "主持人坐在麦克风前"),
+        32: shot(32, "产品和品牌广告语", True),
+        62: shot(62, "赞助商插页", True),
+    }
+    result = podcast.generate(tmp_path, tmp_path / "demo.mp4", meta, blocks, client)
+    assert result.layout[0]["items"][0]["t"] == 2
+
+
+@pytest.mark.parametrize(
+    "description", ["同上男子在讲话", "同上画面，男子在讲话", "同上，男子在讲话"]
+)
+def test_selected_captions_stand_alone_without_changing_cached_observations(
+    tmp_path, jpeg, description
+):
+    blocks = blocks_for(1, 24)
+    meta = prepare(tmp_path, blocks, 24, jpeg)
+    client = Interview([section(1, 1)])
+    client.descriptions = {2: shot(2, description)}
+    result = podcast.generate(tmp_path, tmp_path / "demo.mp4", meta, blocks, client)
+    assert result.layout[0]["items"][0]["desc"] == "男子在讲话"
+    assert read(tmp_path, "shots")[0]["desc"] == description
+
+
 def test_subsecond_midpoint_does_not_reuse_a_grid_image_from_before_the_section(tmp_path, jpeg):
     blocks = [{"start": 2.1, "end": 2.5, "text": "短问答"}]
     prepare(tmp_path, blocks, 10, jpeg)
