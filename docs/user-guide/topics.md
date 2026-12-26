@@ -61,6 +61,39 @@ uv run hydrolitagent topics show flood-learn
 视频笔记扫描与只读查询都跟着这个 vault 走；视频笔记也要导入同一个 vault
 （`video_notes import ... --vault <vault 根>`）。
 
+## 科研品味训练
+
+在 mylibrary 助手里说「开始一轮 taste 训练」，就能用 AI for Science 论文练习提出可检验的问题或设计关键实验。
+仓库内置一节已核对公开全文的正式课和一节演示课。每轮先做一个判断，再看原文证据和小算例，最后做一道迁移题。
+新手可以要一个小提示。已经有自己的想法时，可以直接说「我有想法了，先别问我细节」以结束本轮。
+如果客户端没有自动加载授课指引，请让助手先打开仓库里的 `skills/research-taste/SKILL.md`。
+
+在仓库根目录也可以用命令查看各阶段的材料。
+
+```bash
+uv run hydrolitagent taste start                       # 正式课 case-002
+uv run hydrolitagent taste start --case case-001       # 已展示答案的演示课
+uv run hydrolitagent taste validate --case case-001    # 检查课包结构
+```
+
+Windows 上若命令入口报 `Failed to canonicalize script path`，可用同一个 CLI 的 Python 入口。
+
+```powershell
+uv run --no-sync python -c "from hydrolitagent.cli import main; main()" taste start
+```
+
+同样可将 `start` 换成 `step`、`validate` 或 `sources` 并带上相应参数。若 uv 报缓存目录写入失败，在 `uv run` 后加 `--no-cache`。
+
+`start` 返回当前材料和 `state`。继续时把 `state` 对象的 JSON 交给
+`uv run hydrolitagent taste step --state - --event <事件>` 的标准输入。
+首题可以用 `hint`、`answered` 或 `skip`，看完首题解释后用 `next` 进入迁移。
+训练需要自然语言反馈时，由助手依据用户的理由和本阶段证据来讲解。
+会话状态只在这一轮使用，回答文本留在对话。想复习时请助手生成复习单，下次对话时带回来。
+如果已经看过内置题，可以请助手换一道标明「教学假设」或「复习变式」的问题。换一篇论文开正式课需要先核对其公开全文并备课。
+
+备课时可用 `uv run hydrolitagent taste sources --vault <vault 根> --topic cs-conference-papers`
+只读查询主题登记的论文候选。候选还需核对公开全文中的原文位置、实验数据和适用边界，才可以做成正式课。
+
 ## 素材怎么放
 
 规则只有一条：**有稳定身份或已有落点的素材只存引用；只有本地自有文件落盘。**

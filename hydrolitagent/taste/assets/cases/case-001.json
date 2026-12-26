@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "id": "case-001",
+  "use": "demo",
+  "sources": [
+    {
+      "id": "A",
+      "title": "One Fits All: Power General Time Series Analysis by Pretrained LM",
+      "venue": "NeurIPS 2023",
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2023/file/86c17de05579cde52025f9984e6e2ebb-Paper-Conference.pdf",
+      "locator": "Table 7, Weather, 10% data, MSE averaged over four prediction lengths",
+      "data": {
+        "gpt2_6": 0.237,
+        "gpt2_0": 0.263,
+        "no_pretrain": 0.277
+      }
+    },
+    {
+      "id": "B",
+      "title": "Are Language Models Actually Useful for Time Series Forecasting?",
+      "venue": "NeurIPS 2024",
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2024/file/6ed5bf446f59e2c6646d23058c86424b-Paper-Conference.pdf",
+      "locator": "Table 3, OneFitsAll, Weather, MSE averaged across prediction lengths",
+      "data": {
+        "full": 0.226,
+        "removed": 0.245,
+        "attention": 0.226
+      }
+    }
+  ],
+  "opening": {
+    "background": "在一组气象时间序列预测实验中，完整模型的平均 MSE 为 0.226。删去其中的大型预训练模块，重新训练，误差升到 0.245。假设有人据此主张这个任务值得用如此复杂的模块。",
+    "question": "如果预算只够再做一组对照，你会跑什么实验来判断这笔计算开销值不值？"
+  },
+  "hint": "想一想，直接删掉一个模块时，你一下子拿走了几种能力？",
+  "reveal": {
+    "evidence": [
+      "B",
+      "A"
+    ],
+    "result": "B 的同一张表里，用简单注意力层替代该模块，平均 MSE 也是 0.226。A 已做过层数和预训练消融，表 7 用的是 10% 数据。两表不能拼成同一组实验。",
+    "reconstruction": "教学推演。模型去掉模块后退步，有两种可能。任务需要某种序列交互，或它确实需要大型预训练模块特有的能力。替换实验可以进一步区分两者。",
+    "math": {
+      "old": "原问题只比较完整模型和删除模块后的误差。",
+      "obstacle": "一次删除同时改变了多个因素。",
+      "tool": "分别计算删除和替代时的误差增量。",
+      "worked": "删除增量为 0.245 − 0.226 = 0.019。替换增量为 0.226 − 0.226 = 0.000（按表中精度）。",
+      "limit": "这里只能说该任务的平均数没有显示复杂方案的额外收益。没有等效性检验，不能断言完全等价。要判断成本还需测耗时和资源。"
+    },
+    "rubric": [
+      "提出低成本替代并说明保持输入、数据划分、预测头与调参预算可比，直接检验复杂度的必要性。",
+      "提出同结构随机初始化可检验预训练价值，仍需说明训练是否充分以及是否值得额外计算。",
+      "只测时间能量化开销，仍需比较较低成本方案的性能。"
+    ]
+  },
+  "transfer": {
+    "kind": "hypothetical",
+    "background": "教学假设。一个河网模型用可学习的传播时延。删掉整个上游信息通道后，洪峰时间误差变大。",
+    "question": "如何检验这里的收益究竟有多少来自学习传播时延？",
+    "rubric": [
+      "保持上游可用信息和河网拓扑，设置固定时延与可学习时延对照，避免使用测试期观测确定固定时延。",
+      "说明用什么样的独立洪水事件比较峰时误差，以及什么结果会动摇自己的解释。",
+      "接受能隔离目标因素的其他方案。不要从教学假设推断真实流域结论。"
+    ],
+    "hint": "删掉上游信息通道后，模型除了学到的传播时延，还失去了什么信息？"
+  },
+  "pattern": {
+    "status": "candidate",
+    "claim": "删除能说明当前系统依赖某一部分。机制归因还需设计保留其他能力的对照。",
+    "limit": "如果替代方案改变了可用信息或训练预算，就难以把差异归因于目标因素。",
+    "next": "在主题内寻找独立研究，检验该思路何时适用。两篇围绕同一模型的文章不足以证明跨领域复现。"
+  }
+}

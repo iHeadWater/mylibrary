@@ -121,6 +121,22 @@ def remember(root: Path, *, obsidian: bool = False) -> Choice:
     return choice
 
 
+def saved_choice() -> Choice | None:
+    """Read the saved topic root without following or normalizing the selected path."""
+    try:
+        text = preference().read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        data = json.loads(text)
+        path = data["vault"]
+        if not isinstance(path, str) or not Path(path).is_absolute() or "\x00" in path:
+            raise ValueError
+        return Choice(Path(path), "saved", bool(data.get("obsidian")))
+    except (ValueError, TypeError, KeyError) as exc:
+        raise TopicsError("VAULT_CONFIG_INVALID", f"请重新设置 {preference()}") from exc
+
+
 def resolve(raw, literature_root) -> Choice:
     if raw is not None:
         return Choice(absolute(raw), "argument")
@@ -128,19 +144,9 @@ def resolve(raw, literature_root) -> Choice:
     if ENV in os.environ or ENV in dotenv:
         value = os.environ.get(ENV, dotenv.get(ENV, ""))
         return Choice(absolute(value, base=cfg.PROJECT_ROOT), ENV)
-    try:
-        text = preference().read_bytes()
-    except FileNotFoundError:
-        pass
-    else:
-        try:
-            data = json.loads(text)
-            path = data["vault"]
-            if not isinstance(path, str) or not Path(path).is_absolute() or "\x00" in path:
-                raise ValueError
-            return Choice(Path(path), "saved", bool(data.get("obsidian")))
-        except (ValueError, TypeError, KeyError) as exc:
-            raise TopicsError("VAULT_CONFIG_INVALID", f"请重新设置 {preference()}") from exc
+    saved = saved_choice()
+    if saved is not None:
+        return saved
     try:
         root = literature_root()
     except (RuntimeError, ValueError) as exc:
