@@ -858,6 +858,15 @@ def cmd_add(args) -> dict:
         warnings.append(
             {"code": "SUBTOPIC_UNKNOWN", "message": f"子题不存在，仍按原值记录：{args.sub}"}
         )
+    if not args.no_build and not args.dry_run:
+        preflight = build(vault, topic=mapping.slug, dry_run=True)
+        dirty = list(preflight.get("dirty") or ())
+        if dirty:
+            raise TopicsError(
+                "INDEX_CONFLICT",
+                "生成页或主题目录已手改/受保护，自动构建已中止，未写入任何改动："
+                f"{', '.join(dirty)}；请先核对恢复这些文件，或显式使用 --no-build",
+            )
 
     action = "unchanged"
     new_ref: Ref | None = None
