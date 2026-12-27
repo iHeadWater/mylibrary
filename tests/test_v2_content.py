@@ -294,7 +294,17 @@ def test_content_read_video_note_url_or_video_id_exclusive(vault, common):
             content.read(reader, "read_video_note", bad)
 
 
-def test_content_read_video_note_redacts_absolute_file_fields_but_keeps_relative_links(vault, common):
+@pytest.mark.parametrize(
+    "file_field",
+    [
+        'file: "D:\\\\Example\\\\PrivateFolder\\\\Talk.mp4"',
+        "file: >-\n  /Users/example/PrivateFolder/\n  Talk.mp4",
+        "file: 'D:/O''Brien/PrivateFolder/Talk.mp4'",
+    ],
+)
+def test_content_read_video_note_redacts_absolute_file_fields_but_keeps_relative_links(
+    vault, common, file_field
+):
     from hydrolitagent.topics import cli
 
     content = v2("hydrolitagent.archive.content", "read")
@@ -305,7 +315,7 @@ def test_content_read_video_note_redacts_absolute_file_fields_but_keeps_relative
         '---\n'
         'source_id: "video:' + key + '"\n'
         'platform: youtube\n'
-        'file: "D:\\\\Example\\\\PrivateFolder\\\\Talk.mp4"\n'
+        + file_field + "\n"
         '---\n\n'
         '# Private Field\n\n'
         '[本地相对视频](../../media/videos/Talk.mp4)\n',

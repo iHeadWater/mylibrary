@@ -1676,6 +1676,39 @@ def test_as_link_forces_raw_link_and_does_not_archive_video(library):
     assert (call.vault / "sources/videos" / source_name).is_file()
 
 
+def test_identical_frame_is_preview_unchanged_and_deleted_frame_blocks_commit(
+    worker, library
+):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    frame = (
+        call.vault
+        / "media/videos/AI 产业（youtube-X4SyCMN4P8Y）/f0004.jpg"
+    )
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    frame.write_bytes((worker.root / job / "out/f0004.jpg").read_bytes())
+
+    preview = call(
+        "preview_change",
+        "identical-frame-preview",
+        job=job,
+        topic="river",
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    frame_rel = frame.relative_to(call.vault).as_posix()
+    assert frame_rel not in preview["files"]
+
+    call.grant(preview, "commit_change")
+    frame.unlink()
+    before_commit = snapshot(call.vault)
+    with pytest.raises(Problem, match="MEDIA_CONFLICT|REMOTE_CHANGED"):
+        call("commit_change", "deleted-frame-commit", **choice(preview))
+    assert snapshot(call.vault) == before_commit
+    assert not frame.exists()
+
+
 def test_selected_generated_pages_include_one_grouped_video_row(worker, library):
     call = library
     job, source_name = prepare_real_video(worker, library)
