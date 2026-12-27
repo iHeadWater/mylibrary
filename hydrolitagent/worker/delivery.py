@@ -328,7 +328,12 @@ def attach(state, drive, root, scope, message, payload):
     path = notes.source(root, key)
     if not path:
         raise Problem("NOT_FOUND")
-    body = path.read_text(encoding="utf8")
+    raw = path.read_bytes()
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Problem("SOURCE_CONFLICT") from None
+    body = source.replace("\r\n", "\n").replace("\r", "\n")
     meta = parse_frontmatter(body)
     if meta.get("source_id") != "video:" + key or not _complete(
         meta, body, meta.get("note_mode", "lecture")
@@ -353,7 +358,7 @@ def attach(state, drive, root, scope, message, payload):
     )
     data["job"] = secrets.token_hex(10)
     before, item, result, changes, detail, similar = stage(
-        drive, root, data, video, body, [], checkout
+        drive, root, data, video, source, [], checkout
     )
     receipt.update(
         before=before,

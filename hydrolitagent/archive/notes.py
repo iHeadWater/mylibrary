@@ -98,6 +98,8 @@ def _selected(items, slug, additional):
 def preflight(root, before, entries):
     """Check refs and reproduce selected pages/catalogs against the baseline."""
 
+    if MANIFEST not in before or not (root / MANIFEST).is_file():
+        raise Problem("INDEX_CONFLICT")
     snapshots = {}
     for entry in entries:
         slug = entry.mapping.slug

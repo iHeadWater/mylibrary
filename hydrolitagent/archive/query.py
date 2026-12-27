@@ -107,11 +107,73 @@ def public_url(match):
         return "[链接]"
 
 
+_FRONTMATTER = re.compile(
+    r"\A(?P<bom>\ufeff?)(?P<open>---[ \t]*\r?\n)"
+    r"(?P<body>.*?)(?P<close>\r?\n---[ \t]*(?=\r?\n|\Z))",
+    re.S,
+)
+_FRONTMATTER_LINE = re.compile(
+    r"^(?P<head>[ \t]*[A-Za-z0-9_.-]+[ \t]*:[ \t]*)"
+    r"(?P<value>[^\r\n]*)(?P<eol>\r?\n|\Z)",
+    re.M,
+)
+_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+_LOCAL_FILE = "[本机文件]"
+
+
+def _absolute_frontmatter_value(value):
+    text = value.strip()
+    if not text:
+        return False
+    if text.startswith(("/", "\\", "~/", "~\\")):
+        return True
+    if _DRIVE_PATH.match(text):
+        return True
+    return text.lower().startswith("file://")
+
+
+def _redact_frontmatter_paths(text):
+    """Hide absolute local source paths in documented frontmatter fields."""
+
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return text
+
+    def replace_line(line):
+        raw = line.group("value")
+        right = raw[len(raw.rstrip(" \t")) :]
+        content = raw[: len(raw) - len(right)] if right else raw
+        if not content:
+            return line.group(0)
+        if content[:1] in ("'", '"'):
+            quote = content[0]
+            end = content.find(quote, 1)
+            inner = content[1:] if end == -1 else content[1:end]
+            rest = "" if end == -1 else content[end + 1 :]
+            if _absolute_frontmatter_value(inner):
+                content = quote + _LOCAL_FILE + quote + rest
+        elif _absolute_frontmatter_value(content):
+            content = _LOCAL_FILE
+        return line.group("head") + content + right + line.group("eol")
+
+    body = _FRONTMATTER_LINE.sub(replace_line, match.group("body"))
+    if body == match.group("body"):
+        return text
+    return (
+        match.group("bom")
+        + match.group("open")
+        + body
+        + match.group("close")
+        + text[match.end() :]
+    )
+
+
 def redact(value):
     """Remove URL credentials and signed parameters after PC ranking."""
     if isinstance(value, _RedactedText):
         return str(value)
     if isinstance(value, str):
+        value = _redact_frontmatter_paths(value)
         # Desktop-only playback links can contain private account and folder names.
         value = re.sub(r'file:///[^\s<>"]+', "[本机文件]", value, flags=re.I)
         # Adjacent Markdown links often have no whitespace between them.

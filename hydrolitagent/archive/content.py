@@ -503,6 +503,8 @@ def stage_web(drive, root, data):
             row = next((r for r in rows if r["slug"] == slug), None)
             if entry is None or row is None:
                 raise Problem("TOPIC_NOT_FOUND")
+            if MANIFEST not in before or not (root / MANIFEST).is_file():
+                raise Problem("INDEX_CONFLICT")
             baseline = cli.build(root, topic=slug)
             if not baseline["ok"] or baseline["dirty"]:
                 raise Problem("INDEX_CONFLICT")

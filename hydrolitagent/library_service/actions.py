@@ -308,9 +308,6 @@ class Actions:
                     "commit_change",
                     "preserve_file",
                     "authorize_job",
-                ) and not (
-                    tool == "preview_change"
-                    and data.get("match_topics") is True
                 ):
                     self._note_request(scope, caller.message_id, tool)
                 with tempfile.TemporaryDirectory() as td:
