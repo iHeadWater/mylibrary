@@ -331,6 +331,10 @@ def _link_existing(vault, key, uri, *, write, log):
     return 0
 
 
+def note_text(work: Path) -> str:
+    return (work / "note.md").read_text(encoding="utf-8")
+
+
 def _legacy_import(args) -> int:
     log = make_log(args.quiet)
     try:

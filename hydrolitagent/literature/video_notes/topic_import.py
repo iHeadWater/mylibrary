@@ -9,17 +9,19 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from hydrolitagent._config import resolve_literature_root
-from hydrolitagent.topics import cli as topics_cli
-from hydrolitagent.topics import config as topics_config
-from hydrolitagent.topics import scan as topics_scan
-from hydrolitagent.topics import search as topics_search
-from hydrolitagent.topics import vault as topics_vault
 
 from . import assemble, links, local, modes, online
 from .naming import folder_name
+
+if TYPE_CHECKING:
+    from hydrolitagent.topics import cli as topics_cli
+    from hydrolitagent.topics import config as topics_config
+    from hydrolitagent.topics import scan as topics_scan
+    from hydrolitagent.topics import search as topics_search
+    from hydrolitagent.topics import vault as topics_vault
 
 VAULT_SOURCES = Path("sources") / "videos"
 VAULT_MEDIA = Path("media") / "videos"
@@ -163,6 +165,8 @@ def prepare_note(work: Path, meta: dict, *, no_html_link: bool) -> NotePayload:
 
 def _check_path(vault: Path, path: Path, label: str, *, kind: str | None = None) -> Path:
     """Keep scoped writes inside the vault and never through links/junctions."""
+    from hydrolitagent.topics import config as topics_config
+
     path = Path(path)
     try:
         rel = path.relative_to(vault)
@@ -182,6 +186,8 @@ def _check_path(vault: Path, path: Path, label: str, *, kind: str | None = None)
 
 
 def _resolve_vault(args: Any, *, writing: bool) -> Path:
+    from hydrolitagent.topics import vault as topics_vault
+
     choice = topics_vault.resolve(getattr(args, "vault", None), resolve_literature_root)
     if writing and not choice.confirmed:
         raise ImportProblem(
@@ -212,6 +218,11 @@ def _plan_import(
     find_existing: Callable[[str], Path | None],
     fallback_root: Callable[[], Path] | None,
 ) -> ImportPlan:
+    from hydrolitagent.topics import cli as topics_cli
+    from hydrolitagent.topics import config as topics_config
+    from hydrolitagent.topics import scan as topics_scan
+    from hydrolitagent.topics import search as topics_search
+
     draft = resolve_draft(args, find_existing=find_existing, fallback_root=fallback_root)
     raw_id = draft.meta.get("id")
     key = topics_scan.normalize_video_id(raw_id) if isinstance(raw_id, str) else ""
@@ -353,6 +364,10 @@ def _preview_report(plan: ImportPlan) -> dict:
 
 
 def _verify_topic(plan: ImportPlan, step: TopicStep) -> dict:
+    from hydrolitagent.topics import cli as topics_cli
+    from hydrolitagent.topics import config as topics_config
+    from hydrolitagent.topics import scan as topics_scan
+
     show = topics_cli.show_topic(plan.vault, step.slug)
     if not show.get("ok"):
         raise ImportProblem(show.get("error") or "TOPIC_SHOW_FAILED", show.get("message") or f"主题 {step.slug} 查询失败")
@@ -396,6 +411,9 @@ def _verify_topic(plan: ImportPlan, step: TopicStep) -> dict:
 
 
 def _apply_plan(plan: ImportPlan) -> dict:
+    from hydrolitagent.topics import cli as topics_cli
+    from hydrolitagent.topics import config as topics_config
+
     vault = plan.vault
 
     def stop(code: str, message: str, index: int = 0, slug: str | None = None) -> dict:
@@ -499,6 +517,8 @@ def run_scoped_import(
     find_existing: Callable[[str], Path | None],
     fallback_root: Callable[[], Path] | None = None,
 ) -> dict:
+    from hydrolitagent.topics import config as topics_config
+
     into_vault = bool(getattr(args, "into_vault", False))
     dry_run = not into_vault
     try:
