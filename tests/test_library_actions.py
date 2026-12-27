@@ -1928,3 +1928,85 @@ def test_existing_crlf_video_note_attach_preserves_source(library):
     receipt = call("commit_change", "attach-crlf-commit", **choice(preview))
     assert receipt["selected_topics"] == ["rain", "river"]
     assert note.read_bytes() == source_bytes
+
+
+def test_explicit_bv_note_wins_duplicate_scan_and_attach(library):
+    call = library
+    key = "BV1REx46NEc4"
+    videos = call.vault / "sources/videos"
+    videos.mkdir(parents=True, exist_ok=True)
+
+    demo = videos / "Demo（BV1REx46NEc4）.md"
+    demo.write_text(
+        "---\n"
+        "source_id: video:BV1REx46NEc4\n"
+        "title: Demo\n"
+        "platform: bilibili\n"
+        "---\n\n"
+        "## 全文整理\n"
+        "Explicit Bilibili source.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    legacy = videos / "First（BV1REx46NEc4）.md"
+    legacy.write_text(
+        "---\ntitle: First\n---\n\n"
+        "## 全文整理\n"
+        "Legacy filename-only note.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    rain = call.vault / "topics/rain"
+    river = call.vault / "方向/河流"
+    rain.mkdir(parents=True, exist_ok=True)
+    river.mkdir(parents=True, exist_ok=True)
+    (rain / "mapping.toml").write_text(
+        'topic = "rain"\ntitle = "雷达降雨"\n'
+        'videos = ["First（BV1REx46NEc4）"]\n',
+        encoding="utf-8",
+    )
+    (river / "mapping.toml").write_text(
+        'topic = "river"\ntitle = "河流洪水"\n'
+        'videos = ["BV1REx46NEc4"]\n',
+        encoding="utf-8",
+    )
+    assert cli.build(call.vault)["ok"]
+    rain_page = call.vault / "topics/_generated/rain.md"
+    assert "Demo" in rain_page.read_text("utf-8")
+    assert "First" not in rain_page.read_text("utf-8")
+
+    discovery = call(
+        "preview_change",
+        "bv-discovery",
+        video_id=key,
+        match_topics=True,
+    )
+    assert discovery["status"] == "discovery"
+    assert discovery["matched_topics"] == ["rain", "river"]
+
+    page = call.lib.read(
+        "sample",
+        "read_video_note",
+        {"video_id": key},
+    )
+    assert page["source"] == "sources/videos/Demo（BV1REx46NEc4）.md"
+    assert page["topics"] == ["rain", "river"]
+    assert "Explicit Bilibili source." in page["markdown"]
+
+    rain_refs_before = (rain / "refs.toml").read_bytes()
+    before = snapshot(call.vault)
+    preview = call(
+        "preview_change",
+        "bv-attach-rain",
+        video_id=key,
+        topic="rain",
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert snapshot(call.vault) == before
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "bv-attach-rain-commit", **choice(preview))
+    assert receipt["source"] == "sources/videos/Demo（BV1REx46NEc4）.md"
+    assert (rain / "refs.toml").read_bytes() == rain_refs_before
+    assert demo.read_text("utf-8").startswith("---\nsource_id:")
