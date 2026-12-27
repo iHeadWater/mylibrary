@@ -299,6 +299,8 @@ class VideoIndex:
     _items: tuple[VideoNote, ...]
     _by_identity: dict[str, tuple[int, ...]]
     _by_alias: dict[str, tuple[int, ...]]
+    _derived: tuple[tuple[str, ...], ...]
+    _by_legacy_identity: dict[str, tuple[int, ...]]
 
     def match(self, key: str) -> tuple[VideoNote, ...]:
         wanted = normalize_video_id(key) if isinstance(key, str) else ""
@@ -322,9 +324,27 @@ class VideoIndex:
         expanded: set[int] = set()
         for index in candidates:
             identity = video_identity(self._items[index])
-            shared = self._by_identity.get(identity) if identity else None
-            if shared and len(shared) > 1:
-                expanded.update(shared)
+            if identity:
+                shared = self._by_identity.get(identity)
+                if shared and len(shared) > 1:
+                    expanded.update(shared)
+                else:
+                    expanded.add(index)
+                continue
+            explicit: set[int] = set()
+            ambiguous: set[int] = set()
+            for derived_id in self._derived[index]:
+                declared = self._by_identity.get(derived_id)
+                if declared:
+                    explicit.update(declared)
+                    continue
+                legacy = self._by_legacy_identity.get(derived_id)
+                if legacy and len(legacy) > 1:
+                    ambiguous.update(legacy)
+            if explicit:
+                expanded.update(explicit)
+            elif ambiguous:
+                expanded.update(ambiguous)
             else:
                 expanded.add(index)
         return tuple(self._items[index] for index in sorted(expanded))
@@ -335,18 +355,31 @@ def build_video_index(videos: Iterable[VideoNote]) -> VideoIndex:
     items = tuple(videos)
     identities: dict[str, list[int]] = {}
     aliases: dict[str, list[int]] = {}
+    derived: list[tuple[str, ...]] = []
+    legacy_identities: dict[str, list[int]] = {}
     for index, video in enumerate(items):
         identity = video_identity(video)
         if identity:
             identities.setdefault(identity, []).append(index)
-        for alias in video_aliases(video):
-            if identity and alias == identity:
-                continue
-            aliases.setdefault(alias, []).append(index)
+        safe_aliases = video_aliases(video)
+        if identity:
+            for alias in safe_aliases:
+                if alias != identity:
+                    aliases.setdefault(alias, []).append(index)
+            derived.append(())
+        else:
+            strong = tuple(alias for alias in safe_aliases if is_video_id(alias))
+            derived.append(strong)
+            for derived_id in strong:
+                legacy_identities.setdefault(derived_id, []).append(index)
+            for alias in safe_aliases:
+                aliases.setdefault(alias, []).append(index)
     return VideoIndex(
         items,
         {key: tuple(value) for key, value in identities.items()},
         {key: tuple(value) for key, value in aliases.items()},
+        tuple(derived),
+        {key: tuple(value) for key, value in legacy_identities.items()},
     )
 
 

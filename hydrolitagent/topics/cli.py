@@ -45,7 +45,7 @@ from .config import (
     topic_video_ids,
     toml_string,
 )
-from .publish import atomic_write_text, publish
+from .publish import atomic_write_text, publish, require_owned
 from .render import render_topic
 from .scan import (
     BV_PATTERN,
@@ -875,6 +875,10 @@ def cmd_add(args) -> dict:
             {"code": "SUBTOPIC_UNKNOWN", "message": f"子题不存在，仍按原值记录：{args.sub}"}
         )
     if not args.no_build and not args.dry_run:
+        require_owned(
+            resolve_topics_root(vault),
+            (f"{mapping.slug}.md", CATALOG_MD, CATALOG_JSON),
+        )
         preflight = build(vault, topic=mapping.slug, dry_run=True)
         dirty = list(preflight.get("dirty") or ())
         if dirty:
