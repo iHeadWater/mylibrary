@@ -4,10 +4,12 @@ import json
 import io
 from contextlib import redirect_stdout
 from pathlib import Path
+import os
 
 import pytest
 
 from hydrolitagent.literature.video_notes import __main__ as pc
+from hydrolitagent.literature.video_notes import links
 from hydrolitagent.topics import cli
 from hydrolitagent.topics.config import load_refs
 
@@ -458,6 +460,7 @@ def test_scoped_refs_conflict_preserves_external_edit(tmp_path, monkeypatch, cap
     assert report["ok"] is False
     assert report["partial"] is True
     assert report["failed"][0]["slug"] == "beta"
+    assert set(report["remaining_topics"]) == {"alpha", "beta"}
     text = beta_refs.read_text(encoding="utf-8")
     assert "Surviving external edit" in text
     assert "https://example.org/conflicting-edit" in text
@@ -480,3 +483,127 @@ def test_match_topics_write_is_rejected_without_changes(tmp_path, capsys):
     assert report["selected_topics"] == []
     assert "MATCH_TOPICS" in report["error"] or "SELECTION" in report["error"]
     assert _file_snapshot(vault) == before
+
+
+def test_plain_human_preview_and_write_print_note_path(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+
+    preview = ["import", "--work-dir", str(work), "--mode", "brief",
+               "--vault", str(vault), "--topic", "demo"]
+    assert pc.main(preview) == 0
+    preview_text = capsys.readouterr().out
+    assert "Synthetic local lecture" in preview_text
+
+    write = preview + ["--into-vault"]
+    assert pc.main(write) == 0
+    write_text = capsys.readouterr().out
+    assert "Synthetic local lecture" in write_text
+    assert (vault / "sources" / "videos").is_dir()
+
+
+@pytest.mark.parametrize("broken_target", ["directory", "inline", "manifest"])
+def test_selected_topic_preflight_rejects_predictable_bad_target(
+    tmp_path, capsys, broken_target
+):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    _topic(vault, "beta", "Beta")
+    work = _brief_work(tmp_path)
+
+    for slug in ("alpha", "beta"):
+        assert cli.main([
+            "build", "--topic", slug, "--vault", str(vault), "--json",
+        ]) == 0
+    capsys.readouterr()
+
+    beta_refs = vault / "topics" / "beta" / "refs.toml"
+    if broken_target == "directory":
+        beta_refs.unlink()
+        beta_refs.mkdir()
+    elif broken_target == "inline":
+        beta_refs.write_text("ref = []\n", encoding="utf-8")
+    else:
+        manifest = vault / "topics" / "_generated" / ".topics-layer.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["files"].pop("beta.md", None)
+        manifest.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    before = _file_snapshot(vault)
+    preview = _import_args(
+        work, vault, "--topic", "alpha", "--topic", "beta",
+    )
+    assert pc.main(preview) == 2
+    preview_report = json.loads(capsys.readouterr().out)
+    assert preview_report["ok"] is False
+    assert preview_report["error"]
+    assert _file_snapshot(vault) == before
+
+    write = _import_args(
+        work, vault, "--topic", "alpha", "--topic", "beta", "--into-vault",
+    )
+    assert pc.main(write) == 2
+    write_report = json.loads(capsys.readouterr().out)
+    assert write_report["ok"] is False
+    assert write_report["error"]
+    assert _file_snapshot(vault) == before
+
+
+def test_hardlinked_unrelated_card_survives_scoped_import_attempt(
+    tmp_path, capsys
+):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    card = tmp_path / "unrelated-card.md"
+    card.write_text("CARD-ORIGINAL\n", encoding="utf-8")
+    log = vault / "log.md"
+    os.link(card, log)
+    card_before = card.read_bytes()
+    before = _file_snapshot(vault)
+
+    code = pc.main(_import_args(
+        work, vault, "--topic", "demo", "--into-vault",
+    ))
+    report = json.loads(capsys.readouterr().out)
+    assert card.read_bytes() == card_before
+
+    if code == 0:
+        assert report["ok"] is True
+        assert log.read_bytes() != card_before
+    else:
+        assert report["ok"] is False
+        assert report["error"]
+        assert _file_snapshot(vault) == before
+
+
+def test_no_html_link_removes_attached_draft_marker_only_from_published_note(
+    tmp_path, capsys
+):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    brief = work / "modes" / "brief"
+    note = brief / "note.md"
+    text = note.read_text(encoding="utf-8")
+    uri = (brief / "note.html").resolve().as_uri()
+    attached = links.attach(text, uri)
+    assert "▶ 打开交互式视频笔记" in attached
+    note.write_text(attached, encoding="utf-8")
+    draft_before = note.read_bytes()
+
+    assert pc.main(_import_args(
+        work, vault, "--topic", "demo", "--into-vault", "--no-html-link",
+    )) == 0
+    capsys.readouterr()
+    published = next((vault / "sources" / "videos").glob("*.md"))
+    assert "▶ 打开交互式视频笔记" not in published.read_text(encoding="utf-8")
+    generated = (vault / "topics" / "_generated" / "demo.md").read_text(
+        encoding="utf-8"
+    )
+    assert "打开交互式视频笔记" not in generated
+    assert note.read_bytes() == draft_before
