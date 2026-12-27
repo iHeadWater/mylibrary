@@ -349,6 +349,29 @@ class VideoIndex:
                 expanded.add(index)
         return tuple(self._items[index] for index in sorted(expanded))
 
+    def resolved_aliases(self, video: VideoNote) -> tuple[str, ...]:
+        """Normalized aliases whose full-index lookup uniquely resolves to ``video``."""
+        candidates: list[str] = []
+
+        def add(value: str) -> None:
+            normalized = normalize_video_id(value)
+            if normalized and normalized not in candidates:
+                candidates.append(normalized)
+
+        for alias in video_aliases(video):
+            add(alias)
+        identity = video_identity(video)
+        if identity:
+            for index in self._by_legacy_identity.get(identity, ()):
+                for alias in video_aliases(self._items[index]):
+                    add(alias)
+        resolved: list[str] = []
+        for alias in candidates:
+            matches = self.match(alias)
+            if len(matches) == 1 and matches[0] == video:
+                resolved.append(alias)
+        return tuple(resolved)
+
 
 def build_video_index(videos: Iterable[VideoNote]) -> VideoIndex:
     """Build a per-render lookup index once instead of scanning per reference."""

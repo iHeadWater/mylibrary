@@ -279,14 +279,15 @@ def _plan_import(
 
     vault = _resolve_vault(args, writing=bool(args.into_vault))
     entries = topics_search.catalog(vault)
-    found = topics_scan.match_videos(topics_scan.scan_videos(vault), key)
+    index = topics_scan.build_video_index(topics_scan.scan_videos(vault))
+    found = index.match(key)
     if len(found) > 1:
         raise ImportProblem(
             "DUPLICATE_VIDEO",
             "库内有多份同一来源 ID 的视频笔记：" + "、".join(v.path.name for v in found),
         )
     note_found = found[0] if found else None
-    aliases = topics_scan.video_aliases(note_found) if note_found else ()
+    aliases = index.resolved_aliases(note_found) if note_found else ()
     matches = topics_search.video_topic_matches(entries, key, aliases=aliases)
     matched = tuple(entry.mapping.slug for entry in matches)
     if args.match_topics:
