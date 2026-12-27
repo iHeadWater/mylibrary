@@ -28,12 +28,13 @@ description: 通过 MyLibrary 共享 MCP 服务把 YouTube/B 站单条视频、�
    - 快读卡：宿主提供 READY `paper_input` 题录和正文，包装为 `{"brief":{"paper":{...},"body":"..."}}`；本服务不提取 PDF、不写 Zotero。桌面元数据中的 `pdf.local_path` 只在 READY 题录的确切位置被丢弃，不会用于文件读取。
 3. **计算授权**：`needs_consent` 时向用户说明来源、节点、数据范围、可能发送到云端模型的内容和费用风险。等待独立批准后，由原会话调用 `authorize_job` 传原 `job` 与 `confirmation`；模型不得自批或伪造确认。失败重试需新的独立批准，不自动重试或重复计费。
 4. **查询与看稿**：`get_job` 查进度；`ready` 后用 `read_preview`（按 `next` 的 `offset`，每页 5,500 字符）读完整文稿，用 `read_image` 加从 1 开始的序号读取经哈希校验的图片。计算草稿需要 `worker.execute` 且只能读自己的任务；归档预览属于 `archive.write` 任务，两者不能互读。`failed` / `interrupted` 时报告错误、尝试次数和可能的费用，先核对再决定是否重新申请。停止中任务等实际结果，不要重复提交。
-5. **预览归档**：`preview_change` 传 `job`、目标 `topic` 或 `new_topic`，以及 `{"summary":"依据正文","reason":"与本主题关系","limits":"证据边界"}`；快读卡预览只传 `job`。已有完整笔记追加另一主题时改用原 `url` 或本地 `video_id`，复用完整笔记、逐字稿和图片，只新增本主题解读。核对预览、来源、图片数、目录、路线、相似项和拟写文件。
-6. **独立批准与提交**：主人另行明确批准后，原会话用 `commit_change` 传原 `job` 与 `confirmation`。`saved` 后用 `get_receipt` 与只读工具回查；`cleanup_pending` 时仅用 `release_job` 传原 `job` 解除 Worker 保留。
+5. **预览归档**：先用候选发现确定可关联主题。对已完成视频任务或已归档视频（`url` / `video_id`），只传来源与 `match_topics=true`（多模式另传 `mode`）调用 `preview_change`，返回 `status="discovery"` 和排序的 `matched_topics`；它不写库、不需要批准、不消耗任务或锁住后续真实提案。把全部候选展示给主人选择。正常 `preview_change` 传 `job` 或 `url`/`video_id`、主主题 `topic`（或 `new_topic`）、`{"summary":"依据正文","reason":"与本主题关系","limits":"证据边界"}`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表）；快读卡预览只传 `job`。只有主主题需要解读，额外主题复用同一份完整来源、登记并重建。核对预览的 `selected_topics`（排序）、来源、图片数、目录、路线、相似项、`files` 和拟写文件。只保存原始链接时在 `link` 中传 `as_link: true`，即使视频已归档也强制只登记原始链接。
+6. **独立批准与提交**：主人另行明确批准后，原会话用 `commit_change` 传原 `job` 与 `confirmation`；提交不能扩大已选主题，回执保留主题、来源与索引信息并包含 `selected_topics`。`saved` 后用 `get_receipt` 与只读工具回查；`cleanup_pending` 时仅用 `release_job` 传原 `job` 解除 Worker 保留。未知、重复或无效的额外主题会在改动前失败。
 7. **取消与恢复**：`cancel_job` 取消未发布任务；`stopping` 继续查询。`pending_change` 可查本会话未完成发布；不会泄露其他会话任务。`REMOTE_CHANGED`、`UNFINISHED_UPLOAD` 等应停止并报告，不覆盖、不清日志、不自动重放计费。
 
 ## 边界
 
 - 无字幕时是否允许云端转写/画面理解由宿主 Worker 配置和用户独立授权决定；不要按旧经验假定只能存链接，也不要擅自改用旧字幕/独立视觉工具。
-- 仅保存 YouTube 链接由归档预览流程处理；不要把它当作完整笔记或宣称看过画面。
+- 仅保存 YouTube 链接由归档预览流程处理（需要强制原始链接时用 `link.as_link=true`）；不要把它当作完整笔记或宣称看过画面。
+- 上述发现、多主题预览和提交只适用于启用了发布的可写共享库 MCP，并遵守原有权限、重复/过期检查、分页、脱敏和重试规则；Windows 本机只读服务只查询主题，不提供写入或发现。不要输出或传入主机绝对路径。
 - 手机工作流在切换后需等待 MyOpenClaw 等宿主项目单独接入受信网关；本仓库不提供旧手机直连或热升级路径。

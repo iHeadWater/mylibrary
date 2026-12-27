@@ -24,7 +24,7 @@ description: 通过 MyLibrary 共享 MCP 服务预览并提交主题、链接、
 
 ## 内容流程
 
-- **主题与链接**：`preview_change` 传 `new_topic` 或 `topic`，可加 `link`。`new_topic` 包含标题、简短英文 slug、目标和有序步骤；`link` 只接受公开 HTTP(S)，不要提交带凭据或敏感查询参数的链接。预览会脱敏并列出相似主题、目标目录和拟写文件。
+- **主题与链接**：`preview_change` 传 `new_topic` 或 `topic`，可加 `link`。`new_topic` 包含标题、简短英文 slug、目标和有序步骤；`link` 只接受公开 HTTP(S)，不要提交带凭据或敏感查询参数的链接。`link.as_link=true` 即使视频已归档也强制只保存原始链接，不改已有笔记。预览会脱敏并列出相似主题、目标目录和拟写文件。
 - **附件**：先得到宿主上传任务号，再 `preview_change` 传 `topic`/`new_topic` 和 `attachment`。已存在的不同内容不会覆盖；相同内容幂等。取消上传任务会释放暂存件。
 - **网页笔记**：按宿主读取到的网页证据（`schema_version=1`、`source`、`note`，coverage 可为 full/abstract/excerpt；只有标题时不能发布正文）构造 `web_note`，与 `link`、`attachment`、`job` 互斥，配 `topic` 或 `new_topic`。最多 1 MiB 业务参数；同一来源相同内容可追加主题，不同内容拒绝覆盖。笔记保存到 `sources/web/<来源标识>.md`。
 - **视频与快读卡**：用 `mylibrary-video` 技能。Worker 计算、原片备份和最终归档分别确认；不自行下载、解码、抽帧、转写或调用模型。

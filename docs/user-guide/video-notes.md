@@ -116,13 +116,38 @@ DASHSCOPE_API_KEY=sk-...
 
 ## 审阅并导入 {#import}
 
-多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
+多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，先确认库根，下面所有命令都加同一个 `--vault "<库根>"`。
 
-### 从 Obsidian 打开播放器
+### 关联已有主题再导入 {#import-topics}
 
-本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，请保留原来的 HTML、图片和视频目录。跨设备访问可继续使用原片链接。
+使用主题库前先核对已确认且可用，未确认时请用户选定并保存，不要自动使用默认位置：
 
-如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
+```bash
+uv run hydrolitagent topics config show --json
+```
+
+不加 `--into-vault` 只预演，不写笔记、引用或索引。`--match-topics` 列出全部匹配的已有主题供挑选；也可以用 `--topic` 只预演指定的已有主题，`--topic` 可重复：
+
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --match-topics --json
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --json
+```
+
+成功 JSON 含 `ok=true`、`matched_topics`（所有匹配的已有主题标识，已排序）、`selected_topics`（本次选择的标识）和 `dry_run`。`--match-topics` 在本版本只用于候选发现预演，实际写入要写用户确认过的重复 `--topic`；显式 `--topic` 可选择尚无该视频链接的已有主题，也包括登记在 `topics/_registry.toml` 的任意位置主题。先展示全部候选，取得用户确认和单独的归档批准后，再写入：
+
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --topic <另一主题> --into-vault --json
+```
+
+带主题的 `--into-vault` 在一次调用里写入或复用笔记、登记所选主题的视频引用、重建并核对索引，写入后立即用 `topics show <slug> --json` 或生成页核对，不需要再手工 `topics add` 或 `topics build`。完全相同的带主题命令重复执行会复用同一笔记，不再重复追加日志或引用。目标已手改、无效，或同一视频 ID 已有冲突笔记时整次拒绝，不会留下部分成功。保留 `--no-html-link` 省略本机播放器链接。只更新已有笔记播放器时用下面的 `--link-only`；完全省略主题参数时仍按原有独立导入执行，不自动关联主题或重建索引。
+
+已用 `topics add <链接>` 保存的原始链接与导入后的笔记会按同一稳定视频 ID 合并为一行，导入不会消耗或复制原链接；需要强制只保存原始链接时用 `topics add --as-link`。旧笔记和旧占位链接不做追溯迁移。三种状态见[主题素材说明](topics.md#video-states)。
+
+### 从 Obsidian 打开播放器 {#link-only}
+
+本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，内含本机目录名，只在导入它的机器和用户上可打开；同步到其他设备时它只是普通文本，不保证能打开。请保留原来的 HTML、图片和视频目录，跨设备访问可继续使用原片链接。不要在聊天、文档或提交中粘贴实际个人路径。
+
+如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。它只更新来源 ID 唯一匹配的已有笔记顶部入口，保留原正文、配图、导入日志以及原有引用和主题归属，不改视频状态；与主题导入不同，需要时再重建关联主题。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
 
 ```sh
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only
@@ -130,9 +155,9 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --wo
 uv run hydrolitagent topics build --topic <主题标识>
 ```
 
-该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。文件链接含本机目录名，会随 Markdown 一同同步。在共享库中导入时可用 `--no-html-link` 省略它。独立 Worker 不会把其临时工作目录写进笔记。
+该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。文件链接含本机目录路径，会随 Markdown 一同同步，因此共享库或跨设备场景可用 `--no-html-link` 省略它，避免把本机目录路径带给其他设备。独立 Worker 不会把其临时工作目录写进笔记。
 
-### 导入整份笔记
+### 导入整份笔记（不关联主题）
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
@@ -144,7 +169,7 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --into-vault
 ```
 
-导入后可在 `<库根>/sources/videos/<名字>.md` 找到正文，在 `<库根>/media/videos/<名字>/` 找到配图。根目录 `log.md` 记录本次导入。同名笔记默认不会覆盖，确定要替换时才用 `--force`。
+省略全部主题参数时保持原有独立导入行为，不自动登记主题或重建索引；可在需要时再用 `topics add` 关联，或按上面的带 `--topic` 流程重新预演和写入。导入后可在 `<库根>/sources/videos/<名字>.md` 找到正文，在 `<库根>/media/videos/<名字>/` 找到配图。根目录 `log.md` 记录本次导入。同名笔记默认不会覆盖，确定要替换时才用 `--force`。
 
 ## 笔记 frontmatter
 
@@ -166,7 +191,7 @@ tags:
 ```
 
 `source_id` / `source_type` / `platform` / `duration_s` / `transcript` / `themes` 是主题索引
-读取的字段。旧笔记没有这些字段也能被索引：解析器会回退到文件名里的 BV 号或文件名本身。
+读取的字段。明确的 `source_id` 优先，文件名里的其他视频号不会把笔记配到别的视频；只有缺少这些字段的旧笔记才回退到文件名里的 BV 号或文件名本身。
 
 `themes` 是人工提示。按[主题与素材](topics.md)登记视频引用，或在该主题的 `mapping.toml` 中指定视频。
 
