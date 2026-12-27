@@ -5,6 +5,8 @@ import io
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import pytest
+
 from hydrolitagent.literature.video_notes import __main__ as pc
 from hydrolitagent.topics import cli
 from hydrolitagent.topics.config import load_refs
@@ -69,6 +71,14 @@ def _import_args(work: Path, vault: Path, *extra: str) -> list[str]:
         "import", "--work-dir", str(work), "--mode", "brief",
         "--vault", str(vault), "--json", *extra,
     ]
+
+
+def _file_snapshot(vault: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(vault).as_posix(): path.read_bytes()
+        for path in sorted(vault.rglob("*"))
+        if path.is_file()
+    }
 
 
 def test_preview_match_topics_registered_path_and_selected_subset(tmp_path, capsys):
@@ -358,3 +368,115 @@ def test_dirty_generated_target_is_not_clobbered(tmp_path, capsys):
     assert pc.main(args) == 2
     capsys.readouterr()
     assert generated.read_bytes() == before
+
+
+def test_scoped_build_failure_is_partial_and_retry_updates_both_topics(
+    tmp_path, monkeypatch, capsys
+):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    _topic(vault, "beta", "Beta")
+    work = _brief_work(tmp_path)
+    args = _import_args(
+        work, vault, "--topic", "alpha", "--topic", "beta", "--into-vault",
+    )
+
+    original_build = cli.build
+
+    def fail_beta(vault_arg, topic=None, dry_run=False, **kwargs):
+        if not dry_run and topic == "beta":
+            return {
+                "ok": False,
+                "exit_code": 2,
+                "error": "SCOPED_IMPORT_BUILD_FAILED",
+                "dirty": [],
+                "warnings": [],
+            }
+        return original_build(vault_arg, topic=topic, dry_run=dry_run, **kwargs)
+
+    monkeypatch.setattr(cli, "build", fail_beta)
+    assert pc.main(args) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["partial"] is True
+    assert report["recoverable"] is True
+    assert report["failed"][0]["slug"] == "beta"
+    assert report["failed"][0]["error"]
+    assert "beta" in report["remaining_topics"]
+    for slug in ("alpha", "beta"):
+        refs = load_refs(vault / "topics" / slug / "refs.toml")[0]
+        assert sum(ref.kind == "video" and ref.value == LOCAL_ID for ref in refs) == 1
+    log_after_failure = (vault / "log.md").read_bytes()
+    assert len(list((vault / "sources" / "videos").glob("*.md"))) == 1
+
+    monkeypatch.setattr(cli, "build", original_build)
+    assert pc.main(args) == 0
+    retry = json.loads(capsys.readouterr().out)
+    assert retry["ok"] is True
+    assert retry["dry_run"] is False
+    assert retry["selected_topics"] == ["alpha", "beta"]
+    assert set(retry["verification"]) == {"alpha", "beta"}
+    assert (vault / "log.md").read_bytes() == log_after_failure
+    assert len(list((vault / "sources" / "videos").glob("*.md"))) == 1
+    for slug in ("alpha", "beta"):
+        refs = load_refs(vault / "topics" / slug / "refs.toml")[0]
+        assert sum(ref.kind == "video" and ref.value == LOCAL_ID for ref in refs) == 1
+        assert (vault / "topics" / "_generated" / f"{slug}.md").is_file()
+    log_lines = (vault / "log.md").read_text(encoding="utf-8").splitlines()
+    assert sum(line.startswith("- 视频笔记「Synthetic local lecture」") for line in log_lines) == 1
+
+
+def test_scoped_refs_conflict_preserves_external_edit(tmp_path, monkeypatch, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    _topic(vault, "beta", "Beta")
+    work = _brief_work(tmp_path)
+    args = _import_args(
+        work, vault, "--topic", "alpha", "--topic", "beta", "--into-vault",
+    )
+
+    beta_refs = vault / "topics" / "beta" / "refs.toml"
+    original_register_ref = cli.register_ref
+    hook_called = False
+
+    def edit_then_register(path, ref, *, old=None):
+        nonlocal hook_called
+        if not hook_called:
+            hook_called = True
+            conflict_text = beta_refs.read_text(encoding="utf-8") + (
+                "\n[[ref]]\n"
+                'kind = "link"\n'
+                'value = "https://example.org/conflicting-edit"\n'
+                'title = "Surviving external edit"\n'
+            )
+            beta_refs.write_text(conflict_text, encoding="utf-8")
+        return original_register_ref(path, ref, old=old)
+
+    monkeypatch.setattr(cli, "register_ref", edit_then_register)
+    assert pc.main(args) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["partial"] is True
+    assert report["failed"][0]["slug"] == "beta"
+    text = beta_refs.read_text(encoding="utf-8")
+    assert "Surviving external edit" in text
+    assert "https://example.org/conflicting-edit" in text
+    beta_refs_values = load_refs(beta_refs)[0]
+    assert not any(ref.kind == "video" and ref.value == LOCAL_ID for ref in beta_refs_values)
+
+
+def test_match_topics_write_is_rejected_without_changes(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    work = _brief_work(tmp_path)
+    before = _file_snapshot(vault)
+
+    assert pc.main(
+        _import_args(work, vault, "--match-topics", "--into-vault")
+    ) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["dry_run"] is False
+    assert report["selected_topics"] == []
+    assert "MATCH_TOPICS" in report["error"] or "SELECTION" in report["error"]
+    assert _file_snapshot(vault) == before
