@@ -167,6 +167,14 @@ def same_request(path, task, data):
     ) == api.identity(data)
 
 
+def _preview_files(staged, answer):
+    files = list(staged["proposal"]["files"])
+    for path in answer.get("files", ()):
+        if path not in files:
+            files.append(path)
+    return files
+
+
 def _discovery_source(data):
     if not isinstance(data, dict):
         raise Problem("INVALID_REQUEST")
@@ -266,7 +274,7 @@ def preview_change(engine, caller, scope, data, root):
             request=api.identity(data),
             route=answer["markdown"],
             similar=answer["similar"],
-            files=list(staged["proposal"]["files"]),
+            files=_preview_files(staged, answer),
             required=required,
             preview_message=caller.message_id,
         )
@@ -302,7 +310,7 @@ def preview_change(engine, caller, scope, data, root):
         request=request,
         route=answer["markdown"],
         similar=answer["similar"],
-        files=list(staged["proposal"]["files"]),
+        files=_preview_files(staged, answer),
         required=["archive.write", "notes.read"],
         preview_message=caller.message_id,
     )

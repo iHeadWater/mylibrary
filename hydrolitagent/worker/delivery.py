@@ -149,6 +149,7 @@ def preview(state, key, task, drive, root, client, message, payload):
         _payload_parts(payload)
     info, text = worker_client.document(client, task, mode)
     similar = []
+    media = []
     if info["kind"] == "brief":
         if set(payload) != {"job"}:
             raise Problem("INVALID_REQUEST")
@@ -175,7 +176,8 @@ def preview(state, key, task, drive, root, client, message, payload):
         task["pc_assets"] = dict(
             prefix=prefix, rows=info["files"][1:], manifest=api.identity(info)
         )
-        inventory(drive, task["pc_assets"])
+        current = inventory(drive, task["pc_assets"])
+        media = _media_changes(task["pc_assets"], current)
         result.update(
             images=len(info["files"]) - 2, transcript=prefix + "/transcript.json"
         )
@@ -190,8 +192,10 @@ def preview(state, key, task, drive, root, client, message, payload):
     response = _preview_response(
         state, key, task, message, [item], detail, similar
     )
+    files = list(changes)
+    files.extend(path for path in media if path not in files)
     response.update(
-        files=list(changes), images=result.get("images", 0), source=result["source"]
+        files=files, images=result.get("images", 0), source=result["source"]
     )
     if "selected_topics" in result:
         response["selected_topics"] = result["selected_topics"]
@@ -207,6 +211,19 @@ def inventory(drive, assets):
     if any(expected.get(k) != v for k, v in current.items()):
         raise Problem("MEDIA_CONFLICT")
     return current
+
+
+def _media_changes(assets, current):
+    prefix = assets["prefix"]
+    changed = []
+    seen = set()
+    for row in assets["rows"]:
+        path = checked(prefix + "/" + row["name"])
+        if path in seen or current.get(path) == row["md5"]:
+            continue
+        seen.add(path)
+        changed.append(path)
+    return changed
 
 
 def publish_assets(state, key, task, drive, folder):
