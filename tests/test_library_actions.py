@@ -1534,6 +1534,12 @@ def test_discovery_preview_matches_topics_without_write_or_consumption(worker, l
     assert preview["matched_topics"] == ["rain", "river", "unselected"]
     assert snapshot(call.vault) == before
     assert "confirmation" not in preview
+    discovery_caller = call.caller("discover-video")
+    discovery_scope = discovery_caller.scope("sample", "sample-id")
+    assert call.engine._ledger_get(
+        discovery_scope,
+        discovery_caller.message_id,
+    ) == {"kind": "request", "tool": "preview_change"}
     normal = call("preview_change", "normal-video-preview",
                   job=job, topic="river", note=NOTE)
     assert normal["status"] == "needs_confirmation"
@@ -1564,6 +1570,24 @@ def test_exact_multi_topic_selection_commit_is_bounded(worker, library):
     assert receipt["selected_topics"] == ["rain", "river"]
     assert receipt["interpretation"].startswith("方向/河流/")
     source_name = Path(receipt["source"]).name
+    after = snapshot(call.vault)
+    delta = {
+        Path(path).as_posix()
+        for path in set(after) - set(before)
+    }
+    preview_files = set(preview["files"])
+    assert len(preview_files) == len(preview["files"])
+    assert {
+        "topics/rain/refs.toml",
+        "topics/_generated/rain.md",
+        "topics/_generated/river.md",
+        "方向/河流/refs.toml",
+        "topics/_generated/.topics-layer.json",
+    }.issubset(preview_files)
+    assert receipt["source"] in delta
+    assert receipt["interpretation"] in delta
+    assert any(path.endswith("/transcript.json") for path in delta)
+    assert any(path.endswith("/f0004.jpg") for path in delta)
     assert call("commit_change", "multi-video-commit",
                 **choice(preview)) == receipt
 
@@ -1804,3 +1828,69 @@ def test_new_topic_multi_topic_video_registration_control(worker, library):
     assert not list(
         (call.vault / "topics/rain/materials").glob("视频解读/*.md")
     )
+
+
+def test_missing_manifest_closes_multi_topic_preview(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    manifest = call.vault / "topics/_generated/.topics-layer.json"
+    assert manifest.is_file()
+    manifest.unlink()
+    before = snapshot(call.vault)
+    with pytest.raises(Problem, match="INDEX_(STALE|CONFLICT)"):
+        call(
+            "preview_change",
+            "missing-topic-manifest",
+            job=job,
+            topic="river",
+            additional_topics=["rain"],
+            note=NOTE,
+        )
+    assert snapshot(call.vault) == before
+
+
+def test_existing_crlf_video_note_attach_preserves_source(library):
+    call = library
+    key = "youtube-X4SyCMN4P8Y"
+    note = call.vault / "sources/videos/AI产业（youtube-X4SyCMN4P8Y）.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    source_bytes = (
+        "---\r\n"
+        "source_id: \"video:youtube-X4SyCMN4P8Y\"\r\n"
+        "title: AI产业\r\n"
+        "note_mode: lecture\r\n"
+        "---\r\n"
+        "## 全文整理\r\n"
+        "CRLF archived source.\r\n"
+    ).encode("utf-8")
+    note.write_bytes(source_bytes)
+
+    for folder, slug in (
+        (call.vault / "方向/河流", "river"),
+        (call.vault / "topics/rain", "rain"),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        mapping = folder / "mapping.toml"
+        mapping.write_text(
+            'topic = "' + slug + '"\n'
+            'title = "' + ("河流洪水" if slug == "river" else "雷达降雨") + '"\n'
+            'videos = ["youtube-X4SyCMN4P8Y"]\n',
+            encoding="utf8",
+        )
+    assert cli.build(call.vault)["ok"]
+    before = snapshot(call.vault)
+
+    preview = call(
+        "preview_change",
+        "attach-crlf-source",
+        video_id=key,
+        topic="river",
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert snapshot(call.vault) == before
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "attach-crlf-commit", **choice(preview))
+    assert receipt["selected_topics"] == ["rain", "river"]
+    assert note.read_bytes() == source_bytes

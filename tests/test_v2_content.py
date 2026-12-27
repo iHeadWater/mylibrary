@@ -294,6 +294,35 @@ def test_content_read_video_note_url_or_video_id_exclusive(vault, common):
             content.read(reader, "read_video_note", bad)
 
 
+def test_content_read_video_note_redacts_absolute_file_fields_but_keeps_relative_links(vault, common):
+    from hydrolitagent.topics import cli
+
+    content = v2("hydrolitagent.archive.content", "read")
+    local = v2("hydrolitagent.storage.local", "Local")
+    key = "youtube-Ab_cd-0123Z"
+    note = video_note_file(vault, "Private Field（youtube-Ab_cd-0123Z）", key=key)
+    note.write_text(
+        '---\n'
+        'source_id: "video:' + key + '"\n'
+        'platform: youtube\n'
+        'file: "D:\\\\Example\\\\PrivateFolder\\\\Talk.mp4"\n'
+        '---\n\n'
+        '# Private Field\n\n'
+        '[本地相对视频](../../media/videos/Talk.mp4)\n',
+        encoding="utf-8",
+    )
+    assert cli.main(
+        ["add", "flood", "https://youtu.be/Ab_cd-0123Z", "--vault", str(vault), "--json"]
+    ) == 0
+    reader = local.Local(vault.resolve())
+    before = snapshot(vault)
+    page = content.read(reader, "read_video_note", {"video_id": key})
+    assert "PrivateFolder" not in page["markdown"]
+    assert "D:\\Example" not in page["markdown"]
+    assert "../../media/videos/Talk.mp4" in page["markdown"]
+    assert snapshot(vault) == before
+
+
 def test_content_read_video_note_transfers_only_registered_note(
     vault, monkeypatch, common
 ):
