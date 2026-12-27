@@ -1573,7 +1573,7 @@ def test_exact_multi_topic_selection_commit_is_bounded(worker, library):
     after = snapshot(call.vault)
     delta = {
         Path(path).as_posix()
-        for path in set(after) - set(before)
+        for path in after if after[path] != before.get(path)
     }
     preview_files = set(preview["files"])
     assert len(preview_files) == len(preview["files"])
@@ -1588,6 +1588,7 @@ def test_exact_multi_topic_selection_commit_is_bounded(worker, library):
     assert receipt["interpretation"] in delta
     assert any(path.endswith("/transcript.json") for path in delta)
     assert any(path.endswith("/f0004.jpg") for path in delta)
+    assert preview_files == delta
     assert call("commit_change", "multi-video-commit",
                 **choice(preview)) == receipt
 
