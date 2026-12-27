@@ -290,6 +290,126 @@ def test_cli_show_videos_is_stable_union_across_mapping_subtopics_and_refs(tmp_p
     ]
 
 
+def test_duplicate_explicit_youtube_source_id_conflicts_across_notes(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    (folder / "First.md").write_text(
+        "---\ntitle: First\n"
+        'source_id: "video:' + YOUTUBE_ID + '"\n'
+        "platform: youtube\n---\n",
+        encoding="utf-8",
+    )
+    (folder / "Second.md").write_text(
+        "---\ntitle: Second\n"
+        'source_id: "video:' + YOUTUBE_ID + '"\n'
+        "platform: youtube\n---\n",
+        encoding="utf-8",
+    )
+
+    _new_topic(vault, "demo", "Demo")
+    generated = vault / "topics" / "_generated" / "demo.md"
+    before = generated.read_bytes()
+    assert cli.main([
+        "add", "demo", "https://youtu.be/Ab_cd-0123Z",
+        "--vault", str(vault), "--json",
+    ]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["exit_code"] == 2
+    assert "DUPLICATE_VIDEO" in report["error"]
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert refs == ()
+    assert generated.read_bytes() == before
+
+
+@pytest.mark.parametrize("video_values", [
+    '["First", "Second"]',
+    '["First"]',
+])
+def test_duplicate_filename_stems_are_reported_by_direct_build(
+    tmp_path, capsys, video_values
+):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    (folder / "First.md").write_text(
+        "---\ntitle: First\n"
+        'source_id: "video:' + YOUTUBE_ID + '"\n'
+        "platform: youtube\n---\n",
+        encoding="utf-8",
+    )
+    (folder / "Second.md").write_text(
+        "---\ntitle: Second\n"
+        'source_id: "video:' + YOUTUBE_ID + '"\n'
+        "platform: youtube\n---\n",
+        encoding="utf-8",
+    )
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        f"videos = {video_values}\n",
+        encoding="utf-8",
+    )
+    (vault / "topics" / "demo" / "refs.toml").write_text(
+        '[[ref]]\n'
+        'kind = "link"\n'
+        'value = "https://youtu.be/Ab_cd-0123Z"\n',
+        encoding="utf-8",
+    )
+
+    report = cli.build(vault, topic="demo")
+    capsys.readouterr()
+    assert any(
+        conflict["code"] == "DUPLICATE_VIDEO"
+        for conflict in report["conflicts"]
+    )
+    rendered = (
+        vault / "topics" / "_generated" / "demo.md"
+    ).read_text(encoding="utf-8")
+    video_section = rendered.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    assert "https://youtu.be/Ab_cd-0123Z" not in video_section
+    assert len([line for line in video_section.splitlines() if line.startswith("- ")]) <= 2
+    link_section = rendered.split("## 链接", 1)[1].split("\n## ", 1)[0]
+    assert "https://youtu.be/Ab_cd-0123Z" in link_section
+
+
+def test_local_note_unique_filename_stem_is_a_valid_legacy_alias(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    note = folder / "youtube-lecture.md"
+    note.write_text(
+        "---\ntitle: Local lecture\n"
+        'source_id: "video:local-1234567890"\n'
+        "platform: local\n---\n",
+        encoding="utf-8",
+    )
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = ["youtube-lecture"]\n',
+        encoding="utf-8",
+    )
+
+    assert cli.main([
+        "build", "--topic", "demo", "--vault", str(vault), "--json",
+    ]) == 0
+    capsys.readouterr()
+    rendered = (
+        vault / "topics" / "_generated" / "demo.md"
+    ).read_text(encoding="utf-8")
+    video_section = rendered.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    assert "Local lecture" in video_section
+    assert note.name in video_section
+
+
 def _vault_snapshot(vault: Path) -> dict[str, bytes]:
     return {
         path.relative_to(vault).as_posix(): path.read_bytes()
