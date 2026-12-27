@@ -398,7 +398,7 @@ def _run_scoped_command(args) -> int:
         print(json.dumps(report, ensure_ascii=False))
     elif report.get("ok"):
         label = "预演" if report.get("dry_run") else "已导入"
-        print(f"{label}：{report.get('note', {}).get('path', '')}")
+        print(f"{label}：{report.get('note', '')}")
         print("匹配主题：" + "、".join(report.get("matched_topics", [])))
         print("选中主题：" + "、".join(report.get("selected_topics", [])))
     else:

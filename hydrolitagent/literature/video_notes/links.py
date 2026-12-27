@@ -64,3 +64,18 @@ def attach(text: str, uri: str) -> str:
         return text[:pos] + markdown(uri) + text[match.end() :]
     newline = "\r\n" if "\r\n" in text else "\n"
     return text[:pos] + markdown(uri) + newline * 2 + text[pos:]
+
+
+def detach(text: str) -> str:
+    """Remove only a recognized first-line player marker; keep other Markdown."""
+    pos = _entry(text)
+    match = _LINK.match(text, pos)
+    if not match or not _valid(match[1]):
+        return text
+    newline = "\r\n" if "\r\n" in text else "\n"
+    rest = text[match.end() :]
+    if rest.startswith(newline * 2):
+        rest = rest[len(newline) * 2 :]
+    elif rest.startswith(newline):
+        rest = rest[len(newline) :]
+    return text[:pos] + rest

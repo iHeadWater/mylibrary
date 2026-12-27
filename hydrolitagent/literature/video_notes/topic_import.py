@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,7 +73,6 @@ class ImportPlan:
     media_dir: Path
     copy_media: tuple[tuple[Path, Path], ...]
     log_entry: str
-    log_needed: bool
     topics: tuple[TopicStep, ...]
     matched: tuple[str, ...]
     selected: tuple[str, ...]
@@ -95,19 +96,41 @@ def read_meta(work: Path) -> dict:
     return json.loads((work / "meta.json").read_text(encoding="utf-8"))
 
 
-def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
-    """往 ``log.md`` 追加一条，同一条笔记不重复记。"""
+def _log_update(vault: Path, entry: str, key: str) -> tuple[Path, str | None]:
     path = vault / "log.md"
     text = path.read_text(encoding="utf-8") if path.exists() else "# 变更日志\n"
     if f"[[{key}]]" in text:
-        return path, False
+        return path, None
     today = time.strftime("%Y-%m-%d")
     heading = f"## {today}"
     if heading in text:
         text = text.replace(heading, f"{heading}\n{entry}", 1)
     else:
         text = text.rstrip("\n") + f"\n\n{heading}\n{entry}\n"
-    path.write_text(text, encoding="utf-8")
+    return path, text
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    fd, name = tempfile.mkstemp(prefix=".video-notes-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
+
+
+def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
+    """往 ``log.md`` 追加一条，同一条笔记不重复记。"""
+    path, updated = _log_update(vault, entry, key)
+    if updated is None:
+        return path, False
+    _write_atomic(path, updated)
     return path, True
 
 
@@ -158,7 +181,9 @@ def prepare_note(work: Path, meta: dict, *, no_html_link: bool) -> NotePayload:
     images = tuple(sorted((work / "images").glob("*.jpg")))
     uri = None if no_html_link else links.player_uri(work)
     text = assemble.to_vault_links((work / "note.md").read_text(encoding="utf-8"), name)
-    if uri:
+    if no_html_link:
+        text = links.detach(text)
+    elif uri:
         text = links.attach(text, uri)
     return NotePayload(name, text, images, uri)
 
@@ -183,6 +208,20 @@ def _check_path(vault: Path, path: Path, label: str, *, kind: str | None = None)
         if kind == "file" and not current.is_file():
             raise ImportProblem("TARGET_INVALID", f"{label} 不是文件：{path}")
     return current
+
+
+def _require_manifest_owner(
+    vault: Path, path: Path, manifest: dict[str, str]
+) -> None:
+    _check_path(vault, path, "目标生成文件", kind="file")
+    if not path.exists():
+        return
+    if manifest.get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
+        raise ImportProblem(
+            "GENERATED_OWNERSHIP_INVALID",
+            f"生成文件 {path.name} 的清单归属缺失或已变化，拒绝覆盖；"
+            "请在本机重新运行 uv run hydrolitagent topics build 重建索引后再试。",
+        )
 
 
 def _resolve_vault(args: Any, *, writing: bool) -> Path:
@@ -219,7 +258,9 @@ def _plan_import(
     fallback_root: Callable[[], Path] | None,
 ) -> ImportPlan:
     from hydrolitagent.topics import cli as topics_cli
+    from hydrolitagent.topics import catalog as topics_catalog
     from hydrolitagent.topics import config as topics_config
+    from hydrolitagent.topics import publish as topics_publish
     from hydrolitagent.topics import scan as topics_scan
     from hydrolitagent.topics import search as topics_search
 
@@ -296,35 +337,79 @@ def _plan_import(
         else:
             copy_media.append((src, target_path))
 
-    log_needed = not log_path.exists() or f"[[{name}]]" not in log_path.read_text(encoding="utf-8")
+    if log_path.exists():
+        log_path.read_text(encoding="utf-8")
     meta_title = draft.meta.get("title", "")
     log_entry = f"- 视频笔记「{meta_title}」→ [[{name}]]（{len(payload.images)} 图）"
     new_ref = topics_config.Ref("video", key, str(meta_title or "").strip())
 
+    generated_dir = topics_root / "_generated"
+    manifest_path = generated_dir / topics_publish.MANIFEST_FILENAME
+    _check_path(vault, manifest_path, "生成清单", kind="file")
+    manifest = topics_publish.read_manifest(manifest_path)
     steps = []
     for entry in selected_entries:
+        refs_path = entry.mapping.path.parent / "refs.toml"
+        _check_path(vault, refs_path, "refs.toml", kind="file")
         step = TopicStep(
             entry,
-            entry.mapping.path.parent / "refs.toml",
+            refs_path,
             not topics_search.entry_registers_video(entry, key, aliases=aliases),
             entry.refs,
         )
-        generated = topics_root / "_generated" / f"{step.slug}.md"
+        topics_cli.preview_ref(step.refs_path, new_ref, old=step.old_refs)
+        generated = generated_dir / f"{step.slug}.md"
         _check_path(vault, generated, "目标生成页", kind="file")
         report = topics_cli.build(vault, topic=step.slug, dry_run=True)
         dirty = [str(file) for file in (report.get("dirty") or [])]
         if dirty:
-            raise ImportProblem("DIRTY_GENERATED_TARGET", f"主题 {step.slug} 的生成页被手改，拒绝覆盖：" + "、".join(dirty))
+            raise ImportProblem(
+                "DIRTY_GENERATED_TARGET",
+                f"主题 {step.slug} 的生成页被手改，拒绝覆盖："
+                + "、".join(dirty)
+                + "；请在本机重新运行 uv run hydrolitagent topics build 重建索引后再试。",
+            )
         if not report.get("ok") or report.get("exit_code") != 0:
             raise ImportProblem(
                 str(report.get("error") or "TOPIC_TARGET_INVALID"),
                 f"主题 {step.slug} 生成检查未通过：{report.get('message') or report.get('exit_code')}",
             )
+        topic_entry = next(
+            (item for item in (report.get("topics") or []) if item.get("slug") == step.slug),
+            {},
+        )
+        if (
+            step.needs_ref
+            or note_action == "create"
+            or topic_entry.get("written")
+            or topic_entry.get("removed")
+        ):
+            _require_manifest_owner(vault, generated, manifest)
         steps.append(step)
+
+    existing_slugs = {
+        entry.mapping.slug
+        for entry in entries
+        if (generated_dir / f"{entry.mapping.slug}.md").is_file()
+    }
+    projected_catalog = topics_catalog.render_catalog(
+        [entry.mapping for entry in entries],
+        vault,
+        topics_root,
+        generated_dir,
+        available_generated=existing_slugs | set(selected),
+    )
+    for catalog_name in (topics_catalog.CATALOG_JSON, topics_catalog.CATALOG_MD):
+        catalog_path = generated_dir / catalog_name
+        _check_path(vault, catalog_path, "目标目录清单", kind="file")
+        if catalog_path.exists():
+            expected = projected_catalog[catalog_name].encode("utf-8")
+            if catalog_path.read_bytes() != expected:
+                _require_manifest_owner(vault, catalog_path, manifest)
 
     return ImportPlan(
         vault, key, payload, note_path, note_action, media_dir,
-        tuple(copy_media), log_entry, log_needed, tuple(steps),
+        tuple(copy_media), log_entry, tuple(steps),
         matched, selected, aliases, new_ref,
     )
 
@@ -453,9 +538,13 @@ def _apply_plan(plan: ImportPlan) -> dict:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, target)
-        if plan.log_needed:
-            _check_path(vault, vault / "log.md", "log.md", kind="file")
-            append_log(vault, plan.log_entry, key=plan.payload.name)
+        log_path = vault / "log.md"
+        _check_path(vault, log_path, "log.md", kind="file")
+        _, updated = _log_update(vault, plan.log_entry, plan.payload.name)
+        if updated is not None:
+            from hydrolitagent.topics.publish import atomic_write_text
+
+            atomic_write_text(log_path, updated)
     except Exception as exc:  # noqa: BLE001
         code = exc.code if isinstance(exc, ImportProblem) else "SCOPED_IMPORT_PARTIAL_FAILURE"
         return stop(code, f"导入阶段失败，部分内容已写入，可重跑恢复：{exc}")
@@ -466,7 +555,7 @@ def _apply_plan(plan: ImportPlan) -> dict:
                 topics_cli.register_ref(step.refs_path, plan.new_ref, old=step.old_refs)
         except Exception as exc:  # noqa: BLE001
             code = exc.code if isinstance(exc, topics_config.TopicsError) else "REGISTRATION_FAILED"
-            return stop(code, f"主题 {step.slug} 注册失败，已完成部分可重跑恢复：{exc}", index, step.slug)
+            return stop(code, f"主题 {step.slug} 注册失败，已完成部分可重跑恢复：{exc}", 0, step.slug)
 
     for index, step in enumerate(plan.topics):
         try:
