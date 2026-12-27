@@ -152,14 +152,15 @@ def _keys_for(stem: str, frontmatter: dict) -> tuple[str, ...]:
         keys.append(source_id)
         bare = source_id.split(":", 1)[1] if ":" in source_id else source_id
         keys.append(bare)
-        # A YouTube title can mention a completely different Bilibili video.
-        if bare.startswith("youtube-"):
-            if not BV_PATTERN.fullmatch(stem):
-                keys.append(stem)
-            return _unique(keys)
         match = BV_PATTERN.search(bare)
         if match:
             keys.append(match.group())
+        identity = normalize_video_id(bare)
+        # A filename stem stays a legacy alias only when it is not another
+        # stable video ID (e.g. a foreign BV/local/YouTube ID).
+        if not is_video_id(stem) or normalize_video_id(stem) == identity:
+            keys.append(stem)
+        return _unique(keys)
     match = BV_PATTERN.search(stem)
     if match:
         keys.append(match.group())
