@@ -69,7 +69,7 @@
 
 - 附件**只走 `POST /v1/files`**：`Authorization`、`X-MyLibrary-Vault`、`X-Filename`（百分号编码）、`X-Content-SHA256`、`Content-Length`；本地加 `X-MyLibrary-Request`，网关加四个可信头和网关凭据且禁止 `X-MyLibrary-Request`。禁止分块传输、主机路径、Profile/手机缓存路径。
 - 普通文件上限 4 MiB；视频上限 2 GiB，并由独立备份同意保护；`POST /v1/files` 通道单次上限 2048 MiB；暂存总量 3 GiB，接收前需至少保留约 1 GiB 可用空间。上传返回附件任务号，再作为 `preview_change` 的 `attachment`。
-- `preview_change` 支持 `new_topic`/`topic` 与 `link`、`attachment`、`web_note` 或 Worker 成果来源；互斥来源不能混用。`web_note` 最多 1 MiB 业务参数，只有标题不能发布正文。视频任务或已存视频来源可只传 `match_topics: true` 做只读候选发现（不写库、不批准）；多主题归档用 `additional_topics` 显式选择主主题之外的已有主题；`link.as_link: true` 强制把视频链接保存为原始链接。详见[审批归档与 Worker](library-archive.md#worker-jobs)。预览不改库。
+- `preview_change` 支持 `new_topic`/`topic` 与 `link`、`attachment`、`web_note` 或 Worker 成果来源；互斥来源不能混用。`web_note` 最多 1 MiB 业务参数，只有标题不能发布正文。视频任务或已存视频来源可只传 `match_topics: true` 做只读候选发现（`job` 可带 `mode`，`url`/`video_id` 不接受其他键；不写库、不签发新批准）；多主题归档用 `additional_topics` 显式选择主主题之外的已有主题，多主题响应才带排序后的 `selected_topics`，单主题保持原有字段；`link.as_link: true` 强制把视频链接保存为原始链接。详见[审批归档与 Worker](library-archive.md#worker-jobs)。预览不改库，旧生成页无法复现时的 `INDEX_STALE`/`INDEX_CONFLICT` 处理见[失败恢复](library-archive.md#index-upgrade)。
 - MCP 返回 CallToolResult：`content[0].text` 是 JSON 文本，`structuredContent` 是同结果对象（`ok`、`vault`、`api_version` 等），`isError` 标记失败；图片以 `ImageContent` 返回。
 - 分页用 `next` 作为下一次 `offset`；路线与笔记每页 4,000 字符；列表/详情默认 20、上限 50；最近视频默认 5、上限 50 并标明时间依据。预览 `read_preview` 每页 5,500 字符，从同一份脱敏文本计算页与 `next`，可逐页准确拼接。失败返回稳定错误码；不要从错误推断空库。
 - 请求上限：元数据 MCP 32 KiB，普通发布 MCP 128 KiB，`web_note` 1 MiB + 有界封装。完整错误码与请求/响应示例见 `integrations/mcp/gateway-contract.md`。

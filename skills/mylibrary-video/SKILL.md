@@ -48,10 +48,10 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
 
 Windows 本机只读服务不写入，也不提供归档发现或提交；以下只适用于启用发布的可写共享库 MCP，并受现有权限约束。
 
-- 候选发现：对已完成视频任务，或已归档视频来源（`url` / `video_id`），只传来源与 `match_topics=true`（多个模式时另传 `mode`）调用 `preview_change`，返回 `status="discovery"` 和已排序的 `matched_topics`。它不写库、不需要批准、不消耗任务，也不锁住后续真实提案；先向用户展示全部候选，由用户选择。
-- 正常预览：传 `job` 或 `url` / `video_id`、主主题 `topic`（或 `new_topic`）、`note`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表）。只有主主题需要解读；额外主题复用同一份完整来源、登记并重建。核对预览返回的 `selected_topics`（已排序）和包含全部改动的 `files`。
-- 提交：用户独立批准后，原会话用原 `job` 与 `confirmation` 调用 `commit_change`。提交不能扩大选择，回执包含 `selected_topics`；未知、重复或无效的额外主题会在改动前失败。
-- 只保存原始链接：`link.as_link=true` 即使视频已归档也强制只登记原始链接，不改已有笔记。不要传主机路径或暴露绝对路径；原有权限、重复与过期处理、分页、脱敏和重试规则不变。
+- 候选发现：对已获授权的视频任务（`job`，否则 `CLOUD_CONFIRMATION_REQUIRED`），或已归档视频来源（`url` / `video_id`），传 `match_topics=true` 与来源调用 `preview_change`。`job` 可另传 `mode`（多模式缺 `mode` 返回 `MODE_REQUIRED`）；`url`/`video_id` 只接受自身键与 `match_topics`，不能加 `mode` 或其他键，且必须已有归档笔记（缺失 `NOT_FOUND`，来源不符 `SOURCE_CONFLICT`）。返回 `status="discovery"` 和已排序的 `matched_topics`；不写库、不签发新批准、不消耗或锁定任务。先向用户展示全部候选，由用户选择。
+- 正常预览：传 `job` 或 `url` / `video_id`、主主题 `topic`（或 `new_topic`）、`note`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表；不可重复、不能包含主主题，必须配视频来源与主主题）。只有主主题需要解读并写入解读材料，额外主题复用完整来源、登记并重建索引。多主题预览才返回排序的 `selected_topics` 与包含全部改动的 `files`，单主题保持原字段。
+- 提交：用户独立批准后，原会话用原 `job` 与 `confirmation` 调用 `commit_change`。提交不能扩大选择；多主题回执包含 `selected_topics`，并保留原主主题、来源、解读与索引字段。未知、重复或无效的额外主题会在改动前失败。
+- 只保存原始链接：`link.as_link=true` 即使视频已归档也强制只登记原始链接，不改已有笔记。不要传主机路径或暴露绝对路径；原有权限、重复与过期处理、分页、脱敏和重试规则不变。若预览返回 `INDEX_STALE` 或 `INDEX_CONFLICT`，不要自行重建或覆盖；告知用户需在可信完整本地副本保留手改并对完整库运行 `topics build`、同步后再预览（见[失败恢复](../../docs/user-guide/library-archive.md#index-upgrade)）。
 
 ## 完整图文任务
 

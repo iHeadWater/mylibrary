@@ -208,7 +208,7 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 生成页头部还会链接到全量主题目录 `_topics.md`；`_topics.md` 再链回每个主题的 `index.md`
 与生成页，方便在 Obsidian 里互相跳转。`_topics.md` / `_topics.json` 同样**不要手改**，
-手改会按 `dirty` 报出、退出码 2。
+手改会按 `dirty` 报出、退出码 2。共享库远程预览也会复现生成页与位置清单；旧生成格式无法复现时可能返回 `INDEX_STALE` 或 `INDEX_CONFLICT` 而不覆盖远程页面，升级处理见[失败恢复](library-archive.md#index-upgrade)。
 
 ## 边界
 
