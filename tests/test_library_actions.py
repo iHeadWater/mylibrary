@@ -1736,3 +1736,71 @@ def test_cli_show_topic_video_parity_stable_unique_union(library):
         "youtube-X4SyCMN4P8Y",
         "BV1REx46NEc4",
     ]
+
+
+def test_partial_local_checkout_cannot_preview_over_rich_rain_index(
+    worker, library, monkeypatch
+):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    material = call.vault / "topics/rain/materials/important.md"
+    material.parent.mkdir(parents=True, exist_ok=True)
+    material.write_text("# 重要资料\n保留的本地索引条目。\n", encoding="utf8")
+    assert cli.build(call.vault)["ok"]
+    before = snapshot(call.vault)
+
+    original_checkout = call.engine.drive.checkout
+
+    def checkout_without_rich_material_stub(root):
+        checked, rows = original_checkout(root)
+        stub = root / "topics/rain/materials/important.md"
+        stub.unlink(missing_ok=True)
+        return checked, rows
+
+    monkeypatch.setattr(call.engine.drive, "checkout", checkout_without_rich_material_stub)
+    with pytest.raises(Problem, match="INDEX_(STALE|CONFLICT)"):
+        call(
+            "preview_change",
+            "stale-rain-mirror",
+            job=job,
+            topic="river",
+            additional_topics=["rain"],
+            note=NOTE,
+        )
+    assert snapshot(call.vault) == before
+
+
+def test_new_topic_multi_topic_video_registration_control(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    preview = call(
+        "preview_change",
+        "new-topic-multi-preview",
+        job=job,
+        new_topic=SPEC,
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert preview["selected_topics"] == ["ai-industry", "rain"]
+    assert snapshot(call.vault) == before
+
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "new-topic-multi-commit", **choice(preview))
+    assert receipt["topic"] == "ai-industry"
+    assert receipt["selected_topics"] == ["ai-industry", "rain"]
+    assert call(
+        "commit_change",
+        "new-topic-multi-replay",
+        **choice(preview),
+    ) == receipt
+    assert len(list(call.vault.glob("sources/videos/*.md"))) == 1
+    assert (call.vault / receipt["source"]).is_file()
+    assert (call.vault / receipt["interpretation"]).is_file()
+    assert (
+        call.vault / "topics/rain/refs.toml"
+    ).read_text("utf8").count('kind = "video"') == 1
+    assert not list(
+        (call.vault / "topics/rain/materials").glob("视频解读/*.md")
+    )
