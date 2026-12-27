@@ -13,6 +13,8 @@ from hydrolitagent.common import Problem
 from hydrolitagent.literature.video_notes import fmt, modes, online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.storage.drive import checked
+from hydrolitagent.topics import scan
+from hydrolitagent.topics.config import SLUG_PATTERN
 from hydrolitagent.topics.scan import parse_frontmatter
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
@@ -104,6 +106,37 @@ def _preview_response(state_dir, key, job, message, choices, markdown, similar):
     )
 
 
+def _payload_parts(payload):
+    new = "new_topic" in payload
+    base = {"job", "note", "new_topic" if new else "topic"}
+    if set(payload) not in (base, base | {"additional_topics"}):
+        raise Problem("INVALID_NOTE")
+    note = payload.get("note")
+    if not isinstance(note, dict) or set(note) != {"reason", "limits", "summary"}:
+        raise Problem("INVALID_NOTE")
+    if "additional_topics" not in payload:
+        return new, note, ()
+    values = payload["additional_topics"]
+    if (
+        not isinstance(values, list)
+        or not values
+        or any(
+            not isinstance(value, str) or not SLUG_PATTERN.fullmatch(value)
+            for value in values
+        )
+        or len(set(values)) != len(values)
+    ):
+        raise Problem("INVALID_REQUEST")
+    primary = (
+        payload["new_topic"].get("slug")
+        if new and isinstance(payload.get("new_topic"), dict)
+        else payload.get("topic")
+    )
+    if isinstance(primary, str) and primary in values:
+        raise Problem("INVALID_REQUEST")
+    return new, note, tuple(values)
+
+
 def preview(state, key, task, drive, root, client, message, payload):
     if drive.marker() != task["marker"]:
         raise Problem("VAULT_CHANGED")
@@ -112,6 +145,8 @@ def preview(state, key, task, drive, root, client, message, payload):
     mode = payload.pop("mode", None)
     if len(api.video_modes(task["remote"])) > 1 and mode is None:
         raise Problem("MODE_REQUIRED")
+    if task["remote"].get("kind") != "brief":
+        _payload_parts(payload)
     info, text = worker_client.document(client, task, mode)
     similar = []
     if info["kind"] == "brief":
@@ -158,6 +193,8 @@ def preview(state, key, task, drive, root, client, message, payload):
     response.update(
         files=list(changes), images=result.get("images", 0), source=result["source"]
     )
+    if "selected_topics" in result:
+        response["selected_topics"] = result["selected_topics"]
     if "pc_assets" in task:
         response["media"] = task["pc_assets"]["prefix"]
     return response
@@ -223,14 +260,7 @@ def release(state, key, task):
 
 def stage(drive, root, payload, video, body, timeline, checkout=None):
     similar = []
-    new = "new_topic" in payload
-    note = payload.get("note")
-    if (
-        set(payload) != {"job", "note", "new_topic" if new else "topic"}
-        or not isinstance(note, dict)
-        or set(note) != {"reason", "limits", "summary"}
-    ):
-        raise Problem("INVALID_NOTE")
+    new, note, additional = _payload_parts(payload)
     before, rows = checkout or drive.checkout(root)
     item = (
         creation.specification(payload["new_topic"])
@@ -240,6 +270,8 @@ def stage(drive, root, payload, video, body, timeline, checkout=None):
     if not item:
         raise Problem("INVALID_CHOICE")
     slug = item["slug"]
+    if slug in additional:
+        raise Problem("INVALID_REQUEST")
     reason = notes.plain(note["reason"])
     old = notes.source(root, video["id"])
     if old and old.read_bytes() != body.encode():
@@ -254,10 +286,25 @@ def stage(drive, root, payload, video, body, timeline, checkout=None):
     )
     if new:
         result, changes, similar = creation.stage(
-            root, drive, rows, before, item, video, interpretation
+            root,
+            drive,
+            rows,
+            before,
+            item,
+            video,
+            interpretation,
+            additional_topics=additional,
         )
     else:
-        result, changes = notes.stage(root, rows, before, video, interpretation, slug)
+        result, changes = notes.stage(
+            root,
+            rows,
+            before,
+            video,
+            interpretation,
+            slug,
+            additional=additional,
+        )
     item = dict(item, new=new, reason=reason)
     detail = changes[result["interpretation"]].decode()
     return before, item, result, changes, detail, similar
@@ -270,7 +317,11 @@ def attach(state, drive, root, scope, message, payload):
         key = worker_client.identify(data.pop("url"), allow_redirect=False)
     else:
         key = data.pop("video_id", None)
-        if not isinstance(key, str) or not re.fullmatch("local-[0-9a-f]{10}", key):
+        if (
+            not isinstance(key, str)
+            or key != scan.normalize_video_id(key)
+            or not scan.is_video_id(key)
+        ):
             raise Problem("INVALID_REQUEST")
     marker = drive.marker()
     checkout = drive.checkout(root)
@@ -309,4 +360,7 @@ def attach(state, drive, root, scope, message, payload):
         proposal=dict(result=result, files=archive_state.encode_changes(changes, {})),
     )
     preview = _preview_response(state, data["job"], receipt, message, [item], detail, similar)
-    return dict(preview, source=result["source"], files=list(changes))
+    response = dict(preview, source=result["source"], files=list(changes))
+    if "selected_topics" in result:
+        response["selected_topics"] = result["selected_topics"]
+    return response

@@ -308,6 +308,9 @@ class Actions:
                     "commit_change",
                     "preserve_file",
                     "authorize_job",
+                ) and not (
+                    tool == "preview_change"
+                    and data.get("match_topics") is True
                 ):
                     self._note_request(scope, caller.message_id, tool)
                 with tempfile.TemporaryDirectory() as td:
@@ -371,7 +374,13 @@ class Actions:
             "read_image",
             "preserve_file",
             "release_job",
-        ) or (tool == "preview_change" and data.keys() & {"job", "url", "video_id"}):
+        ) or (
+            tool == "preview_change"
+            and (
+                data.keys() & {"job", "url", "video_id"}
+                or data.get("match_topics") is True
+            )
+        ):
             from .jobs import run
 
             return run(self, caller, scope, tool, data, root)
@@ -672,7 +681,14 @@ def describe(key, task):
         return {"job": key, "status": "uploaded", **task["upload"]}
     extras = {
         k: task[k]
-        for k in ("file_info", "link", "images", "source", "media")
+        for k in (
+            "file_info",
+            "link",
+            "images",
+            "source",
+            "media",
+            "selected_topics",
+        )
         if k in task
     }
     markdown, next_page = query.redacted_preview(

@@ -13,7 +13,9 @@ from hydrolitagent.topics import cli, config
 
 
 def link_fields(link):
-    if not isinstance(link, dict) or link.keys() - {"url", "title"}:
+    if not isinstance(link, dict) or link.keys() - {"url", "title", "as_link"}:
+        raise Problem("INVALID_LINK")
+    if "as_link" in link and type(link["as_link"]) is not bool:
         raise Problem("INVALID_LINK")
     url = link.get("url")
     if not clean(url, 2048) or not url.startswith(("https://", "http://")):
@@ -84,6 +86,7 @@ def stage(drive, root, data, file):
     source, title = (
         link_fields(data["link"]) if link else (str(file) if file else "", "")
     )
+    as_link = bool(data["link"].get("as_link", False)) if link else False
     if new and not source:
         # The existing fast path reads only the catalog until the user confirms.
         files, similar, route, paths = creation.catalog_preview(root, drive, spec)
@@ -136,7 +139,6 @@ def stage(drive, root, data, file):
     old, warnings = config.load_refs(refs)
     if warnings:
         raise Problem("REF_CONFLICT")
-    original = refs.read_bytes() if refs.exists() else b""
     if file:
         material = item["path"] + "/materials/" + file.name
         if material in before:
@@ -157,6 +159,7 @@ def stage(drive, root, data, file):
             sub="",
             move=False,
             link=False,
+            as_link=as_link,
             dest=None,
             dry_run=False,
             no_build=True,
@@ -165,18 +168,9 @@ def stage(drive, root, data, file):
     if added["action"] == "unchanged":
         return None
     if link:
-        # Preserve hand-written comments while using the CLI's ref normalization.
-        current, _ = config.load_refs(refs)
-        if len(current) == len(old) + 1 and current[:-1] == old:
-            refs.write_bytes(original)
-            cli.record_video_ref(refs, old, current[-1])
-        elif not (
-            added["kind"] == "video"
-            and added["value"].startswith("youtube-")
-            and cli.youtube_placeholder(added["value"]) in old
-            and len(current) == len(old)
-            and any(r.kind == "video" and r.value == added["value"] for r in current)
-        ):
+        # The shared CLI appends without consuming refs or comments; verify it.
+        current, warnings = config.load_refs(refs)
+        if warnings or len(current) != len(old) + 1 or current[:-1] != old:
             raise Problem("REF_CONFLICT")
         result["link"] = added["value"]
         changes[refs.relative_to(root).as_posix()] = refs.read_bytes()

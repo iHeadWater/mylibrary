@@ -162,7 +162,8 @@ _TOOLS = {
     "preserve_file": (ARCHIVE_WRITE, "job confirmation"),
     "preview_change": (
         ARCHIVE_WRITE,
-        "topic new_topic link attachment job note video_id url web_note request_id mode",
+        "topic new_topic link attachment job note video_id url web_note request_id mode "
+        "additional_topics match_topics",
     ),
     "commit_change": (ARCHIVE_WRITE, "job confirmation"),
     "pending_change": (ARCHIVE_WRITE, ""),

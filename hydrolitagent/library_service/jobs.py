@@ -4,11 +4,12 @@ import base64
 import secrets
 import time
 
-from hydrolitagent.archive import attachments, query
+from hydrolitagent.archive import attachments, notes, query
 from hydrolitagent.archive import state as archive_state
 from hydrolitagent.common import Problem
 from hydrolitagent.library_service.actions import PREVIEW_PAGE, describe, fingerprint
 from hydrolitagent.literature.video_notes import modes, online
+from hydrolitagent.topics import scan
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
 from hydrolitagent.worker import delivery
@@ -166,7 +167,69 @@ def same_request(path, task, data):
     ) == api.identity(data)
 
 
+def _discovery_source(data):
+    if not isinstance(data, dict):
+        raise Problem("INVALID_REQUEST")
+    keys = set(data)
+    if "job" in keys:
+        if not keys <= {"job", "match_topics", "mode"}:
+            raise Problem("INVALID_REQUEST")
+        return "job"
+    if keys == {"url", "match_topics"}:
+        return "url"
+    if keys == {"video_id", "match_topics"}:
+        return "video_id"
+    raise Problem("INVALID_REQUEST")
+
+
+def discovery(engine, caller, scope, data, root):
+    """Read-only topic discovery for one exact video source and mode."""
+
+    source = _discovery_source(data)
+    if source == "job":
+        key = data.get("job")
+        if not isinstance(key, str) or not api.JOB.fullmatch(key):
+            raise Problem("INVALID_JOB")
+        task = engine.load(key, scope)
+        engine.require_task(caller, task)
+        spec = task.get("remote")
+        if not isinstance(spec, dict) or spec.get("kind") not in ("video", "file"):
+            raise Problem("INVALID_REQUEST")
+        if not task.get("granted"):
+            raise Problem("CLOUD_CONFIRMATION_REQUIRED")
+        mode = data.get("mode")
+        available = api.video_modes(spec)
+        if len(available) > 1 and mode is None:
+            raise Problem("MODE_REQUIRED")
+        if mode is not None and mode not in available:
+            raise Problem("INVALID_REQUEST")
+        video_key = spec.get("id")
+        if not isinstance(video_key, str) or not video_key:
+            raise Problem("INVALID_REQUEST")
+        matched = notes.discover(
+            engine.drive, root, video_key, require_source=False
+        )
+    else:
+        raw = data[source]
+        if source == "url":
+            video_key = worker_client.identify(raw, allow_redirect=False)
+        else:
+            if (
+                not isinstance(raw, str)
+                or raw != scan.normalize_video_id(raw)
+                or not scan.is_video_id(raw)
+            ):
+                raise Problem("INVALID_REQUEST")
+            video_key = raw
+        matched = notes.discover(engine.drive, root, video_key, require_source=True)
+    return {"status": "discovery", "matched_topics": matched}
+
+
 def preview_change(engine, caller, scope, data, root):
+    if "match_topics" in data:
+        if data["match_topics"] is not True:
+            raise Problem("INVALID_REQUEST")
+        return discovery(engine, caller, scope, data, root)
     key = data.get("job")
     attaching = key is None
     if not attaching:
@@ -207,7 +270,7 @@ def preview_change(engine, caller, scope, data, root):
             required=required,
             preview_message=caller.message_id,
         )
-        for name in ("source", "media", "images"):
+        for name in ("source", "media", "images", "selected_topics"):
             if name in answer:
                 staged[name] = answer[name]
         staged.pop("approved", None)
@@ -243,7 +306,7 @@ def preview_change(engine, caller, scope, data, root):
         required=["archive.write", "notes.read"],
         preview_message=caller.message_id,
     )
-    for name in ("source", "media", "images"):
+    for name in ("source", "media", "images", "selected_topics"):
         if name in answer:
             staged[name] = answer[name]
     staged.pop("approved", None)

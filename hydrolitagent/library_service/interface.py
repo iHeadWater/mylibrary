@@ -9,6 +9,7 @@ from hydrolitagent.literature.video_notes import modes
 
 ID = "^[a-f0-9]{20}$"
 REQUEST_ID = "^[a-zA-Z0-9_-]{1,96}$"
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 TEXT = {"type": "string", "minLength": 1}
 JOB = {"type": "string", "pattern": ID}
 
@@ -36,8 +37,15 @@ FIELDS = {
     "new_topic": obj(
         slug=TEXT, title=TEXT, goal=TEXT, steps={"type": "array", "items": TEXT}
     ),
-    "link": obj(url=TEXT, title=TEXT),
+    "link": obj(url=TEXT, title=TEXT, as_link={"type": "boolean"}),
     "note": obj(summary=TEXT, reason=TEXT, limits=TEXT),
+    "additional_topics": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": True,
+        "items": TEXT,
+    },
+    "match_topics": {"type": "boolean"},
     "url": TEXT,
     "video_id": TEXT,
     "brief": obj(paper={"type": "object"}, body=TEXT),
@@ -59,7 +67,8 @@ OPERATIONS = {
         "预览新建主题、添加链接、附件或网页笔记，或归档 Worker 成果。通常选 topic 或 new_topic，视频另附 note。快读卡只需 job。",
         (),
         (
-            "topic", "new_topic", "link", "attachment", "job", "note", "video_id", "url", "web_note", "mode",
+            "topic", "new_topic", "link", "attachment", "job", "note", "video_id",
+            "url", "web_note", "mode", "additional_topics", "match_topics",
         ),
     ),
     "commit_change": (
@@ -129,6 +138,53 @@ def valid_request_id(value):
     return isinstance(value, str) and re.fullmatch(REQUEST_ID, value) is not None
 
 
+def _validate_preview(args):
+    if "link" in args:
+        link = args["link"]
+        if (
+            not isinstance(link, dict)
+            or link.keys() - {"url", "title", "as_link"}
+            or not isinstance(link.get("url"), str)
+            or not link["url"]
+            or ("title" in link and not isinstance(link["title"], str))
+            or ("as_link" in link and type(link["as_link"]) is not bool)
+        ):
+            raise Problem("INVALID_REQUEST")
+    if "match_topics" in args:
+        if args["match_topics"] is not True:
+            raise Problem("INVALID_REQUEST")
+        keys = set(args) - {"vault", "match_topics"}
+        if "job" in keys:
+            if keys - {"job", "mode"}:
+                raise Problem("INVALID_REQUEST")
+        elif keys not in ({"url"}, {"video_id"}):
+            raise Problem("INVALID_REQUEST")
+    if "additional_topics" in args:
+        values = args["additional_topics"]
+        if (
+            not isinstance(values, list)
+            or not values
+            or any(
+                not isinstance(value, str) or SLUG.fullmatch(value) is None
+                for value in values
+            )
+            or len(set(values)) != len(values)
+            or not args.keys() & {"job", "url", "video_id"}
+            or not ("topic" in args or "new_topic" in args)
+        ):
+            raise Problem("INVALID_REQUEST")
+        primary = args.get("topic")
+        if not isinstance(primary, str):
+            new = args.get("new_topic")
+            primary = (
+                new.get("slug")
+                if isinstance(new, dict) and isinstance(new.get("slug"), str)
+                else None
+            )
+        if primary is not None and primary in values:
+            raise Problem("INVALID_REQUEST")
+
+
 def validate(name, args, *, local):
     _, required, optional = OPERATIONS[name]
     message = None
@@ -149,6 +205,8 @@ def validate(name, args, *, local):
         *optional,
     }:
         raise Problem("INVALID_REQUEST")
+    if name == "preview_change":
+        _validate_preview(args)
     return message
 
 
