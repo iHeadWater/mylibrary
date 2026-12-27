@@ -8,7 +8,7 @@ from hydrolitagent.literature.video_notes import online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.storage.drive import CATALOG, MANIFEST, digest
 from hydrolitagent.topics import cli, scan, search
-from hydrolitagent.topics.config import SLUG_PATTERN, Ref, load_refs, topic_video_ids
+from hydrolitagent.topics.config import SLUG_PATTERN, Ref, load_refs
 from hydrolitagent.topics.scan import parse_frontmatter, video_paths
 
 CATALOG_MD = "topics/_generated/_topics.md"
@@ -135,7 +135,8 @@ def discover(drive, root, key, *, require_source=False):
 
     _, rows = drive.checkout(root)
     items = catalog(root, rows)
-    found = scan.match_videos(scan.scan_videos(root), key)
+    index = scan.build_video_index(scan.scan_videos(root))
+    found = index.match(key)
     if len(found) > 1:
         raise Problem("DUPLICATE_VIDEO")
     if require_source:
@@ -148,7 +149,7 @@ def discover(drive, root, key, *, require_source=False):
         meta = parse_frontmatter(text)
         if meta.get("source_id") != "video:" + key:
             raise Problem("SOURCE_CONFLICT")
-    aliases = scan.video_aliases(found[0]) if found else ()
+    aliases = index.resolved_aliases(found[0]) if len(found) == 1 else ()
     return [
         entry.mapping.slug
         for entry in search.video_topic_matches(items, key, aliases=aliases)
@@ -170,21 +171,21 @@ def _pc_parts(video):
 
 def stage_video(root, folder, video, note, slug, targets, text, timeline):
     bv = video["id"]
-    found = scan.match_videos(scan.scan_videos(root), bv)
+    index = scan.build_video_index(scan.scan_videos(root))
+    found = index.match(bv)
     if len(found) > 1:
         raise Problem("DUPLICATE_VIDEO")
     existing = found[0] if found else None
+    aliases = index.resolved_aliases(found[0]) if len(found) == 1 else ()
     body = text.encode()
     if existing is not None:
         if existing.path.read_bytes() != body:
             raise Problem("SOURCE_CONFLICT")
         full = existing.path
-        aliases = scan.video_aliases(existing)
     else:
         full = root / "sources/videos" / (folder_name(video) + ".md")
         if full.exists():
             raise Problem("SOURCE_CONFLICT")
-        aliases = ()
     detail = folder / "materials/视频解读" / full.name
     if detail.exists():
         raise Problem("INTERPRETATION_EXISTS")
@@ -246,13 +247,8 @@ def _verify(root, entries, slug, video, aliases, full, detail, link_url):
         if warnings:
             raise Problem("REF_CONFLICT")
         if link_url is None:
-            wanted = {scan.normalize_video_id(bv)}
-            wanted.update(scan.normalize_video_id(value) for value in aliases)
-            registered = {
-                scan.normalize_video_id(value)
-                for value in topic_video_ids(entry.mapping, refs_now)
-            }
-            if not (wanted & registered):
+            current = search.Entry(entry.mapping, entry.headings, refs_now)
+            if not search.entry_registers_video(current, bv, aliases=aliases):
                 raise Problem("INDEX_INCOMPLETE")
 
 

@@ -112,7 +112,9 @@ _FRONTMATTER = re.compile(
     r"(?P<body>.*?)(?P<close>\r?\n---[ \t]*(?=\r?\n|\Z))",
     re.S,
 )
-_FILE_LINE = re.compile(r"^(?P<indent>[ \t]*)file[ \t]*:(?P<value>.*)$")
+_FILE_LINE = re.compile(
+    r"""^(?P<indent>[ \t]*)(?P<key>file|"file"|'file')[ \t]*:(?P<value>.*)$"""
+)
 _DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 _LOCAL_FILE = "[本机文件]"
 
@@ -236,7 +238,8 @@ def _redact_frontmatter_file_fields(body):
         if _file_field_needs_mask(match.group("value"), len(block) > 1):
             output.append(
                 match.group("indent")
-                + 'file: "'
+                + match.group("key")
+                + ': "'
                 + _LOCAL_FILE
                 + '"'
                 + _line_parts(block[-1])[1]
