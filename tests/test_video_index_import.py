@@ -668,3 +668,95 @@ def test_subtopic_inline_empty_refs_preview_write_and_repeat(tmp_path, capsys):
     assert repeat["ok"] is True
     assert refs.read_bytes() == refs_before
     assert generated.read_bytes() == page_before
+
+
+def test_bilibili_legacy_stem_discovery_does_not_rebind_demo(tmp_path, capsys):
+    bv = "BV1REx46NEc4"
+    vault = _vault(tmp_path)
+    _topic(vault, "a", "A")
+    _topic(vault, "b", "B")
+
+    work = tmp_path / "bilibili-work"
+    brief = work / "modes" / "brief"
+    brief.mkdir(parents=True)
+    meta = {
+        "id": bv,
+        "source": "bilibili",
+        "title": "Demo",
+        "date": "2026-12-27",
+        "duration": 42,
+        "webpage_url": "https://www.bilibili.com/video/" + bv,
+    }
+    work.joinpath("meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False), encoding="utf-8",
+    )
+    brief.joinpath("meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False), encoding="utf-8",
+    )
+    brief.joinpath("note.md").write_text(
+        "---\ntitle: Demo\n"
+        'source_id: "video:' + bv + '"\n'
+        "platform: bilibili\n"
+        "duration_s: 42\n"
+        "---\n\n# Demo\n",
+        encoding="utf-8",
+    )
+    brief.joinpath("note.html").write_text(
+        '<html><body><video src="../media.mp4"></video></body></html>',
+        encoding="utf-8",
+    )
+
+    assert pc.main(_import_args(
+        work, vault, "--topic", "b", "--into-vault",
+    )) == 0
+    capsys.readouterr()
+
+    folder = vault / "sources" / "videos"
+    legacy = folder / "First（BV1REx46NEc4）.md"
+    legacy.write_text(
+        "---\ntitle: First\nplatform: bilibili\n---\n",
+        encoding="utf-8",
+    )
+    mapping_a = vault / "topics" / "a" / "mapping.toml"
+    mapping_a.write_text(
+        'topic = "a"\n'
+        'title = "A"\n'
+        'themes = []\n'
+        'videos = ["First（BV1REx46NEc4）"]\n',
+        encoding="utf-8",
+    )
+
+    assert cli.main([
+        "build", "--topic", "a", "--vault", str(vault), "--json",
+    ]) == 0
+    capsys.readouterr()
+    page_a = (vault / "topics" / "_generated" / "a.md").read_text(
+        encoding="utf-8",
+    )
+    assert "Demo" in page_a
+
+    refs_a = vault / "topics" / "a" / "refs.toml"
+    refs_before = refs_a.read_bytes()
+
+    preview = _import_args(work, vault, "--match-topics")
+    assert pc.main(preview) == 0
+    preview_report = json.loads(capsys.readouterr().out)
+    assert preview_report["matched_topics"] == ["a", "b"]
+    assert refs_a.read_bytes() == refs_before
+
+    assert pc.main(_import_args(
+        work, vault, "--topic", "a", "--into-vault",
+    )) == 0
+    write_report = json.loads(capsys.readouterr().out)
+    assert write_report["ok"] is True
+    assert refs_a.read_bytes() == refs_before
+
+    show = cli.show_topic(vault, "a")
+    assert show["videos"] == ["First（BV1REx46NEc4）"]
+    page_after = (vault / "topics" / "_generated" / "a.md").read_text(
+        encoding="utf-8",
+    )
+    video_section = page_after.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in video_section.splitlines() if line.startswith("- ")]
+    assert len(rows) == 1
+    assert "Demo" in rows[0]
