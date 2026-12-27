@@ -607,3 +607,64 @@ def test_no_html_link_removes_attached_draft_marker_only_from_published_note(
     )
     assert "打开交互式视频笔记" not in generated
     assert note.read_bytes() == draft_before
+
+
+def test_subtopic_inline_empty_refs_preview_write_and_repeat(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = []\n'
+        "\n[subtopics.learning]\n"
+        'title = "Learning"\n'
+        f'videos = ["{LOCAL_ID}"]\n',
+        encoding="utf-8",
+    )
+    refs = vault / "topics" / "demo" / "refs.toml"
+    refs.write_text("ref = []\n", encoding="utf-8")
+    work = _brief_work(tmp_path)
+
+    for slug in ("demo",):
+        assert cli.main([
+            "build", "--topic", slug, "--vault", str(vault), "--json",
+        ]) == 0
+    capsys.readouterr()
+    refs_before = refs.read_bytes()
+
+    preview_args = _import_args(
+        work, vault, "--match-topics",
+    )
+    assert pc.main(preview_args) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["ok"] is True
+    assert preview["dry_run"] is True
+    assert preview["selected_topics"] == ["demo"]
+    assert refs.read_bytes() == refs_before
+    assert not (vault / "sources" / "videos").exists()
+
+    write_args = _import_args(
+        work, vault, "--topic", "demo", "--into-vault",
+    )
+    assert pc.main(write_args) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["ok"] is True
+    assert first["dry_run"] is False
+    assert refs.read_bytes() == refs_before
+
+    generated = vault / "topics" / "_generated" / "demo.md"
+    page_before = generated.read_bytes()
+    text = generated.read_text(encoding="utf-8")
+    video_section = text.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in video_section.splitlines() if line.startswith("- ")]
+    assert len(rows) == 1
+    assert LOCAL_TITLE in rows[0]
+    assert "Learning" in rows[0]
+
+    assert pc.main(write_args) == 0
+    repeat = json.loads(capsys.readouterr().out)
+    assert repeat["ok"] is True
+    assert refs.read_bytes() == refs_before
+    assert generated.read_bytes() == page_before
