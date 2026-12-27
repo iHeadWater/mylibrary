@@ -174,7 +174,7 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 ### 链接、普通附件与网页笔记
 
 - `preview_change` 可以组合 `new_topic` 或 `topic` 与 `link`、`attachment` 或 `web_note`，但不能同时使用互斥来源。预览在临时副本中完成，不改库。
-- 给视频单集地址加 `link.as_link: true` 时，即使该视频已有归档笔记，也只把它保存为原始链接，保持 raw link 状态，不修改已有笔记或增加视频登记；命令行对应 `topics add --as-link`。原始链接、仅笔记与合并条目见[主题素材说明](topics.md#video-states)，旧库不做追溯迁移。
+- 给视频单集地址加 `link.as_link: true` 时，即使该视频已有归档笔记，也只把它保存为原始链接，不修改已有笔记或增加视频登记；命令行对应 `topics add --as-link`。原始链接、仅笔记与合并条目见[主题素材说明](topics.md#video-states)。
 - 普通文件先通过 `POST /v1/files` 获取附件任务号；桌面宿主可用 `upload --file <本地文件> --request-id <标识>`。服务端只收文件名、大小、字节流和 SHA-256：单份普通文件上限 4 MiB，视频上限 2 GiB，`POST /v1/files` 通道单次上限 2048 MiB；暂存总量 3 GiB，接收前需至少保留约 1 GiB 可用空间。取消上传任务会释放未使用的暂存件。
 - 网页笔记复用本地采集的 `schema_version=1`、`source`、`note` 证据校验；只有标题不能发布正文；同一来源相同内容可追加主题，不同内容拒绝覆盖。笔记写入 `sources/web/<来源标识>.md`，链接与文件引用登记到主题。
 - 查看预览后另行批准 `commit_change`。发布器逐批比对快照、拒绝覆盖未知文件、回读校验，完成后用 `get_receipt` 回查路径与 `publish_version`。
@@ -195,7 +195,7 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 
 **先发现候选，再选择主题。** 对已完成的计算任务，或已归档视频来源（`url` / `video_id`），只传来源和 `match_topics: true`（多个模式时另传 `mode`）调用 `preview_change`。返回 `status="discovery"` 和按标识排序的 `matched_topics`（所有匹配的已有主题标识），不写库、不签发批准、不消耗任务，也不占用后续真实提案的锁；随后仍可用同一任务正常预览归档。发现匹配已登记的视频和已保存的视频原链接，覆盖默认位置与登记位置的主题。发现结果只用于选择，不能直接提交。
 
-**归档到多个主题。** 正常 `preview_change` 仍传已有 `job` 或 `url` / `video_id`，再传主主题 `topic`（或 `new_topic`）、`note`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表）。只有主主题需要解读；其余选中主题复用同一份完整笔记，通过视频登记关联并重建各自的素材索引。预览返回排序后的 `selected_topics`（含主主题和额外主题的标识列表）与包含全部改动的 `files`。`commit_change` 保持不变，只与预览绑定，不能通过提交参数扩大选择；回执保留主题、来源与索引信息并包含 `selected_topics`。未知、重复或无效的额外主题在改动前失败，篡改的选择在写入前失败。原有权限、重复与过期检查、分页、脱敏、字节重放和失败重试规则不变，已有单主题接口继续可用。不要输出或传入主机绝对路径；这些发现、批准和写入不适用于 Windows 本机只读 MCP。
+**归档到多个主题。** 正常 `preview_change` 仍传已有 `job` 或 `url` / `video_id`，再传主主题 `topic`（或 `new_topic`）、`note`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表）。只有主主题需要解读；其余选中主题复用同一份完整笔记，通过视频登记关联并重建各自的素材索引。预览返回排序后的 `selected_topics`（含主主题和额外主题的标识列表）与包含全部改动的 `files`。`commit_change` 保持不变，只与预览绑定，不能通过提交参数扩大选择；回执保留主题、来源与索引信息并包含 `selected_topics`。未知、重复或无效的额外主题在改动前失败，篡改的选择在写入前失败。原有权限、重复与过期检查、分页、脱敏、字节重放和失败重试规则不变，已有单主题接口继续可用。不要输出或传入主机绝对路径。
 
 已有视频笔记要追加到另一个主题时，用 `url` 或 `video_id` 复用正文、逐字稿和配图，需 `notes.read` 和 `archive.write`。只保存链接时直接预览 `link`，无需生成空笔记。取消计算不会删除已经备份的原片。
 

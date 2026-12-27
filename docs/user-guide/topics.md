@@ -220,7 +220,7 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 ### 写入边界与登记语义 {#writer-boundaries}
 
-- **写入范围**：`build` 只写 `topics/_generated/`（全部主题的生成页与位置清单）；`new` 只补缺失脚手架并在 `--path` 时写 `_registry.toml`；`add` 写 `refs.toml` 或复制/移动素材并默认重建；`remove` 删除引用或把素材移入回收目录。带 `--topic` 的 `video import --into-vault` 通过同一写入器登记视频引用、重建并核对选中的主题，不写未选主题、手改的生成页、`mapping.toml`、`themes/`、`reading/` 或 `cards/`。只读命令（`list`、`show`、`search`，以及不带 `--into-vault` 或只带 `--match-topics` 的导入预演）不写盘。
+- **写入范围**：`build` 只写 `topics/_generated/`（全部主题的生成页与位置清单）；`new` 只补缺失脚手架并在 `--path` 时写 `_registry.toml`；`add` 写 `refs.toml` 或复制/移动素材并默认重建；`remove` 删除引用或把素材移入回收目录。带 `--topic` 的 `video import --into-vault` 按需写入或复用 `sources/videos/`、`media/videos/` 与 `log.md`，再通过同一写入器登记视频引用、重建并核对选中的主题；不改未选主题的引用与生成页，不写手改的生成页、`mapping.toml`、`themes/`、`reading/` 或 `cards/`。只读命令（`list`、`show`、`search`，以及不带 `--into-vault` 或只带 `--match-topics` 的导入预演）不写盘。目标脏污或冲突在写入前拒绝；写入中途失败回报 `partial=true` 并可重跑恢复，不报告成功。
 - **视频成员**：成员是 `mapping.toml` 的 `videos`、各子题 `videos` 和 `refs.toml` 的 `kind = "video"` 按稳定视频 ID 去重后的保序并集；原始链接 `kind = "link"` 不算正式成员，但精确识别为同一单视频地址时参与候选发现。明确 `source_id` 优先于文件名别名，只有缺少 `source_id` 的旧笔记才回退到 BV 文件名。生成页按同一 ID 将原链接、笔记和播放器合并为一行，不消耗或重复原链接。
 - **登记位置**：默认位置在 `topics/<slug>/`，其他位置只登记在 `topics/_registry.toml`。候选发现、`topics show` 和带 `--topic` 的导入都按同一套解析覆盖默认和登记主题，并按标识排序；写入沿用登记路径，不搬动目录、不改注册表。登记路径缺失、越界、重定向或重复标识是配置错误，写入前拒绝，不回退到默认位置。
 - **不追溯迁移**：已有笔记、原始链接、旧占位链接和生成页按当前规则重新计算；不自动重写旧引用或改变其状态。只刷新播放器用 `--link-only`，它不登记主题、不改引用和日志。
@@ -235,7 +235,7 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 ## 与视频笔记的关系
 
-先生成[视频笔记](video-notes.md)，查看 `note.md` 和配图，再预演导入。若主题库和文献产物根不同，命令都要加同一个 `--vault "<库根>"`；首次使用先按[选择主题库](#vault)确认，不要让助手把未确认的默认位置自动写入。
+先生成[视频笔记](video-notes.md)，查看 `note.md` 和配图，再预演导入。若主题库和文献产物根不同，命令都要加同一个 `--vault "<库根>"`；首次使用先按[选择主题库](#vault)确认。
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
@@ -247,7 +247,7 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --va
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --json
 ```
 
-不加 `--into-vault` 时只预演，不写笔记、引用或索引。成功 JSON 含 `ok=true`、`matched_topics`（所有匹配的已有主题标识，已排序）、`selected_topics`（本次选择的标识）和 `dry_run`。`--match-topics` 在本版本只用于候选发现预演；实际写入必须逐个写明确认过的 `--topic`。`--topic` 只接受已有主题，也能选择登记在 `topics/_registry.toml` 的任意位置主题，以及尚无该视频链接的主题。
+不加 `--into-vault` 时只预演，不写笔记、引用或索引。成功 JSON 含 `operation="video_import"`、`ok=true`、`matched_topics`（全部匹配的已有主题标识，已排序）、`selected_topics`（本次选择，去重并排序）、`dry_run`、`note` 和 `exit_code=0`；`note` 是当前机器绝对路径，不要粘贴到共享文档。`--match-topics` 与 `--topic` 不能同时使用，本版本只用于候选发现预演；写入时带 `--match-topics` 会返回 `MATCH_TOPICS_REQUIRES_EXPLICIT_SELECTION`，需改用用户确认过的重复 `--topic`。`--topic` 只接受已有主题（不存在返回 `TOPIC_NOT_FOUND`），也支持登记位置的主题和尚无该视频链接的主题；其余字段与错误格式见[视频笔记](video-notes.md#import)。
 
 由用户从候选中确认准确主题列表并**单独批准归档**后，再写入：
 
@@ -255,6 +255,6 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --va
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --topic <另一主题> --into-vault --json
 ```
 
-带主题的 `--into-vault` 在一次调用里写入或复用笔记、登记所选主题的视频引用、重建并核对索引，不用再手工运行 `topics add` 或 `topics build`。完成后用 `topics show <slug> --json` 或生成页立即核对；同一命令重复执行会复用同一笔记，不再重复追加日志或引用。目标已手改、无效或同一视频 ID 已有多份冲突笔记时整次拒绝，不会报告部分成功。仅省略全部主题参数时才保持原有独立导入行为。模式、播放器、`--link-only` 与 `--no-html-link` 见[视频笔记](video-notes.md#import)。
+带主题的 `--into-vault` 在一次调用里写入或复用笔记、登记所选主题的视频引用、重建并核对索引，成功 JSON 还会返回 `vault` 和逐主题 `verification`；不需要再手工运行 `topics add` 或 `topics build`，完成后可用 `topics show <slug> --json` 或生成页复核。相同命令重复执行会复用同一笔记，不重复追加日志或引用。目标脏污、无效、生成页被手改或同一视频 ID 有冲突笔记时在写入前拒绝（`ok=false`、`exit_code=2`）；写入中途失败返回 `ok=false`、`partial=true`、可恢复标记及失败主题，可修复后重跑恢复。仅省略全部主题参数时才保持原有独立导入行为；模式、播放器、`--link-only`、`--no-html-link` 和完整字段见[视频笔记](video-notes.md#import)。
 
-给助手的流程：先用 `uv run hydrolitagent topics config show --json` 核对已确认且可用的主题库（未确认时请用户选定并保存，不自动传默认位置）；预演后把全部候选主题展示给用户，只把用户明确确认的列表作为重复的 `--topic` 写入，并在写入后立即核对索引。不要在文档、聊天或提交中写入实际个人路径。共享库的远程发现、独立批准与多主题选择见[审批归档](library-archive.md#worker-jobs)。
+给助手：先按[选择主题库](#vault)核对已确认且可用的库；预演后展示全部候选，只把用户确认的列表作为重复 `--topic` 写入并核对结果。共享库的远程发现、独立批准与多主题选择见[审批归档](library-archive.md#worker-jobs)。

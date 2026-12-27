@@ -22,7 +22,7 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
 
 ## 本机导入与主题库
 
-导入到主题前先运行 `uv run hydrolitagent topics config show --json`。只在 `confirmed` 与 `available` 都为真时继续；未确认时请用户选定并保存主题库，不要自动把默认位置传给 `--vault`。同一任务的所有主题命令使用同一个已确认的 `--vault "<库根>"`，不要在聊天、文档或提交中写出实际个人路径。
+导入到主题前先运行 `uv run hydrolitagent topics config show --json`。实际写入只在 `confirmed` 与 `available` 都为真时继续；未确认时请用户选定并保存主题库，不要自动把默认位置传给 `--vault`。只读预演可直接用明确的 `--vault <路径>` 临时核对。同一任务的所有主题命令使用同一个已确认的 `--vault "<库根>"`，不要在聊天、文档或提交中写出实际个人路径。
 
 1. 先只读预演，不加 `--into-vault`。用 `--match-topics` 列出全部匹配的已有主题，或用重复的 `--topic <标识>` 查看指定的已有主题：
 
@@ -30,7 +30,7 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
    uv run --locked --extra video-notes hydrolitagent video import <来源> --vault "<库根>" --match-topics --json
    ```
 
-   成功 JSON 含 `ok=true`、`matched_topics`（全部匹配的已有主题标识，已排序）、`selected_topics` 和 `dry_run=true`。预演不写笔记、引用或索引。`--match-topics` 在本版本只用于发现预演，不能用于写入；显式 `--topic` 可选择尚无该视频链接的已有主题，也包括登记在 `topics/_registry.toml` 的任意位置主题。
+   成功 JSON 含 `operation="video_import"`、`ok=true`、`matched_topics`（全部匹配的已有主题标识，已排序）、`selected_topics`（本次选择，去重并排序）、`dry_run=true`、`note` 和 `exit_code=0`；`note` 是当前机器绝对路径，不要在会话中泄露。预演不写笔记、引用或索引。`--match-topics` 与 `--topic` 不能同时使用；本版本只用于发现预演，带 `--into-vault` 会被 `MATCH_TOPICS_REQUIRES_EXPLICIT_SELECTION` 拒绝。显式 `--topic` 只接受已有主题（不存在返回 `TOPIC_NOT_FOUND`），可选择尚无该视频链接的已有主题，也包括登记在 `topics/_registry.toml` 的任意位置主题。
 2. 把全部候选（`matched_topics`）和预演结果展示给用户，请用户确认准确主题列表，并另行取得归档批准。不要把全部候选自动当成已选，也不要替用户归档。
 3. 获批后只用明确确认的列表，重复 `--topic` 并加 `--into-vault`：
 
@@ -38,10 +38,10 @@ description: Use MyLibrary's standalone CLI, MCP, or authenticated video API for
    uv run --locked --extra video-notes hydrolitagent video import <来源> --vault "<库根>" --topic <主题1> --topic <主题2> --into-vault --json
    ```
 
-   带主题写入会在一次调用中登记、重建并核对选中主题的索引，**不需要**再手工运行 `topics add` 或 `topics build`；立即用 `topics show <slug> --json` 或生成页核对，再报告结果。相同命令重复执行会复用同一笔记，不重复追加日志或引用。
-4. 目标已手改、无效，或同一视频 ID 已有冲突笔记时整次失败，不报告部分成功。报告原因并停止，不自行清理、覆盖或改用未确认主题。
+   带主题写入会在一次调用中登记、重建并核对选中主题的索引，成功 JSON 含 `ok=true`、`dry_run=false`、`matched_topics`、`selected_topics`、`vault`、`note`、逐主题 `verification` 与 `exit_code=0`（`vault` 和 `note` 是本机绝对路径，不要泄露）。**不需要**再手工运行 `topics add` 或 `topics build`；立即用 `topics show <slug> --json` 或生成页核对，再报告结果。相同命令重复执行会复用同一笔记，不重复追加日志或引用。
+4. 目标已手改、无效、生成页被手改，或同一视频 ID 已有冲突笔记时在写入前拒绝（`ok=false`、`exit_code=2`）；写入阶段中途失败返回 `ok=false`、`partial=true`、`recoverable=true`、`failed` 与 `remaining_topics`，不会报告成功。报告原因、失败主题和可重跑恢复状态并停止，不自行清理、覆盖或改用未确认主题。
 5. 省略全部主题参数时保持原有独立导入行为；之后需要关联主题时重新按上述预演并取得确认，或使用 `topics add`。`--no-html-link` 可保留不写本机播放器入口。
-6. `--link-only` 只刷新已有唯一同源笔记的本机播放器入口，保留正文、配图和导入日志，不改引用、主题归属或视频状态；不要用它代替主题登记。本机播放器是 `file:///` 地址，只在本机本用户有效，跨设备或共享导入应使用 `--no-html-link`，并避免暴露本机路径。
+6. `--link-only` 只刷新已有唯一同源笔记的本机播放器入口，保留正文、配图和导入日志，不改引用、主题归属或视频状态；不能与 `--topic` 或 `--match-topics` 同用，也不要代替主题登记。本机播放器是 `file:///` 地址，只在本机本用户有效，跨设备或共享导入应使用 `--no-html-link`，并避免暴露本机路径。
 7. 素材索引区分原始链接、仅笔记和合并条目：原始链接只保存 URL；仅笔记没有 URL 链接；同一视频的原链接与已归档笔记（含播放器）合并为一行。`topics add <URL> --as-link` 强制只保存原始链接；旧笔记和旧占位链接不做追溯迁移。
 
 ## 共享库 MCP 归档视频
