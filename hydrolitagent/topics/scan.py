@@ -18,6 +18,8 @@ from hydrolitagent.literature.video_notes.links import read_link
 from .config import MATERIALS_DIRNAME, Ref, TopicsError, is_redirected, resolve_in_vault
 
 BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
+YOUTUBE_KEY_PATTERN = re.compile(r"youtube-[A-Za-z0-9_-]{11}")
+LOCAL_KEY_PATTERN = re.compile(r"local-[a-f0-9]{10}")
 THEME_PATTERN = re.compile(r"TH-[A-Za-z0-9-]+")
 
 VIDEOS_DIR = Path("sources") / "videos"
@@ -214,17 +216,79 @@ def video_identity(video: VideoNote) -> str:
     return raw
 
 
+def normalize_video_id(value: str) -> str:
+    """Strip surrounding whitespace and a legacy ``video:`` prefix."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith("video:"):
+        text = text[len("video:"):].strip()
+    return text
+
+
+def is_video_id(value: str) -> bool:
+    """True when ``value`` is a supported standalone stable video ID."""
+    normalized = normalize_video_id(value)
+    if not normalized:
+        return False
+    return any(
+        pattern.fullmatch(normalized)
+        for pattern in (YOUTUBE_KEY_PATTERN, BV_PATTERN, LOCAL_KEY_PATTERN)
+    )
+
+
+def identify_video_link(value: str) -> str | None:
+    """Return the exact stable ID for a supported single-video URL, else None.
+
+    Delegates to the shared ``online.identify`` rules without following
+    redirects or touching the network.
+    """
+    from hydrolitagent.literature.video_notes import online
+
+    try:
+        return normalize_video_id(online.identify(value))
+    except online.SourceError:
+        return None
+
+
+def video_aliases(video: VideoNote) -> tuple[str, ...]:
+    """Safe matching aliases for a resolved note (actual ID + legacy names).
+
+    A different strong video ID embedded in a filename/title never becomes an
+    alias of a note that already has an actual ``source_id``.
+    """
+    identity = video_identity(video)
+    aliases: list[str] = []
+
+    def add(value: str) -> None:
+        normalized = normalize_video_id(value)
+        if not normalized:
+            return
+        if identity and normalized != identity and is_video_id(normalized):
+            return
+        if normalized not in aliases:
+            aliases.append(normalized)
+
+    if identity:
+        add(identity)
+    for key in video.keys:
+        add(key)
+    return tuple(aliases)
+
+
 def video_matches(video: VideoNote, key: str) -> bool:
     """Match an actual source ID or an existing alias, never a fuzzy title."""
     if not isinstance(key, str) or not key:
         return False
-    wanted = key.removeprefix("video:")
+    wanted = normalize_video_id(key)
+    if not wanted:
+        return False
     identity = video_identity(video)
     if identity and wanted == identity:
         return True
     if wanted.startswith("youtube-"):
-        return "video:" + wanted in video.keys
-    return key in video.keys or wanted in video.keys
+        return not identity and "video:" + wanted in video.keys
+    return wanted in video_aliases(video)
 
 
 def match_videos(videos: Iterable[VideoNote], key: str) -> tuple[VideoNote, ...]:
@@ -232,7 +296,9 @@ def match_videos(videos: Iterable[VideoNote], key: str) -> tuple[VideoNote, ...]
     items = tuple(videos)
     if not isinstance(key, str) or not key:
         return ()
-    wanted = key.removeprefix("video:")
+    wanted = normalize_video_id(key)
+    if not wanted:
+        return ()
     exact = tuple(video for video in items if video_identity(video) == wanted)
     if exact:
         return exact

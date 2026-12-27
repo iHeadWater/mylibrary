@@ -12,6 +12,7 @@ from .config import (
     is_redirected, load_all_mappings, load_refs, resolve_topics_root,
     topic_video_ids,
 )
+from .scan import identify_video_link, is_video_id, normalize_video_id
 
 
 @dataclass(frozen=True)
@@ -44,23 +45,82 @@ def catalog(vault: Path) -> list[Entry]:
     return entries
 
 
-def discover_topics(vault: Path) -> list[Entry]:
-    """Discover all topics with their real (including registered) paths."""
-    return catalog(vault)
+def _video_match_ids(key: str, aliases: Iterable[str] = ()) -> frozenset[str]:
+    primary = normalize_video_id(key)
+    values: list[str] = []
+    if primary:
+        values.append(primary)
+    primary_is_id = bool(primary and is_video_id(primary))
+    if isinstance(aliases, str):
+        aliases = (aliases,)
+    for alias in aliases:
+        normalized = normalize_video_id(alias)
+        if not normalized:
+            continue
+        if (
+            primary_is_id
+            and normalized != primary
+            and is_video_id(normalized)
+        ):
+            continue
+        if normalized not in values:
+            values.append(normalized)
+    return frozenset(values)
 
 
-def topics_for_videos(
-    entries: Sequence[Entry], keys: Iterable[str]
+def _registered_match(entry: Entry, wanted: frozenset[str]) -> bool:
+    if not wanted:
+        return False
+    registered = {
+        normalized
+        for value in topic_video_ids(entry.mapping, entry.refs)
+        if (normalized := normalize_video_id(value))
+    }
+    return bool(wanted & registered)
+
+
+def _link_match(entry: Entry, wanted: frozenset[str]) -> bool:
+    if not wanted:
+        return False
+    for ref in entry.refs:
+        if ref.kind != "link":
+            continue
+        identified = identify_video_link(ref.value)
+        if identified and identified in wanted:
+            return True
+    return False
+
+
+def entry_registers_video(
+    entry: Entry, key: str, *, aliases: Iterable[str] = ()
+) -> bool:
+    """True only for official registered membership, never raw URL links."""
+    return _registered_match(entry, _video_match_ids(key, aliases))
+
+
+def video_topic_matches(
+    entries: Sequence[Entry], key: str, *, aliases: Iterable[str] = ()
 ) -> list[Entry]:
-    """Return entries whose video membership intersects any of ``keys``."""
-    wanted = {key for key in keys if isinstance(key, str) and key}
+    """Pure discovery match across registered videos and exact saved URLs.
+
+    Registered values (``mapping.videos``, subtopic videos and
+    ``refs.toml`` ``kind=video`` values, including legacy aliases supplied by
+    the caller) are matched together with exact recognized single-video URL
+    refs identified by ``online.identify``. Titles are never matched; invalid
+    or unrelated URLs are ignored. Results are unique by slug and sorted by
+    slug; registered paths are preserved on each returned ``Entry``.
+    """
+    wanted = _video_match_ids(key, aliases)
     if not wanted:
         return []
-    return [
-        entry
-        for entry in entries
-        if wanted & set(topic_video_ids(entry.mapping, entry.refs))
-    ]
+    found: dict[str, Entry] = {}
+    for entry in entries:
+        slug = entry.mapping.slug
+        if slug in found:
+            continue
+        if _registered_match(entry, wanted) or _link_match(entry, wanted):
+            found[slug] = entry
+    return [found[slug] for slug in sorted(found)]
 
 
 def _normalize(text: str) -> str:

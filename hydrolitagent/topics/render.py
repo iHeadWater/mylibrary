@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 from hydrolitagent.literature.video_notes.links import markdown as player_link
 
 from .config import INDEX_FILENAME, Ref, TopicMapping
-from .scan import Material, ResolvedFileRef, VideoNote, match_videos
+from .scan import (
+    Material, ResolvedFileRef, VideoNote, identify_video_link, match_videos,
+)
 
 _PLACEHOLDER_TITLE = re.compile(r"YouTube · [A-Za-z0-9_-]{11}")
 
@@ -107,15 +109,6 @@ def _is_placeholder_title(title: str) -> bool:
     return bool(title and _PLACEHOLDER_TITLE.fullmatch(title))
 
 
-def _link_video_key(value: str) -> str | None:
-    from hydrolitagent.literature.video_notes import online
-
-    try:
-        return online.identify(value)
-    except online.SourceError:
-        return None
-
-
 def _theme_link(theme_id: str, target: Path, from_dir: Path) -> str:
     return f"[{theme_id}]({_relative(target, from_dir)})"
 
@@ -176,7 +169,7 @@ def _resolve(
     ungrouped: list[Ref] = []
     resolved_videos = [video for video, _sub in registrations]
     for ref in link_refs:
-        key = _link_video_key(ref.value)
+        key = identify_video_link(ref.value)
         matches = match_videos(resolved_videos, key) if key else ()
         if len(matches) == 1:
             grouped.setdefault(matches[0].path, []).append(ref)

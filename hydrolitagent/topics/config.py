@@ -497,7 +497,11 @@ def parse_refs(text: str, *, path: Path) -> tuple[tuple[Ref, ...], tuple[dict, .
 def topic_video_ids(
     mapping: TopicMapping, refs: Iterable[Ref] = ()
 ) -> tuple[str, ...]:
-    """Stable video membership union: mapping, subtopics, then video refs."""
+    """Stable registered video union: mapping, subtopics, then video refs.
+
+    Raw ``kind=link`` URL collections are discovery-only and never count as
+    official registration, official reading membership or unfiled ownership.
+    """
     seen: set[str] = set()
     ordered: list[str] = []
 
