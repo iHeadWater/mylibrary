@@ -357,7 +357,8 @@ def _plan_import(
             not topics_search.entry_registers_video(entry, key, aliases=aliases),
             entry.refs,
         )
-        topics_cli.preview_ref(step.refs_path, new_ref, old=step.old_refs)
+        if step.needs_ref:
+            topics_cli.preview_ref(step.refs_path, new_ref, old=step.old_refs)
         generated = generated_dir / f"{step.slug}.md"
         _check_path(vault, generated, "目标生成页", kind="file")
         report = topics_cli.build(vault, topic=step.slug, dry_run=True)
