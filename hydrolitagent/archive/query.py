@@ -151,7 +151,9 @@ def query(root, files, op, args, offset, limit):
             raise Problem("INVALID_TOPIC_CONFIG")
         info, rows = page(result["topics"], offset, limit)
         return dict(**info, topics=[location(t) for t in rows])
-    result = cli.show_topic(root, args["slug"])
+    result = cli.show_topic(
+        root, args["slug"], include_videos=(op == "show")
+    )
     if not result["ok"]:
         raise Problem(result.get("error", "INVALID_TOPIC_CONFIG"))
     data = location(result)
@@ -170,20 +172,6 @@ def query(root, files, op, args, offset, limit):
             target.touch()
     materials = scan.scan_materials(folder)
     refs, _ = config.load_refs(folder / config.REFS_FILENAME)
-    mapping = config.load_mapping(
-        folder / config.MAPPING_FILENAME,
-        enforce_dir_name=False,
-        expected_slug=data["slug"],
-    )
-    videos = list(
-        dict.fromkeys(
-            [
-                *mapping.videos,
-                *(v for sub in mapping.subtopics for v in sub.videos),
-                *(r.value for r in refs if r.kind == "video"),
-            ]
-        )
-    )
     assets = [
         ("refs", dict(kind=r.kind, title=r.title, value=r.value, sub=r.sub))
         for r in refs
@@ -194,7 +182,7 @@ def query(root, files, op, args, offset, limit):
         **info,
         subtopics=result["subtopics"],
         themes=result["themes"],
-        videos=videos,
+        videos=list(result.get("videos", ())),
         route_available=result["index_exists"],
         refs=[v for k, v in items if k == "refs"],
         materials=[v for k, v in items if k == "materials"],

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .config import (
     INDEX_FILENAME, REFS_FILENAME, Ref, TopicMapping, TopicsError,
     is_redirected, load_all_mappings, load_refs, resolve_topics_root,
+    topic_video_ids,
 )
 
 
@@ -41,6 +42,25 @@ def catalog(vault: Path) -> list[Entry]:
             headings = tuple(line.lstrip("# ").strip() for line in lines if line.startswith("#"))
         entries.append(Entry(mapping, headings, load_refs(refs)[0]))
     return entries
+
+
+def discover_topics(vault: Path) -> list[Entry]:
+    """Discover all topics with their real (including registered) paths."""
+    return catalog(vault)
+
+
+def topics_for_videos(
+    entries: Sequence[Entry], keys: Iterable[str]
+) -> list[Entry]:
+    """Return entries whose video membership intersects any of ``keys``."""
+    wanted = {key for key in keys if isinstance(key, str) and key}
+    if not wanted:
+        return []
+    return [
+        entry
+        for entry in entries
+        if wanted & set(topic_video_ids(entry.mapping, entry.refs))
+    ]
 
 
 def _normalize(text: str) -> str:

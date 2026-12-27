@@ -42,6 +42,7 @@ from .config import (
     render_registry,
     resolve_in_vault,
     resolve_topics_root,
+    topic_video_ids,
     toml_string,
 )
 from .publish import atomic_write_text, publish
@@ -76,6 +77,7 @@ CONFIG_ERROR_CODES = frozenset(
         "REGISTRY_PATH_OUTSIDE",
         "TOPIC_DUPLICATE_SLUG",
         "TOPIC_DIR_REDIRECTED",
+        "TOPIC_PATH_OUTSIDE",
         "REFS_UNREADABLE",
         "REFS_TOML_INVALID",
         "REF_INVALID",
@@ -127,6 +129,7 @@ def _parser() -> argparse.ArgumentParser:
     mode = add.add_mutually_exclusive_group()
     mode.add_argument("--link", action="store_true", help="不搬文件，只登记 vault 内路径")
     mode.add_argument("--move", action="store_true", help="移动而不是复制")
+    add.add_argument("--as-link", action="store_true", help="URL 只登记为链接，不注册视频")
     add.add_argument("--no-build", action="store_true", help="只写素材，不生成索引")
     add.add_argument("--dry-run", action="store_true", help="只报告，不写文件")
     add.add_argument("--json", action="store_true", help="输出机器可读报告")
@@ -452,7 +455,7 @@ def list_topics(vault: Path) -> dict:
     }
 
 
-def show_topic(vault: Path, slug: str) -> dict:
+def show_topic(vault: Path, slug: str, *, include_videos: bool = True) -> dict:
     root = resolve_topics_root(vault)
     slug = slug.strip()
     mappings, warnings = load_all_mappings(root, vault_root=vault)
@@ -479,6 +482,9 @@ def show_topic(vault: Path, slug: str) -> dict:
     topic_dir = Path(mapping.path).parent
     refs_path = topic_dir / REFS_FILENAME
     materials_path = topic_dir / MATERIALS_DIRNAME
+    refs: tuple[Ref, ...] = ()
+    if include_videos and refs_path.is_file():
+        refs, _ = load_refs(refs_path)
     entry = _location_fields(mapping, vault, root)
     entry.update(
         {
@@ -487,7 +493,7 @@ def show_topic(vault: Path, slug: str) -> dict:
             "materials": str(materials_path.resolve()),
             "materials_exists": materials_path.is_dir(),
             "themes": list(mapping.themes),
-            "videos": list(mapping.videos),
+            "videos": list(topic_video_ids(mapping, refs)),
             "subtopics": [
                 {"slug": sub.slug, "title": sub.title} for sub in mapping.subtopics
             ],
@@ -776,24 +782,36 @@ def youtube_placeholder(key: str) -> Ref:
     return Ref("link", online.youtube_link(key), "YouTube · " + key.removeprefix("youtube-"))
 
 
-def record_video_ref(path: Path, old: tuple[Ref, ...], ref: Ref) -> None:
-    """Append without rewriting comments. Promote only an untouched placeholder."""
-    text = path.read_bytes().decode("utf-8") if path.exists() else ""
-    expected = (*old, ref)
-    stanza = render_refs([ref]).split("\n", 1)[1]
-    if ref.kind == "video" and ref.value.startswith("youtube-"):
-        previous = youtube_placeholder(ref.value)
-        marker = render_refs([previous]).split("\n", 1)[1]
-        if previous in old and text.count(marker) == 1:
-            expected = tuple(ref if r == previous else r for r in old)
-            text = text.replace(marker, stanza)
-        else:
-            text += "\n" + stanza
-    else:
-        text += "\n" + stanza
-    if parse_refs(text.removeprefix("\ufeff"), path=path) != (expected, ()):
+def register_ref(
+    path: Path, ref: Ref, *, old: tuple[Ref, ...] | None = None
+) -> tuple[Ref, ...]:
+    """Idempotently append a ref, preserving existing bytes/comments and fields."""
+    if old is None:
+        old, _ = load_refs(path)
+    raw = path.read_bytes() if path.exists() else b""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise TopicsError("REFS_UNREADABLE", f"读取失败：{path}") from exc
+    body = text.removeprefix("\ufeff")
+    current, _ = parse_refs(body, path=path) if (raw or body) else ((), ())
+    if current != tuple(old):
         raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
-    atomic_write_text(path, text)
+    if any(item.kind == ref.kind and item.value == ref.value for item in current):
+        return current
+    stanza = render_refs([ref]).split("\n", 1)[1]
+    updated = text + "\n" + stanza
+    expected = (*current, ref)
+    parsed, _ = parse_refs(updated.removeprefix("\ufeff"), path=path)
+    if parsed != expected:
+        raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
+    atomic_write_text(path, updated)
+    return expected
+
+
+def record_video_ref(path: Path, old: tuple[Ref, ...], ref: Ref) -> None:
+    """Append without rewriting collected links, comments, subtitles or titles."""
+    register_ref(path, ref, old=old)
 
 
 def cmd_add(args) -> dict:
@@ -803,6 +821,9 @@ def cmd_add(args) -> dict:
     refs_path = topic_dir / REFS_FILENAME
 
     kind, value = _classify(args.source.strip())
+    as_link = bool(getattr(args, "as_link", False))
+    if as_link and kind != "link":
+        raise TopicsError("SOURCE_ARGS_UNSUPPORTED", "--as-link 仅支持 URL 来源")
     youtube = None
     if kind == "link":
         from hydrolitagent.literature.video_notes import online
@@ -812,14 +833,18 @@ def cmd_add(args) -> dict:
         except online.SourceError:
             pass  # Other URLs are ordinary topic links.
         else:
-            if online.YOUTUBE.fullmatch(key):
-                youtube = key
+            if as_link:
+                if online.YOUTUBE.fullmatch(key):
+                    youtube = key
+                    value = online.youtube_link(key)
+            else:
                 matches = video_paths(vault, key)
                 if len(matches) > 1:
                     raise TopicsError("DUPLICATE_VIDEO", "发现多份同一视频的笔记，请先核对")
                 if matches:
                     kind, value = "video", key
-                else:
+                elif online.YOUTUBE.fullmatch(key):
+                    youtube = key
                     value = online.youtube_link(key)
     if kind != "file" and (args.dest or args.link or args.move):
         raise TopicsError(
@@ -865,10 +890,7 @@ def cmd_add(args) -> dict:
             action = "added"
 
     if new_ref is not None and not args.dry_run:
-        if youtube:
-            record_video_ref(refs_path, refs, new_ref)
-        else:
-            atomic_write_text(refs_path, render_refs((*refs, new_ref)))
+        register_ref(refs_path, new_ref, old=refs)
 
     report = {
         "operation": "topics_add",

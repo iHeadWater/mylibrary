@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class VideoNote:
     path: Path
     themes: tuple[str, ...] = ()
     player_url: str | None = None
+    source_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -198,17 +200,48 @@ def scan_videos(root: Path) -> tuple[VideoNote, ...]:
                 path=path,
                 themes=_themes(frontmatter),
                 player_url=read_link(text),
+                source_id=source_id,
             )
         )
     return tuple(videos)
 
 
+def video_identity(video: VideoNote) -> str:
+    """Return the bare stable identity declared by actual ``source_id``."""
+    raw = video.source_id.strip()
+    if raw.startswith("video:"):
+        return raw.split(":", 1)[1].strip()
+    return raw
+
+
+def video_matches(video: VideoNote, key: str) -> bool:
+    """Match an actual source ID or an existing alias, never a fuzzy title."""
+    if not isinstance(key, str) or not key:
+        return False
+    wanted = key.removeprefix("video:")
+    identity = video_identity(video)
+    if identity and wanted == identity:
+        return True
+    if wanted.startswith("youtube-"):
+        return "video:" + wanted in video.keys
+    return key in video.keys or wanted in video.keys
+
+
+def match_videos(videos: Iterable[VideoNote], key: str) -> tuple[VideoNote, ...]:
+    """Prefer exact actual source IDs; fall back to existing aliases."""
+    items = tuple(videos)
+    if not isinstance(key, str) or not key:
+        return ()
+    wanted = key.removeprefix("video:")
+    exact = tuple(video for video in items if video_identity(video) == wanted)
+    if exact:
+        return exact
+    return tuple(video for video in items if video_matches(video, key))
+
+
 def video_paths(root: Path, key: str) -> list[Path]:
     """Resolve a stable video identifier across PC and gateway imports."""
-    return [
-        video.path for video in scan_videos(root)
-        if key in video.keys and (not key.startswith("youtube-") or "video:" + key in video.keys)
-    ]
+    return [video.path for video in match_videos(scan_videos(root), key)]
 
 
 def scan_video_drafts(root: Path) -> tuple[VideoDraft, ...]:
