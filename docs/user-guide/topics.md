@@ -82,6 +82,7 @@ uv run hydrolitagent topics show flood-learn --json
 - `--dest`：相对主题目录（也可写 vault 内的绝对路径）；落在 `materials/` 树内按位置索引，
   树外会自动写引用。`--dest` / `--link` / `--move` 只对本地文件有效。
 - 重复 `add` 同一素材是幂等的，返回 `unchanged`。
+- `add` 默认在写入前预检目标主题的生成页和主题目录；若它们已被手改或受保护，返回 `INDEX_CONFLICT`，引用与素材都不会写入。显式 `--no-build` 只登记引用或素材、暂不自动构建，也会跳过这次手改预检，需自行核对并在之后重建；`--dry-run` 只报告计划，不写盘。
 
 ### 原始链接、仅笔记与合并条目 {#video-states}
 
@@ -235,7 +236,7 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 ## 与视频笔记的关系
 
-先生成[视频笔记](video-notes.md)，查看 `note.md` 和配图，再预演导入。若主题库和文献产物根不同，命令都要加同一个 `--vault "<库根>"`；首次使用先按[选择主题库](#vault)确认。
+先生成[视频笔记](video-notes.md)，查看 `note.md` 和配图，再预演导入。若主题库和文献产物根不同，命令都要加同一个 `--vault "<库根>"`；首次使用先按[选择主题库](#vault)确认。带 `--topic` 或 `--match-topics` 的预演/导入省略 `--vault` 时使用上述主题库偏好设置；不带主题参数的独立导入仍默认文献产物根。
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
