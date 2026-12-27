@@ -13,7 +13,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import TopicsError
+from .config import TopicsError, is_redirected
 
 GENERATED_DIRNAME = "_generated"
 MANIFEST_FILENAME = ".topics-layer.json"
@@ -91,6 +91,39 @@ def atomic_write_text(path: Path, text: str) -> None:
             os.unlink(name)
         except FileNotFoundError:
             pass
+
+
+def require_owned(topics_root: Path, names: tuple[str, ...] | list[str]) -> None:
+    """Refuse when existing generated targets are not owned by the manifest.
+
+    Missing targets are allowed so legitimate first builds still work. No
+    files are written; redirected or non-file manifests/targets are rejected.
+    """
+    generated = _generated_dir(topics_root)
+    manifest_path = generated / MANIFEST_FILENAME
+    if is_redirected(manifest_path):
+        raise TopicsError("INDEX_CONFLICT", f"生成清单是链接或 junction，拒绝自动写入：{manifest_path.name}")
+    if manifest_path.exists() and not manifest_path.is_file():
+        raise TopicsError("INDEX_CONFLICT", f"生成清单不是普通文件，拒绝自动写入：{manifest_path.name}")
+    recorded = read_manifest(manifest_path) if manifest_path.is_file() else {}
+    for name in names:
+        if not _safe_name(name):
+            raise TopicsError("GENERATED_NAME_INVALID", f"生成文件名不合法：{name!r}")
+        target = generated / name
+        if is_redirected(target):
+            raise TopicsError("INDEX_CONFLICT", f"生成目标是链接或 junction，拒绝自动写入：{name}")
+        if not target.exists():
+            continue
+        if not target.is_file():
+            raise TopicsError("INDEX_CONFLICT", f"生成目标不是普通文件，拒绝自动写入：{name}")
+        expected = recorded.get(name)
+        if expected is None:
+            raise TopicsError("INDEX_CONFLICT", f"生成目标缺少清单归属记录，拒绝自动写入：{name}")
+        current = _read_bytes(target)
+        if current is None:
+            raise TopicsError("INDEX_CONFLICT", f"生成目标不可读，拒绝自动写入：{name}")
+        if _digest_bytes(current) != expected:
+            raise TopicsError("INDEX_CONFLICT", f"生成目标与清单哈希不符，拒绝自动写入：{name}")
 
 
 # 旧名保留：模块内仍在用，外部若引用了私有名也不至于断。

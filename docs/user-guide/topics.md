@@ -73,15 +73,26 @@ uv run hydrolitagent topics show flood-learn --json
 | 本地自有文件（pdf/ppt/图片/自己写的笔记） | `add <文件>` | 复制到 `materials/`（`--sub` 建子目录；`--dest` 指定其他目录） |
 | 已在 vault 里的文件 | `add <路径> --link` | 不搬，写 `refs.toml` |
 | 网页 / DOI / 数据集页 | `add <url>` | 写 `refs.toml` |
-| YouTube 单条视频 | `add <YouTube 链接>` | 已入库时按视频 ID 引用，未入库时只记录可点击的短链。导入完整笔记后再次添加可升级原样保留的占位链接。 |
-| B 站视频 / 本地视频笔记 | `add <BV号或笔记名>` | 写 `refs.toml`；笔记本身仍在 `sources/videos/` |
+| YouTube 单条视频 | `add <YouTube 链接>` 或带 `--topic` 的 `video import` | 已归档时登记视频 ID，已有原链接保持不变；尚未归档时只记录可点击的短链。`--as-link` 强制只保存原始链接。索引把同一视频的原链接、笔记与播放器合并为一行。 |
+| B 站视频 / 本地视频笔记 | `add <BV号或笔记名>`，或在导入时指定 `--topic` | 写 `refs.toml`；笔记本身仍在 `sources/videos/` |
 | 论文 | `mapping.toml` 的 `themes`；单篇用卡片页路径 `--link` | 不复制 |
-| 本地视频原始文件 | 先 `video-notes run/import`，再 `add <笔记名>` | 原始 mp4 不留在主题里 |
+| 本地视频原始文件 | 先 `video-notes run/import`；导入时可直接指定主题，或事后 `add <笔记名>` | 原始 mp4 不留在主题里 |
 
 - `--move`：移动而不是复制（不支持符号链接）；`--link`：不搬文件、只登记（源必须在 vault 内）。
 - `--dest`：相对主题目录（也可写 vault 内的绝对路径）；落在 `materials/` 树内按位置索引，
   树外会自动写引用。`--dest` / `--link` / `--move` 只对本地文件有效。
 - 重复 `add` 同一素材是幂等的，返回 `unchanged`。
+- `add` 默认在写入前预检目标主题的生成页和主题目录；若它们已被手改或受保护，返回 `INDEX_CONFLICT`，引用与素材都不会写入。显式 `--no-build` 只登记引用或素材、暂不自动构建，也会跳过这次手改预检，需自行核对并在之后重建；`--dry-run` 只报告计划，不写盘。
+
+### 原始链接、仅笔记与合并条目 {#video-states}
+
+同一视频在主题里可能是三种状态，已有条目不需要手工改写：
+
+- **原始链接**：`refs.toml` 里 `kind = "link"`，只出现在素材索引的「链接」区，不关联笔记。给 `topics add` 加 `--as-link` 时，即使库里已有该视频的笔记，也强制保持这种状态。
+- **仅笔记**：主题通过 `mapping.toml` 的 `videos`、子题 `videos` 或 `refs.toml` 的 `kind = "video"` 登记了视频 ID，但没有原链接。素材索引在「视频」区显示笔记链接；没有远程地址或播放器的本地笔记仍保持仅笔记。
+- **合并条目**：同一稳定视频 ID 同时有原始链接和已归档笔记时，素材索引只显示一条「视频」记录，合并自定义链接标题、子题、笔记链接、原平台链接与本机播放器一次；原链接不会被消耗、删除或重复显示在「链接」区。
+
+这些状态按当前引用和笔记现算并写入生成页，不对已有笔记、引用或旧占位链接做追溯迁移。手动 `topics add <链接>` 遇到笔记已存在时只登记视频 ID，已有原链接保持不变；`--as-link` 只登记原链接。只更新已有笔记的播放器入口时用 [`video import --link-only`](video-notes.md#link-only)，它不改引用、主题归属或导入日志。
 
 ## 目录契约
 
@@ -194,21 +205,26 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 ## 生成页
 
 `topics/_generated/<slug>.md` 包含：论文主题页、视频、资料（`materials/` 按一级子目录分组，
-再加 `refs.toml` 的 file 引用）、链接、未归类视频与报告。生成页**不要手改**，下一次构建会按
-哈希判断并提示。
+再加 `refs.toml` 的 file 引用）、链接、未归类视频与报告。视频区会把同一视频的原始链接、已归档笔记与本机播放器合并为一行；仅登记笔记但没有原链接或播放器时只显示笔记入口。生成页**不要手改**，下一次构建会按哈希判断并提示。
 
 生成页头部还会链接到全量主题目录 `_topics.md`；`_topics.md` 再链回每个主题的 `index.md`
 与生成页，方便在 Obsidian 里互相跳转。`_topics.md` / `_topics.json` 同样**不要手改**，
-手改会按 `dirty` 报出、退出码 2。
+手改会按 `dirty` 报出、退出码 2。共享库远程预览也会复现生成页与位置清单；旧生成格式无法复现时可能返回 `INDEX_STALE` 或 `INDEX_CONFLICT` 而不覆盖远程页面，升级处理见[失败恢复](library-archive.md#index-upgrade)。
 
 ## 边界
 
-- 生成器只写 `topics/_generated/`；`new/add/remove` 只写主题目录与注册表，不碰
-  `themes/`、`reading/`、`cards/`。
+- 生成器只写 `topics/_generated/`；带 `--topic` 的 `video import --into-vault` 会登记视频引用并重建、核对选中的生成页；`new/add/remove` 只写主题目录与注册表，不碰 `themes/`、`reading/`、`cards/`。
 - 位置索引是派生记录，不引入数据库；`list` / `show` 只读，不写盘、不自动补建。
-- `mapping.toml` 仍是论文主题页与视频归属的唯一事实源；`refs.toml` 只存引用。
+- `mapping.toml` 仍是论文主题页与人工视频归属的来源；视频成员同时读取 `mapping.toml`、子题 `videos` 与 `refs.toml` 的 `kind = "video"`，按稳定视频 ID 去重保序（`topics show` 与生成页一致）；`refs.toml` 另存链接与文件引用。
 - 视频只做资料入口：不抽取 claim、不参与主题结论、不进入证据链。
 - `mapping.toml` 里 `videos` 的三种写法（BV 号、笔记名、本地视频目录名）继续有效。
+
+### 写入边界与登记语义 {#writer-boundaries}
+
+- **写入范围**：`build` 只写 `topics/_generated/`（全部主题的生成页与位置清单）；`new` 只补缺失脚手架并在 `--path` 时写 `_registry.toml`；`add` 写 `refs.toml` 或复制/移动素材并默认重建；`remove` 删除引用或把素材移入回收目录。带 `--topic` 的 `video import --into-vault` 按需写入或复用 `sources/videos/`、`media/videos/` 与 `log.md`，再通过同一写入器登记视频引用、重建并核对选中的主题；不改未选主题的引用与生成页，不写手改的生成页、`mapping.toml`、`themes/`、`reading/` 或 `cards/`。只读命令（`list`、`show`、`search`，以及不带 `--into-vault` 或只带 `--match-topics` 的导入预演）不写盘。目标脏污或冲突在写入前拒绝；写入中途失败回报 `partial=true` 并可重跑恢复，不报告成功。
+- **视频成员**：成员是 `mapping.toml` 的 `videos`、各子题 `videos` 和 `refs.toml` 的 `kind = "video"` 按稳定视频 ID 去重后的保序并集；原始链接 `kind = "link"` 不算正式成员，但精确识别为同一单视频地址时参与候选发现。明确 `source_id` 优先于文件名别名，只有缺少 `source_id` 的旧笔记才回退到 BV 文件名。生成页按同一 ID 将原链接、笔记和播放器合并为一行，不消耗或重复原链接。
+- **登记位置**：默认位置在 `topics/<slug>/`，其他位置只登记在 `topics/_registry.toml`。候选发现、`topics show` 和带 `--topic` 的导入都按同一套解析覆盖默认和登记主题，并按标识排序；写入沿用登记路径，不搬动目录、不改注册表。登记路径缺失、越界、重定向或重复标识是配置错误，写入前拒绝，不回退到默认位置。
+- **不追溯迁移**：已有笔记、原始链接、旧占位链接和生成页按当前规则重新计算；不自动重写旧引用或改变其状态。只刷新播放器用 `--link-only`，它不登记主题、不改引用和日志。
 
 ## 退出码
 
@@ -220,19 +236,26 @@ uv run hydrolitagent topics remove flood-learn 讲义.pdf
 
 ## 与视频笔记的关系
 
-先生成[视频笔记](video-notes.md)，查看 `note.md` 并预演导入。若主题库和文献产物根不同，两次 `video import` 都要加同一个 `--vault "<库根>"`。
+先生成[视频笔记](video-notes.md)，查看 `note.md` 和配图，再预演导入。若主题库和文献产物根不同，命令都要加同一个 `--vault "<库根>"`；首次使用先按[选择主题库](#vault)确认。带 `--topic` 或 `--match-topics` 的预演/导入省略 `--vault` 时使用上述主题库偏好设置；不带主题参数的独立导入仍默认文献产物根。
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video run BV1REx46NEc4
-uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
+
+# 只读预演：列出全部匹配的已有主题
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --match-topics --json
+
+# 只预演指定的已有主题（--topic 可重复）
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --json
 ```
 
-确认目标与内容无误，再写入 `sources/videos/` 并登记到已存在的主题。
+不加 `--into-vault` 时只预演，不写笔记、引用或索引。成功 JSON 含 `operation="video_import"`、`ok=true`、`matched_topics`（全部匹配的已有主题标识，已排序）、`selected_topics`（本次选择，去重并排序）、`dry_run`、`note` 和 `exit_code=0`；`note` 是当前机器绝对路径，不要粘贴到共享文档。`--match-topics` 与 `--topic` 不能同时使用，本版本只用于候选发现预演；写入时带 `--match-topics` 会返回 `MATCH_TOPICS_REQUIRES_EXPLICIT_SELECTION`，需改用用户确认过的重复 `--topic`。`--topic` 只接受已有主题（不存在返回 `TOPIC_NOT_FOUND`），也支持登记位置的主题和尚无该视频链接的主题；其余字段与错误格式见[视频笔记](video-notes.md#import)。
+
+由用户从候选中确认准确主题列表并**单独批准归档**后，再写入：
 
 ```bash
-uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --into-vault
-uv run hydrolitagent topics add flood-learn BV1REx46NEc4
-uv run hydrolitagent topics show flood-learn --json
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --topic <另一主题> --into-vault --json
 ```
 
-若要从多台设备访问同一份主题库，见[共享主题查询](library-service.md)和[审批归档与迁移](library-archive.md)。
+带主题的 `--into-vault` 在一次调用里写入或复用笔记、登记所选主题的视频引用、重建并核对索引，成功 JSON 还会返回 `vault` 和逐主题 `verification`；不需要再手工运行 `topics add` 或 `topics build`，完成后可用 `topics show <slug> --json` 或生成页复核。相同命令重复执行会复用同一笔记，不重复追加日志或引用。目标脏污、无效、生成页被手改或同一视频 ID 有冲突笔记时在写入前拒绝（`ok=false`、`exit_code=2`）；写入中途失败返回 `ok=false`、`partial=true`、可恢复标记及失败主题，可修复后重跑恢复。仅省略全部主题参数时才保持原有独立导入行为；模式、播放器、`--link-only`、`--no-html-link` 和完整字段见[视频笔记](video-notes.md#import)。
+
+给助手：先按[选择主题库](#vault)核对已确认且可用的库；预演后展示全部候选，只把用户确认的列表作为重复 `--topic` 写入并核对结果。共享库的远程发现、独立批准与多主题选择见[审批归档](library-archive.md#worker-jobs)。

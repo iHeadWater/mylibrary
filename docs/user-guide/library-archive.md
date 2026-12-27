@@ -1,6 +1,6 @@
 # 共享归档、独立 Worker 与迁移
 
-在共享库中保存一条链接、网页笔记或附件，先让客户端展示预览，经过独立批准，再由原会话提交。需要处理视频或快读卡时，另启用 Worker。Windows 本机只读服务不提供这些操作。
+在共享库中保存一条链接、网页笔记或附件，先让客户端展示预览，经过独立批准，再由原会话提交。需要处理视频或快读卡时，另启用 Worker。远程的候选发现、多主题视频交付和归档写入只在启用发布的可写共享库 MCP 上提供；Windows 本机只读服务只查询主题，不提供这些写操作。
 
 | 你现在要做什么 | 从哪里开始 |
 |---|---|
@@ -174,6 +174,7 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 ### 链接、普通附件与网页笔记
 
 - `preview_change` 可以组合 `new_topic` 或 `topic` 与 `link`、`attachment` 或 `web_note`，但不能同时使用互斥来源。预览在临时副本中完成，不改库。
+- 给视频单集地址加 `link.as_link: true` 时，即使该视频已有归档笔记，也只把它保存为原始链接，不修改已有笔记或增加视频登记；命令行对应 `topics add --as-link`。原始链接、仅笔记与合并条目见[主题素材说明](topics.md#video-states)。
 - 普通文件先通过 `POST /v1/files` 获取附件任务号；桌面宿主可用 `upload --file <本地文件> --request-id <标识>`。服务端只收文件名、大小、字节流和 SHA-256：单份普通文件上限 4 MiB，视频上限 2 GiB，`POST /v1/files` 通道单次上限 2048 MiB；暂存总量 3 GiB，接收前需至少保留约 1 GiB 可用空间。取消上传任务会释放未使用的暂存件。
 - 网页笔记复用本地采集的 `schema_version=1`、`source`、`note` 证据校验；只有标题不能发布正文；同一来源相同内容可追加主题，不同内容拒绝覆盖。笔记写入 `sources/web/<来源标识>.md`，链接与文件引用登记到主题。
 - 查看预览后另行批准 `commit_change`。发布器逐批比对快照、拒绝覆盖未知文件、回读校验，完成后用 `get_receipt` 回查路径与 `publish_version`。
@@ -192,6 +193,10 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 4. 用 `get_job` 查进度。到 `ready` 后用 `read_preview` 按 `next` 读完草稿，用 `read_image` 从第 1 张开始核对配图。读取计算稿需要 `worker.execute`。
 5. 审稿后再预览归档。视频用 `preview_change` 传计算任务的 `job`、目标 `topic` 或 `new_topic`，以及包含 `summary`、`reason`、`limits` 的 `note`。快读卡的来源只传 `job`。计算结果归档要同时有 `worker.execute` 和 `archive.write`。最后按[归档流程](#archive)另行批准和提交。
 
+**先发现候选，再选择主题。** 对已获授权的视频任务（`job`，尚未授权返回 `CLOUD_CONFIRMATION_REQUIRED`），或已归档视频来源（`url` / `video_id`），调用 `preview_change` 时传 `match_topics: true` 和对应来源即可。`job` 可另传 `mode`：多模式任务不给 `mode` 返回 `MODE_REQUIRED`，乱传返回 `INVALID_REQUEST`；`url` / `video_id` 只接受自身键与 `match_topics`，不能附加 `mode` 或其他键，且必须已有对应归档笔记（缺失返回 `NOT_FOUND`，来源 ID 不符返回 `SOURCE_CONFLICT`）。`match_topics` 必须是布尔 `true`。返回 `status="discovery"` 与按主题标识排序的 `matched_topics` 字符串列表，匹配已登记视频和已保存的视频原链接，覆盖默认位置与登记位置的主题。该调用不写库、不签发新批准、不消耗或锁定任务，随后仍可用同一任务正常预览归档；发现结果只用于选择，不能直接提交。
+
+**归档到多个主题。** 正常 `preview_change` 仍传已有 `job` 或 `url` / `video_id`，再传主主题 `topic`（或 `new_topic`）、`note`，以及可选的 `additional_topics`（主主题之外、显式选中的已有主题标识列表）。`additional_topics` 至少一项、不重复、为有效主题标识、不能包含主主题，并且必须同时有视频来源与 `topic` 或 `new_topic`；未知主题返回 `INVALID_CHOICE`，格式或组合错误返回 `INVALID_REQUEST`，都在改动前失败。只有主主题需要解读并写入 `materials/视频解读/`；额外主题不写解读材料，只登记同一份完整视频笔记并重建各自索引。多主题时预览返回按标识排序的 `selected_topics`（含主主题和额外主题）与包含所有主题改动的 `files`；单主题响应保持原有字段，不新增 `selected_topics`。`commit_change` 保持不变，只与预览绑定，不能通过提交参数扩大选择；多主题回执同样包含 `selected_topics`，并保留原主主题、来源、解读与索引字段，篡改的选择在写入前失败。原有权限、重复与过期检查、分页、脱敏、字节重放和失败重试规则不变，已有单主题接口继续可用。不要输出或传入主机绝对路径。
+
 已有视频笔记要追加到另一个主题时，用 `url` 或 `video_id` 复用正文、逐字稿和配图，需 `notes.read` 和 `archive.write`。只保存链接时直接预览 `link`，无需生成空笔记。取消计算不会删除已经备份的原片。
 
 服务未启用或节点离线时，先检查[Worker 部署与任务盘](#worker-deployment)。这组任务与[独立视频服务](video-service.md)分别管理，不能混用任务号、客户端凭据或批准记录。
@@ -203,6 +208,16 @@ python3 -m scripts.library_service up --publish --worker --worker-client "$WORKE
 - 同一库写入串行。`LIBRARY_BUSY` 时稍后查询原任务；`REMOTE_CHANGED` 表示快照或回读变化，停止并核对差异，未开始上传时可取消并重新预览；已部分写入会阻止新写入，先核对并恢复到原版本或已提交版本再续传，勿直接删日志或强推覆盖。
 - 计算失败或计费状态不明时先核实原因；收到新的独立授权后再决定是否重试。`cancel_job` 取消未发布任务，`stopping` 表示仍在停止。断开 Drive 时仍能查询 Worker 和取消未发布任务。
 - 发布暂存、发布日志和 Worker 任务盘分别占空间。定期备份并监控日志和任务盘；不要在聊天或日志中输出凭据、确认串或完整容器环境。
+
+### 旧生成页与索引升级 {#index-upgrade}
+
+远程预览会在临时副本中复现所选主题的生成页、位置清单与 `.topics-layer.json`，并与远程基线逐字节摘要核对。若旧版生成格式已无法由当前生成器复现（例如同一视频的原始链接与已登记视频原先分列，现在应合并为一行），或本地镜像缺少材料，预览不会覆盖远程页面、迁移或自动改写，而可能返回 `INDEX_STALE` 或 `INDEX_CONFLICT`；生成页被手改或构建失败也可能是 `INDEX_CONFLICT`。处理时先在可信的完整本地副本上确认并保留任何手工编辑，对**完整主题库**运行：
+
+```bash
+uv run hydrolitagent topics build --vault "<库根>" --json
+```
+
+确认构建成功、没有 `dirty`，检查更新后的生成页和相关文件，再同步到远程库后重新预览。不要用不完整镜像代替完整库，也不要自动迁移；未核对前不要提交。此命令会写入本地库，执行前确认目标并做好备份，不要拿真实个人库做演练。
 
 ## 迁移与回退 {#migration}
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from hydrolitagent.literature.video_notes.links import read_link
 from .config import MATERIALS_DIRNAME, Ref, TopicsError, is_redirected, resolve_in_vault
 
 BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
+YOUTUBE_KEY_PATTERN = re.compile(r"youtube-[A-Za-z0-9_-]{11}")
+LOCAL_KEY_PATTERN = re.compile(r"local-[a-f0-9]{10}")
 THEME_PATTERN = re.compile(r"TH-[A-Za-z0-9-]+")
 
 VIDEOS_DIR = Path("sources") / "videos"
@@ -34,6 +37,7 @@ class VideoNote:
     path: Path
     themes: tuple[str, ...] = ()
     player_url: str | None = None
+    source_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -148,14 +152,15 @@ def _keys_for(stem: str, frontmatter: dict) -> tuple[str, ...]:
         keys.append(source_id)
         bare = source_id.split(":", 1)[1] if ":" in source_id else source_id
         keys.append(bare)
-        # A YouTube title can mention a completely different Bilibili video.
-        if bare.startswith("youtube-"):
-            if not BV_PATTERN.fullmatch(stem):
-                keys.append(stem)
-            return _unique(keys)
         match = BV_PATTERN.search(bare)
         if match:
             keys.append(match.group())
+        identity = normalize_video_id(bare)
+        # A filename stem stays a legacy alias only when it is not another
+        # stable video ID (e.g. a foreign BV/local/YouTube ID).
+        if not is_video_id(stem) or normalize_video_id(stem) == identity:
+            keys.append(stem)
+        return _unique(keys)
     match = BV_PATTERN.search(stem)
     if match:
         keys.append(match.group())
@@ -198,17 +203,217 @@ def scan_videos(root: Path) -> tuple[VideoNote, ...]:
                 path=path,
                 themes=_themes(frontmatter),
                 player_url=read_link(text),
+                source_id=source_id,
             )
         )
     return tuple(videos)
 
 
+def video_identity(video: VideoNote) -> str:
+    """Return the bare stable identity declared by actual ``source_id``."""
+    raw = video.source_id.strip()
+    if raw.startswith("video:"):
+        return raw.split(":", 1)[1].strip()
+    return raw
+
+
+def normalize_video_id(value: str) -> str:
+    """Strip surrounding whitespace and a legacy ``video:`` prefix."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith("video:"):
+        text = text[len("video:"):].strip()
+    return text
+
+
+def is_video_id(value: str) -> bool:
+    """True when ``value`` is a supported standalone stable video ID."""
+    normalized = normalize_video_id(value)
+    if not normalized:
+        return False
+    return any(
+        pattern.fullmatch(normalized)
+        for pattern in (YOUTUBE_KEY_PATTERN, BV_PATTERN, LOCAL_KEY_PATTERN)
+    )
+
+
+def identify_video_link(value: str) -> str | None:
+    """Return the exact stable ID for a supported single-video URL, else None.
+
+    Delegates to the shared ``online.identify`` rules without following
+    redirects or touching the network.
+    """
+    from hydrolitagent.literature.video_notes import online
+
+    try:
+        return normalize_video_id(online.identify(value))
+    except online.SourceError:
+        return None
+
+
+def video_aliases(video: VideoNote) -> tuple[str, ...]:
+    """Safe matching aliases for a resolved note (actual ID + legacy names).
+
+    A different strong video ID embedded in a filename/title never becomes an
+    alias of a note that already has an actual ``source_id``.
+    """
+    identity = video_identity(video)
+    aliases: list[str] = []
+
+    def add(value: str) -> None:
+        normalized = normalize_video_id(value)
+        if not normalized:
+            return
+        if identity and normalized != identity and is_video_id(normalized):
+            return
+        if normalized not in aliases:
+            aliases.append(normalized)
+
+    if identity:
+        add(identity)
+    for key in video.keys:
+        add(key)
+    return tuple(aliases)
+
+
+def video_matches(video: VideoNote, key: str) -> bool:
+    """Match an actual source ID or an existing alias, never a fuzzy title."""
+    if not isinstance(key, str) or not key:
+        return False
+    wanted = normalize_video_id(key)
+    if not wanted:
+        return False
+    identity = video_identity(video)
+    if identity and wanted == identity:
+        return True
+    if YOUTUBE_KEY_PATTERN.fullmatch(wanted):
+        return not identity and "video:" + wanted in video.keys
+    return wanted in video_aliases(video)
+
+
+@dataclass(frozen=True)
+class VideoIndex:
+    """One-pass lookup index for video IDs, aliases and duplicate identities."""
+
+    _items: tuple[VideoNote, ...]
+    _by_identity: dict[str, tuple[int, ...]]
+    _by_alias: dict[str, tuple[int, ...]]
+    _derived: tuple[tuple[str, ...], ...]
+    _by_legacy_identity: dict[str, tuple[int, ...]]
+
+    def match(self, key: str) -> tuple[VideoNote, ...]:
+        wanted = normalize_video_id(key) if isinstance(key, str) else ""
+        if not wanted:
+            return ()
+        exact = self._by_identity.get(wanted)
+        if exact:
+            return tuple(self._items[index] for index in exact)
+        candidates = self._by_alias.get(wanted)
+        if not candidates:
+            return ()
+        if YOUTUBE_KEY_PATTERN.fullmatch(wanted):
+            candidates = tuple(
+                index
+                for index in candidates
+                if not video_identity(self._items[index])
+                and "video:" + wanted in self._items[index].keys
+            )
+            if not candidates:
+                return ()
+        expanded: set[int] = set()
+        for index in candidates:
+            identity = video_identity(self._items[index])
+            if identity:
+                shared = self._by_identity.get(identity)
+                if shared and len(shared) > 1:
+                    expanded.update(shared)
+                else:
+                    expanded.add(index)
+                continue
+            explicit: set[int] = set()
+            ambiguous: set[int] = set()
+            for derived_id in self._derived[index]:
+                declared = self._by_identity.get(derived_id)
+                if declared:
+                    explicit.update(declared)
+                    continue
+                legacy = self._by_legacy_identity.get(derived_id)
+                if legacy and len(legacy) > 1:
+                    ambiguous.update(legacy)
+            if explicit:
+                expanded.update(explicit)
+            elif ambiguous:
+                expanded.update(ambiguous)
+            else:
+                expanded.add(index)
+        return tuple(self._items[index] for index in sorted(expanded))
+
+    def resolved_aliases(self, video: VideoNote) -> tuple[str, ...]:
+        """Normalized aliases whose full-index lookup uniquely resolves to ``video``."""
+        candidates: list[str] = []
+
+        def add(value: str) -> None:
+            normalized = normalize_video_id(value)
+            if normalized and normalized not in candidates:
+                candidates.append(normalized)
+
+        for alias in video_aliases(video):
+            add(alias)
+        identity = video_identity(video)
+        if identity:
+            for index in self._by_legacy_identity.get(identity, ()):
+                for alias in video_aliases(self._items[index]):
+                    add(alias)
+        resolved: list[str] = []
+        for alias in candidates:
+            matches = self.match(alias)
+            if len(matches) == 1 and matches[0] == video:
+                resolved.append(alias)
+        return tuple(resolved)
+
+
+def build_video_index(videos: Iterable[VideoNote]) -> VideoIndex:
+    """Build a per-render lookup index once instead of scanning per reference."""
+    items = tuple(videos)
+    identities: dict[str, list[int]] = {}
+    aliases: dict[str, list[int]] = {}
+    derived: list[tuple[str, ...]] = []
+    legacy_identities: dict[str, list[int]] = {}
+    for index, video in enumerate(items):
+        identity = video_identity(video)
+        if identity:
+            identities.setdefault(identity, []).append(index)
+        safe_aliases = video_aliases(video)
+        if identity:
+            for alias in safe_aliases:
+                if alias != identity:
+                    aliases.setdefault(alias, []).append(index)
+            derived.append(())
+        else:
+            strong = tuple(alias for alias in safe_aliases if is_video_id(alias))
+            derived.append(strong)
+            for derived_id in strong:
+                legacy_identities.setdefault(derived_id, []).append(index)
+            for alias in safe_aliases:
+                aliases.setdefault(alias, []).append(index)
+    return VideoIndex(
+        items,
+        {key: tuple(value) for key, value in identities.items()},
+        {key: tuple(value) for key, value in aliases.items()},
+        tuple(derived),
+        {key: tuple(value) for key, value in legacy_identities.items()},
+    )
+
+
+def match_videos(videos: Iterable[VideoNote], key: str) -> tuple[VideoNote, ...]:
+    """Prefer exact actual source IDs; fall back to existing aliases."""
+    return build_video_index(videos).match(key)
+
+
 def video_paths(root: Path, key: str) -> list[Path]:
     """Resolve a stable video identifier across PC and gateway imports."""
-    return [
-        video.path for video in scan_videos(root)
-        if key in video.keys and (not key.startswith("youtube-") or "video:" + key in video.keys)
-    ]
+    return [video.path for video in match_videos(scan_videos(root), key)]
 
 
 def scan_video_drafts(root: Path) -> tuple[VideoDraft, ...]:

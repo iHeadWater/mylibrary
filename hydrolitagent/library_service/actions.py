@@ -371,7 +371,13 @@ class Actions:
             "read_image",
             "preserve_file",
             "release_job",
-        ) or (tool == "preview_change" and data.keys() & {"job", "url", "video_id"}):
+        ) or (
+            tool == "preview_change"
+            and (
+                data.keys() & {"job", "url", "video_id"}
+                or data.get("match_topics") is True
+            )
+        ):
             from .jobs import run
 
             return run(self, caller, scope, tool, data, root)
@@ -551,6 +557,10 @@ class Actions:
             )
             if "attachment" in task:
                 self.attachment(task["attachment"], scope)
+            if "pc_assets" in task:
+                from hydrolitagent.worker import delivery
+
+                delivery.check_media(self.drive, task["pc_assets"])
             result, writes = changes.writes(self.drive, root, task)
             result["publish_version"] = api.identity(
                 [
@@ -672,7 +682,14 @@ def describe(key, task):
         return {"job": key, "status": "uploaded", **task["upload"]}
     extras = {
         k: task[k]
-        for k in ("file_info", "link", "images", "source", "media")
+        for k in (
+            "file_info",
+            "link",
+            "images",
+            "source",
+            "media",
+            "selected_topics",
+        )
         if k in task
     }
     markdown, next_page = query.redacted_preview(

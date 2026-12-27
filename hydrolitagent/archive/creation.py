@@ -119,9 +119,19 @@ def catalog_preview(root, drive, spec):
     return files, similar, route, [row["path"] for row in rows]
 
 
-def stage(root, drive, rows, before, spec, video=None, note=None):
+def stage(
+    root, drive, rows, before, spec, video=None, note=None, additional_topics=()
+):
     drive.require_new_folder(spec["slug"])
     items = notes.catalog(root, rows)
+    if not isinstance(additional_topics, (list, tuple)):
+        raise Problem("INVALID_REQUEST")
+    additional = tuple(additional_topics)
+    if additional and not video:
+        raise Problem("INVALID_REQUEST")
+    if additional:
+        extras = notes.additional_entries(items, spec["slug"], additional)
+        notes.preflight(root, before, extras)
     slug, title = spec["slug"], spec["title"]
     generated = f"topics/_generated/{slug}.md"
     similar = check_topic(root, items, before, spec)
@@ -149,7 +159,15 @@ def stage(root, drive, rows, before, spec, video=None, note=None):
         staged = before.copy()
         for name in (generated, CATALOG, CATALOG_MD, MANIFEST):
             staged[name] = digest((root / name).read_bytes())
-        result, changes = notes.stage(root, created, staged, video, note, slug)
+        result, changes = notes.stage(
+            root,
+            created,
+            staged,
+            video,
+            note,
+            slug,
+            additional=additional,
+        )
     result["created_topic"] = spec["path"]
     # Publish the JSON catalog last. The journal tracks this directory even
     # when the old catalog is still active during recovery.

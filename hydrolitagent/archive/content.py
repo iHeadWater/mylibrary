@@ -133,22 +133,17 @@ def _video_key(args):
 def _video_topics(entries, key, aliases=()):
     """Collect topic slugs registered for ``key`` or an alias of its note.
 
-    Only real registrations count: ``mapping.toml`` videos, subtopic
-    videos and ``refs.toml`` entries of kind ``video``.  A plain link
+    Only real normalized registrations count: ``mapping.toml`` videos,
+    subtopic videos and ``refs.toml`` entries of kind ``video``.  A plain link
     placeholder (for example an unpromoted YouTube URL stored before a
     note existed) never substitutes for an archived video registration.
     """
 
-    wanted = {key, *aliases}
-    topics = []
-    for entry in entries:
-        mapping = entry.mapping
-        values = set(mapping.videos)
-        for sub in mapping.subtopics:
-            values.update(sub.videos)
-        values.update(ref.value for ref in entry.refs if ref.kind == "video")
-        if values & wanted:
-            topics.append(mapping.slug)
+    topics = [
+        entry.mapping.slug
+        for entry in entries
+        if search.entry_registers_video(entry, key, aliases=aliases)
+    ]
     return sorted(dict.fromkeys(topics))
 
 
@@ -286,22 +281,19 @@ def read(reader, tool, args):
             if not candidates:
                 raise Problem("NOT_REGISTERED")
             reader.retrieve(root, files, candidates)
-            matches = [
-                video
-                for video in scan.scan_videos(root)
-                if key in video.keys
-                and (not key.startswith("youtube-") or "video:" + key in video.keys)
-            ]
-            if not matches:
+            index = scan.build_video_index(scan.scan_videos(root))
+            found = index.match(key)
+            if not found:
                 raise Problem("NOT_REGISTERED")
-            if len(matches) > 1:
+            if len(found) > 1:
                 raise Problem("DUPLICATE_VIDEO")
-            found = matches[0].path
-            topics = _video_topics(entries, key, matches[0].keys)
+            video = found[0]
+            aliases = index.resolved_aliases(video)
+            topics = _video_topics(entries, key, aliases)
             if not topics:
                 raise Problem("NOT_REGISTERED")
-            rel = found.relative_to(root).as_posix()
-            text = found.read_text(encoding="utf-8-sig")
+            rel = video.path.relative_to(root).as_posix()
+            text = video.path.read_text(encoding="utf-8-sig")
             return _note_result(rel, topics, text, offset)
     except TopicsError as exc:
         raise _problem_from_topics(exc) from None
@@ -503,6 +495,8 @@ def stage_web(drive, root, data):
             row = next((r for r in rows if r["slug"] == slug), None)
             if entry is None or row is None:
                 raise Problem("TOPIC_NOT_FOUND")
+            if MANIFEST not in before or not (root / MANIFEST).is_file():
+                raise Problem("INDEX_CONFLICT")
             baseline = cli.build(root, topic=slug)
             if not baseline["ok"] or baseline["dirty"]:
                 raise Problem("INDEX_CONFLICT")

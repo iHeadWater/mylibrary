@@ -80,7 +80,7 @@ tests/                       # pytest（含迁入的 test_literature_*）
 Zotero Desktop Local API → cards paper-input → 主体卡草稿 → 校验 → 候选主题与阅读层
                                                                     ↓
 本地网页摘录 → capture ───────────────────────────────────────→ 主题素材库
-本机视频 → video run → 人工审阅 → video import → topics add ────┘
+本机视频 → video run → 人工审阅 → video import（可直接关联主题）─────┘
 ```
 
 文献卡从本机 Desktop 取输入，阅读产物保存在文献产物根。主题素材库可另行选址，存放人写的路线、材料和引用。`taste start` 与 `taste step` 使用包内公开课，只有 `taste sources` 按主题库配置查询已登记的卡片引用。

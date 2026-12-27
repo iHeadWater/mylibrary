@@ -116,13 +116,38 @@ DASHSCOPE_API_KEY=sk-...
 
 ## 审阅并导入 {#import}
 
-多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。默认导入文献产物根。如果[主题库](topics.md#vault)另有位置，下面两条命令都加同一个 `--vault "<库根>"`。
+多份草稿同时存在时，预演和写入都要加同一个模式参数，例如 `--mode podcast`。每次只导入一份。先查看 `note.md` 和配图，再用生成时的链接、BV 号或本地视频路径预演。自定义过 `--work-dir` 时沿用同一目录。带主题参数的预演/导入省略 `--vault` 时按[主题库选择](topics.md#vault)的偏好解析目标库；不带主题参数的原有独立导入仍默认文献产物根。如果主题库另有位置，建议下面所有命令都显式加同一个 `--vault "<库根>"`。
 
-### 从 Obsidian 打开播放器
+### 关联已有主题再导入 {#import-topics}
 
-本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，请保留原来的 HTML、图片和视频目录。跨设备访问可继续使用原片链接。
+使用主题库前先按[主题库选择](topics.md#vault)核对库根；预演可直接用 `--vault` 临时核对，实际写入要求已确认且可用的主题库，否则返回 `VAULT_SELECTION_REQUIRED`。
 
-如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
+```bash
+uv run hydrolitagent topics config show --json
+```
+
+不加 `--into-vault` 只预演，不写笔记、引用或索引。`--match-topics` 列出全部匹配的已有主题供挑选；也可以用 `--topic` 只预演指定的已有主题，`--topic` 可重复：
+
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --match-topics --json
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --json
+```
+
+成功 JSON 含 `operation="video_import"`、`ok=true`、`matched_topics`（所有匹配的已有主题标识，已排序）、`selected_topics`（本次选择，去重并排序）、`dry_run`、`note` 和 `exit_code=0`。`note` 是当前机器上的绝对路径，不要粘贴到共享文档或聊天。`--match-topics` 与 `--topic` 不能同时使用；`--match-topics` 在本版本只用于候选发现预演，带 `--into-vault` 写入时会被 `MATCH_TOPICS_REQUIRES_EXPLICIT_SELECTION` 拒绝，实际写入要写用户确认过的重复 `--topic`。显式 `--topic` 可选择尚无该视频链接的已有主题，也包括登记在 `topics/_registry.toml` 的任意位置主题；未知主题返回 `TOPIC_NOT_FOUND`。先展示全部候选，取得用户确认和单独的归档批准后，再写入：
+
+```bash
+uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --vault "<库根>" --topic flood-learn --topic <另一主题> --into-vault --json
+```
+
+带主题的 `--into-vault` 在一次调用里写入或复用笔记、登记所选主题的视频引用、重建并核对索引；写入成功 JSON 还会返回 `vault` 与按主题列出的 `verification`（核对登记的视频并集和生成页视频行），`vault` 同样是当前机器的绝对路径。写入后可用 `topics show <slug> --json` 或生成页复核，不需要再手工 `topics add` 或 `topics build`。完全相同的带主题命令重复执行会复用同一笔记，不再重复追加日志或引用。目标已手改、无效、生成页被手改，或同一视频 ID 已有冲突笔记时在写入前拒绝（`ok=false`、`exit_code=2`）；写入阶段中途失败返回 `ok=false`、`partial=true`、`recoverable=true`、`failed` 与 `remaining_topics`，不会报告成功，可修复后重跑恢复。保留 `--no-html-link` 省略本机播放器链接。只更新已有笔记播放器时用下面的 `--link-only`；完全省略主题参数时仍按原有独立导入执行，不自动关联主题或重建索引。
+
+合并条目、`--as-link` 与旧条目不做追溯迁移的说明见[主题素材说明](topics.md#video-states)。
+
+### 从 Obsidian 打开播放器 {#link-only}
+
+本机导入含交互播放器的草稿时，笔记正文顶部会有 **▶ 打开交互式视频笔记**。重建关联主题后，素材索引的「视频」条目旁也会显示同一入口。点击视频标题仍打开 Markdown。桌面播放器链接采用本机 `file:///` 地址，内含本机目录名，只在导入它的机器和用户上可打开；同步到其他设备时它只是普通文本，不保证能打开。请保留原来的 HTML、图片和视频目录，跨设备访问可继续使用原片链接。不要在聊天、文档或提交中粘贴实际个人路径。
+
+如果库中已有笔记，只想给它加上同一视频的新播放器，使用 `--link-only`。它只更新来源 ID 唯一匹配的已有笔记顶部入口，保留原正文、配图、导入日志以及原有引用和主题归属，不改视频状态；不能与 `--topic` 或 `--match-topics` 同时使用，也不代替主题导入。先预演，再写入并重建关联主题。以下示例中的目录和主题请换成实际位置。
 
 ```sh
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --work-dir "<草稿目录>" --link-only
@@ -130,9 +155,9 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --wo
 uv run hydrolitagent topics build --topic <主题标识>
 ```
 
-该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。文件链接含本机目录名，会随 Markdown 一同同步。在共享库中导入时可用 `--no-html-link` 省略它。独立 Worker 不会把其临时工作目录写进笔记。
+该操作只更新来源 ID 唯一匹配的已有笔记，保留原正文、配图和导入日志。若播放器移动过，用新位置重复操作即可。共享库或跨设备场景可用 `--no-html-link` 省略本机播放入口。独立 Worker 不会把其临时工作目录写进笔记。
 
-### 导入整份笔记
+### 导入整份笔记（不关联主题）
 
 ```bash
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
@@ -144,7 +169,7 @@ uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
 uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4 --into-vault
 ```
 
-导入后可在 `<库根>/sources/videos/<名字>.md` 找到正文，在 `<库根>/media/videos/<名字>/` 找到配图。根目录 `log.md` 记录本次导入。同名笔记默认不会覆盖，确定要替换时才用 `--force`。
+省略全部主题参数时保持原有独立导入行为，不自动登记主题或重建索引；加 `--json` 时返回 `operation="video_import"`、`ok`、`dry_run`、`exit_code`，其中 `matched_topics` 和 `selected_topics` 为空，失败时另有 `error="IMPORT_FAILED"` 与 `message`。可在需要时再用 `topics add` 关联，或按上面的带 `--topic` 流程重新预演和写入。导入后可在 `<库根>/sources/videos/<名字>.md` 找到正文，在 `<库根>/media/videos/<名字>/` 找到配图。根目录 `log.md` 记录本次导入。同名笔记默认不会覆盖，确定要替换时才用 `--force`。
 
 ## 笔记 frontmatter
 
@@ -166,7 +191,7 @@ tags:
 ```
 
 `source_id` / `source_type` / `platform` / `duration_s` / `transcript` / `themes` 是主题索引
-读取的字段。旧笔记没有这些字段也能被索引：解析器会回退到文件名里的 BV 号或文件名本身。
+读取的字段。明确的 `source_id` 优先，文件名里的其他视频号不会把笔记配到别的视频；只有缺少这些字段的旧笔记才回退到文件名里的 BV 号或文件名本身。
 
 `themes` 是人工提示。按[主题与素材](topics.md)登记视频引用，或在该主题的 `mapping.toml` 中指定视频。
 

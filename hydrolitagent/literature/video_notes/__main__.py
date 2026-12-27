@@ -16,11 +16,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import shutil
 import sys
-import time
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
@@ -43,18 +44,23 @@ from . import (
 )
 from .client import DeepSeek
 from .naming import folder_name
+from .topic_import import (
+    VAULT_MEDIA,
+    VAULT_SOURCES,
+    ImportProblem,
+    append_log,
+    prepare_note,
+    read_meta,
+    resolve_draft,
+    resolve_target,
+    run_scoped_import,
+)
 
 MODELS_DIR = PROJECT_ROOT / "models"
-VAULT_SOURCES = Path("sources") / "videos"
-VAULT_MEDIA = Path("media") / "videos"
 
 
 def video_notes_root() -> Path:
     return resolve_literature_root() / "video-notes"
-
-
-def read_meta(work: Path) -> dict:
-    return json.loads((work / "meta.json").read_text(encoding="utf-8"))
 
 
 def existing_work(key: str) -> Path | None:
@@ -90,18 +96,6 @@ def work_for_run(bv: str, override: str | None) -> tuple[Path, dict | None]:
         return existing, read_meta(existing)
     meta = download.fetch_meta(bv)
     return video_notes_root() / folder_name(meta), meta
-
-
-def resolve_target(target: str) -> tuple[str, Path | None]:
-    """Resolve an existing local file or one supported public video."""
-    if not target.lower().startswith(("https://", "http://")):
-        path = Path(target).expanduser()
-        if path.is_file():
-            return "file", path
-    try:
-        return online.platform(online.identify(target)), None
-    except online.SourceError:
-        raise SystemExit("需要 BV 号、受支持的视频链接或可读文件") from None
 
 
 def guard_work(work: Path, key: str) -> None:
@@ -303,28 +297,6 @@ def cmd_setup(args) -> int:
 
 
 # ---------------------------------------------------------------- import
-def append_log(vault: Path, entry: str, *, key: str) -> tuple[Path, bool]:
-    """往 ``log.md`` 追加一条，同一条笔记不重复记。
-
-    ``key`` 是笔记的双链目标。重复导入（或者导入前跑过 ``migrate``）会把同一
-    条笔记记两遍，翻日志时看着像导了两次 —— 已有就跳过。
-
-    返回 ``(路径, 是否真的写了)``。
-    """
-    path = vault / "log.md"
-    text = path.read_text(encoding="utf-8") if path.exists() else "# 变更日志\n"
-    if f"[[{key}]]" in text:
-        return path, False
-    today = time.strftime("%Y-%m-%d")
-    heading = f"## {today}"
-    if heading in text:
-        text = text.replace(heading, f"{heading}\n{entry}", 1)
-    else:
-        text = text.rstrip("\n") + f"\n\n{heading}\n{entry}\n"
-    path.write_text(text, encoding="utf-8")
-    return path, True
-
-
 def _link_existing(vault, key, uri, *, write, log):
     """Update the desktop shortcut without importing a different edition."""
     from hydrolitagent.topics.publish import atomic_write_text
@@ -359,49 +331,36 @@ def _link_existing(vault, key, uri, *, write, log):
     return 0
 
 
-def cmd_import(args) -> int:
-    log = make_log(args.quiet)
-    work = Path(args.work_dir).expanduser() if args.work_dir else None
-    key = None
-    if args.target:
-        kind, path = resolve_target(args.target)
-        key = (
-            online.identify(args.target) if kind != "file" else local.fingerprint(path)
-        )
-        if work is None:
-            work = existing_work(key)
-    elif work is None:
-        print("请提供视频链接、BV 号、文件或 --work-dir", file=sys.stderr)
-        return 2
-    if work is not None:
-        if getattr(args, "mode", None):
-            work = modes.draft_dir(work, args.mode)
-        else:
-            candidates = [d for name in modes.NAMES
-                          if ((d := modes.draft_dir(work, name)) / "note.md").is_file()]
-            if len(candidates) > 1:
-                print("有多个模式的草稿，请用 --mode 指定要导入的一份", file=sys.stderr)
-                return 2
-            if candidates:
-                work = candidates[0]
-    if work is None or not (work / "note.md").exists():
-        where = work if work is not None else video_notes_root()
-        print(f"{where} 下没有 note.md，先跑一次 run", file=sys.stderr)
-        return 2
+def note_text(work: Path) -> str:
+    return (work / "note.md").read_text(encoding="utf-8")
 
-    meta = read_meta(work)
-    if key is not None and key != meta.get("id"):
+
+def _legacy_import(args) -> int:
+    log = make_log(args.quiet)
+    try:
+        draft = resolve_draft(
+            args, find_existing=existing_work, fallback_root=video_notes_root
+        )
+    except ImportProblem as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    work, meta = draft.work, draft.meta
+    if draft.target_key is not None and draft.target_key != meta.get("id"):
         print("指定来源与草稿不符", file=sys.stderr)
         return 2
-    name = folder_name(meta)
+    try:
+        payload = prepare_note(
+            work, meta, no_html_link=bool(getattr(args, "no_html_link", False))
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    name, images, uri = payload.name, payload.images, payload.uri
     vault = Path(args.vault).expanduser() if args.vault else resolve_literature_root()
     dest_note = vault / VAULT_SOURCES / f"{name}.md"
     media = vault / VAULT_MEDIA / name
-    images = sorted((work / "images").glob("*.jpg"))
-    uri = None if getattr(args, "no_html_link", False) else links.player_uri(work)
     if getattr(args, "link_only", False):
         return _link_existing(vault, meta["id"], uri, write=args.into_vault, log=log)
-
     if not args.into_vault:
         print(f"预演：会写入 {dest_note}")
         print(f"        和 {len(images)} 张图 → {media}/")
@@ -418,16 +377,11 @@ def cmd_import(args) -> int:
     if dest_note.exists() and not args.force:
         print(f"{dest_note} 已存在，加 --force 覆盖", file=sys.stderr)
         return 2
-
-    text = assemble.to_vault_links(note_text(work), name)
-    if uri:
-        text = links.attach(text, uri)
     dest_note.parent.mkdir(parents=True, exist_ok=True)
     media.mkdir(parents=True, exist_ok=True)
-    dest_note.write_text(text, encoding="utf-8")
+    dest_note.write_text(payload.text, encoding="utf-8")
     for f in images:
         shutil.copy2(f, media / f.name)
-
     entry = f"- 视频笔记「{meta['title']}」→ [[{name}]]（{len(images)} 图）"
     log_path, written = append_log(vault, entry, key=name)
     log(f"已写入 {dest_note}")
@@ -436,8 +390,55 @@ def cmd_import(args) -> int:
     return 0
 
 
-def note_text(work: Path) -> str:
-    return (work / "note.md").read_text(encoding="utf-8")
+def _run_scoped_command(args) -> int:
+    report = run_scoped_import(
+        args, find_existing=existing_work, fallback_root=video_notes_root
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(report, ensure_ascii=False))
+    elif report.get("ok"):
+        label = "预演" if report.get("dry_run") else "已导入"
+        print(f"{label}：{report.get('note', '')}")
+        print("匹配主题：" + "、".join(report.get("matched_topics", [])))
+        print("选中主题：" + "、".join(report.get("selected_topics", [])))
+    else:
+        print(
+            f"ERROR {report.get('error')}: {report.get('message', '')}",
+            file=sys.stderr,
+        )
+    return int(report.get("exit_code", 2))
+
+
+def _standalone_import_json(args) -> int:
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with redirect_stdout(out), redirect_stderr(err):
+            code = _legacy_import(args)
+    except (SystemExit, Exception) as exc:
+        code = exc.code if isinstance(exc, SystemExit) and isinstance(exc.code, int) else 2
+        err.write(str(getattr(exc, "code", None) or exc))
+    report = {
+        "operation": "video_import",
+        "ok": code == 0,
+        "dry_run": not bool(args.into_vault),
+        "matched_topics": [],
+        "selected_topics": [],
+        "exit_code": code,
+    }
+    if code != 0:
+        report.update(error="IMPORT_FAILED", message=err.getvalue().strip() or "导入失败")
+    elif out.getvalue().strip():
+        report["message"] = out.getvalue().strip()
+    print(json.dumps(report, ensure_ascii=False))
+    return code
+
+
+def cmd_import(args) -> int:
+    if getattr(args, "topic", None) or getattr(args, "match_topics", False):
+        return _run_scoped_command(args)
+    if getattr(args, "json", False):
+        return _standalone_import_json(args)
+    return _legacy_import(args)
 
 
 # ---------------------------------------------------------------- migrate
@@ -557,6 +558,18 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--force", action="store_true", help="覆盖 vault 里已有的同名笔记")
     imp.add_argument("--quiet", action="store_true")
     imp.add_argument("--mode", choices=modes.NAMES, help="只导入指定模式的草稿")
+    imp.add_argument("--json", action="store_true", help="只输出机器可读 JSON（含错误）")
+    imp.add_argument(
+        "--topic",
+        action="append",
+        default=None,
+        help="只导入指定的已有主题（slug），可重复",
+    )
+    imp.add_argument(
+        "--match-topics",
+        action="store_true",
+        help="只预演匹配该视频的全部主题；写入须改为明确 --topic",
+    )
     link = imp.add_mutually_exclusive_group()
     link.add_argument("--link-only", action="store_true", help="只为已有同源笔记添加或更新本机 HTML 入口")
     link.add_argument("--no-html-link", action="store_true", help="导入时不写入本机 HTML 文件链接")

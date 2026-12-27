@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -450,6 +451,8 @@ def _load_ref(table: dict, warnings: list[dict]) -> Ref:
 
 def load_refs(path: Path) -> tuple[tuple[Ref, ...], tuple[dict, ...]]:
     """Read ``refs.toml``; a missing file means no references."""
+    if is_redirected(path):
+        raise TopicsError("TOPIC_PATH_OUTSIDE", f"拒绝读取重定向的引用文件：{path.name}")
     if not path.is_file():
         return (), ()
     try:
@@ -489,6 +492,30 @@ def parse_refs(text: str, *, path: Path) -> tuple[tuple[Ref, ...], tuple[dict, .
         seen.add(key)
         refs.append(ref)
     return tuple(refs), tuple(warnings)
+
+
+def topic_video_ids(
+    mapping: TopicMapping, refs: Iterable[Ref] = ()
+) -> tuple[str, ...]:
+    """Stable registered video union: mapping, subtopics, then video refs.
+
+    Raw ``kind=link`` URL collections are discovery-only and never count as
+    official registration, official reading membership or unfiled ownership.
+    """
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def add(values: Iterable[str]) -> None:
+        for value in values:
+            if value and value not in seen:
+                seen.add(value)
+                ordered.append(value)
+
+    add(mapping.videos)
+    for sub in mapping.subtopics:
+        add(sub.videos)
+    add(ref.value for ref in refs if ref.kind == "video")
+    return tuple(ordered)
 
 
 def toml_string(value: str) -> str:

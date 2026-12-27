@@ -13,6 +13,8 @@ from hydrolitagent.common import Problem
 from hydrolitagent.literature.video_notes import fmt, modes, online
 from hydrolitagent.literature.video_notes.naming import folder_name
 from hydrolitagent.storage.drive import checked
+from hydrolitagent.topics import scan
+from hydrolitagent.topics.config import SLUG_PATTERN
 from hydrolitagent.topics.scan import parse_frontmatter
 from hydrolitagent.worker import client as worker_client
 from hydrolitagent.worker import contract as api
@@ -104,6 +106,37 @@ def _preview_response(state_dir, key, job, message, choices, markdown, similar):
     )
 
 
+def _payload_parts(payload):
+    new = "new_topic" in payload
+    base = {"job", "note", "new_topic" if new else "topic"}
+    if set(payload) not in (base, base | {"additional_topics"}):
+        raise Problem("INVALID_NOTE")
+    note = payload.get("note")
+    if not isinstance(note, dict) or set(note) != {"reason", "limits", "summary"}:
+        raise Problem("INVALID_NOTE")
+    if "additional_topics" not in payload:
+        return new, note, ()
+    values = payload["additional_topics"]
+    if (
+        not isinstance(values, list)
+        or not values
+        or any(
+            not isinstance(value, str) or not SLUG_PATTERN.fullmatch(value)
+            for value in values
+        )
+        or len(set(values)) != len(values)
+    ):
+        raise Problem("INVALID_REQUEST")
+    primary = (
+        payload["new_topic"].get("slug")
+        if new and isinstance(payload.get("new_topic"), dict)
+        else payload.get("topic")
+    )
+    if isinstance(primary, str) and primary in values:
+        raise Problem("INVALID_REQUEST")
+    return new, note, tuple(values)
+
+
 def preview(state, key, task, drive, root, client, message, payload):
     if drive.marker() != task["marker"]:
         raise Problem("VAULT_CHANGED")
@@ -112,8 +145,11 @@ def preview(state, key, task, drive, root, client, message, payload):
     mode = payload.pop("mode", None)
     if len(api.video_modes(task["remote"])) > 1 and mode is None:
         raise Problem("MODE_REQUIRED")
+    if task["remote"].get("kind") != "brief":
+        _payload_parts(payload)
     info, text = worker_client.document(client, task, mode)
     similar = []
+    media = []
     if info["kind"] == "brief":
         if set(payload) != {"job"}:
             raise Problem("INVALID_REQUEST")
@@ -137,10 +173,15 @@ def preview(state, key, task, drive, root, client, message, payload):
         before, item, result, changes, detail, similar = stage(
             drive, root, payload, video, body, timeline
         )
-        task["pc_assets"] = dict(
-            prefix=prefix, rows=info["files"][1:], manifest=api.identity(info)
+        assets = dict(
+            prefix=prefix,
+            rows=info["files"][1:],
+            manifest=api.identity(info),
         )
-        inventory(drive, task["pc_assets"])
+        current = inventory(drive, assets)
+        assets["existing"] = _existing_media(assets, current)
+        task["pc_assets"] = assets
+        media = _media_changes(assets, current)
         result.update(
             images=len(info["files"]) - 2, transcript=prefix + "/transcript.json"
         )
@@ -155,9 +196,13 @@ def preview(state, key, task, drive, root, client, message, payload):
     response = _preview_response(
         state, key, task, message, [item], detail, similar
     )
+    files = list(changes)
+    files.extend(path for path in media if path not in files)
     response.update(
-        files=list(changes), images=result.get("images", 0), source=result["source"]
+        files=files, images=result.get("images", 0), source=result["source"]
     )
+    if "selected_topics" in result:
+        response["selected_topics"] = result["selected_topics"]
     if "pc_assets" in task:
         response["media"] = task["pc_assets"]["prefix"]
     return response
@@ -172,6 +217,55 @@ def inventory(drive, assets):
     return current
 
 
+def _media_changes(assets, current):
+    prefix = assets["prefix"]
+    changed = []
+    seen = set()
+    for row in assets["rows"]:
+        path = checked(prefix + "/" + row["name"])
+        if path in seen or current.get(path) == row["md5"]:
+            continue
+        seen.add(path)
+        changed.append(path)
+    return changed
+
+
+def _existing_media(assets, current):
+    prefix = assets["prefix"]
+    return {
+        row["name"]: row["md5"]
+        for row in assets["rows"]
+        if current.get(prefix + "/" + row["name"]) == row["md5"]
+    }
+
+
+def check_media(drive, assets, *, current=None):
+    """Reject missing or changed media that was already present at preview."""
+
+    existing = assets.get("existing")
+    if existing is None:
+        return current if current is not None else inventory(drive, assets)
+    if not isinstance(existing, dict) or any(
+        not isinstance(name, str) or not isinstance(digest, str)
+        for name, digest in existing.items()
+    ):
+        raise Problem("MEDIA_CONFLICT")
+    if current is None:
+        current = inventory(drive, assets)
+    prefix = assets["prefix"]
+    expected = {
+        prefix + "/" + row["name"]: row["md5"] for row in assets["rows"]
+    }
+    for name, digest_value in existing.items():
+        path = prefix + "/" + name
+        if (
+            expected.get(path) != digest_value
+            or current.get(path) != digest_value
+        ):
+            raise Problem("MEDIA_CONFLICT")
+    return current
+
+
 def publish_assets(state, key, task, drive, folder):
     """Bounded batches. No image bytes in the durable local journal."""
     assets = task["pc_assets"]
@@ -182,6 +276,7 @@ def publish_assets(state, key, task, drive, folder):
         raise Problem("REMOTE_CHANGED")
     client.call("pin")
     current = inventory(drive, assets)
+    check_media(drive, assets, current=current)
     rows = assets["rows"]
     for offset in range(0, len(rows), 8):
         batch = {
@@ -223,14 +318,7 @@ def release(state, key, task):
 
 def stage(drive, root, payload, video, body, timeline, checkout=None):
     similar = []
-    new = "new_topic" in payload
-    note = payload.get("note")
-    if (
-        set(payload) != {"job", "note", "new_topic" if new else "topic"}
-        or not isinstance(note, dict)
-        or set(note) != {"reason", "limits", "summary"}
-    ):
-        raise Problem("INVALID_NOTE")
+    new, note, additional = _payload_parts(payload)
     before, rows = checkout or drive.checkout(root)
     item = (
         creation.specification(payload["new_topic"])
@@ -240,6 +328,8 @@ def stage(drive, root, payload, video, body, timeline, checkout=None):
     if not item:
         raise Problem("INVALID_CHOICE")
     slug = item["slug"]
+    if slug in additional:
+        raise Problem("INVALID_REQUEST")
     reason = notes.plain(note["reason"])
     old = notes.source(root, video["id"])
     if old and old.read_bytes() != body.encode():
@@ -254,10 +344,25 @@ def stage(drive, root, payload, video, body, timeline, checkout=None):
     )
     if new:
         result, changes, similar = creation.stage(
-            root, drive, rows, before, item, video, interpretation
+            root,
+            drive,
+            rows,
+            before,
+            item,
+            video,
+            interpretation,
+            additional_topics=additional,
         )
     else:
-        result, changes = notes.stage(root, rows, before, video, interpretation, slug)
+        result, changes = notes.stage(
+            root,
+            rows,
+            before,
+            video,
+            interpretation,
+            slug,
+            additional=additional,
+        )
     item = dict(item, new=new, reason=reason)
     detail = changes[result["interpretation"]].decode()
     return before, item, result, changes, detail, similar
@@ -270,14 +375,23 @@ def attach(state, drive, root, scope, message, payload):
         key = worker_client.identify(data.pop("url"), allow_redirect=False)
     else:
         key = data.pop("video_id", None)
-        if not isinstance(key, str) or not re.fullmatch("local-[0-9a-f]{10}", key):
+        if (
+            not isinstance(key, str)
+            or key != scan.normalize_video_id(key)
+            or not scan.is_video_id(key)
+        ):
             raise Problem("INVALID_REQUEST")
     marker = drive.marker()
     checkout = drive.checkout(root)
     path = notes.source(root, key)
     if not path:
         raise Problem("NOT_FOUND")
-    body = path.read_text(encoding="utf8")
+    raw = path.read_bytes()
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Problem("SOURCE_CONFLICT") from None
+    body = source.replace("\r\n", "\n").replace("\r", "\n")
     meta = parse_frontmatter(body)
     if meta.get("source_id") != "video:" + key or not _complete(
         meta, body, meta.get("note_mode", "lecture")
@@ -302,11 +416,14 @@ def attach(state, drive, root, scope, message, payload):
     )
     data["job"] = secrets.token_hex(10)
     before, item, result, changes, detail, similar = stage(
-        drive, root, data, video, body, [], checkout
+        drive, root, data, video, source, [], checkout
     )
     receipt.update(
         before=before,
         proposal=dict(result=result, files=archive_state.encode_changes(changes, {})),
     )
     preview = _preview_response(state, data["job"], receipt, message, [item], detail, similar)
-    return dict(preview, source=result["source"], files=list(changes))
+    response = dict(preview, source=result["source"], files=list(changes))
+    if "selected_topics" in result:
+        response["selected_topics"] = result["selected_topics"]
+    return response

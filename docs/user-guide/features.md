@@ -212,18 +212,18 @@ Zotero MCP Server 暴露 12 个读取工具：关键词搜索、全文搜索、�
     uv run --locked --extra video-notes hydrolitagent video run "周会.mp4" --subs "周会.srt"
     ```
 
-3. 检查 `note.md` 和配图，用刚才的来源预演导入。下面以 BV 号为例。多份草稿并存时要指定同一 `--mode`。主题库与文献产物根不同时，预演和写入都加同一个 `--vault "<库根>"`。
+3. 检查 `note.md` 和配图，用刚才的来源预演导入。下面以 BV 号为例。多份草稿并存时要指定同一 `--mode`。主题库与文献产物根不同时，先按[主题库选择](topics.md#vault)确认，预演和写入都加同一个 `--vault "<库根>"`。若省略 `--vault`，带 `--topic` 或 `--match-topics` 的预演与导入使用主题库偏好设置；不带主题参数的独立导入仍默认文献产物根。
 
     ```bash
     uv run --locked --extra video-notes hydrolitagent video import BV1REx46NEc4
     ```
 
-    确认目标无误后，在同一条命令末尾加 `--into-vault`。导入成功后，按[主题指南](topics.md)用 `topics add` 把视频关联到已有主题。
+    确认目标无误后，在同一条命令末尾加 `--into-vault`。要直接关联已有主题，预演可加 `--match-topics` 或重复的 `--topic <主题标识>`；确认准确主题列表并单独批准归档后，在 `--into-vault` 时写重复的 `--topic`。带主题写入会立即登记、重建并核对索引，不用再手工 `topics add` 或 `topics build`；不加主题参数时保持原有独立导入。详见[视频笔记的审阅并导入](video-notes.md#import)。
 
 **结果**
 
 - `download` 返回 `media.mp4` 的位置。`run` 在 `$OUT/video-notes/<名字>/` 下保存转写和中间稿。课程笔记直接放在该目录，访谈和精读分别放在 `modes/podcast/` 和 `modes/brief/`。每份草稿含 `note.md`、`note.html` 和 `images/`。
-- 导入后，正文在 `sources/videos/`，配图在 `media/videos/`，根目录 `log.md` 记录导入。未指定 `--vault` 时导入文献产物根。本机导入带播放器的笔记时，默认会在笔记顶部添加[交互式视频笔记入口](video-notes.md#import)。重建关联主题后，素材索引也会显示这个入口。
+- 导入后，正文在 `sources/videos/`，配图在 `media/videos/`，根目录 `log.md` 记录导入。未指定 `--vault` 时，带 `--topic` 或 `--match-topics` 的预演/导入按[主题库选择](topics.md#vault)的偏好（`HYDROLITAGENT_TOPICS_VAULT`、已保存的主题库或其他已配置主题库）解析目标库；不带主题参数的原有独立导入仍默认使用文献产物根。本机导入带播放器的笔记时，默认会在笔记顶部添加[交互式视频笔记入口](video-notes.md#import)；带 `--topic` 的导入已在同一调用中重建并核对索引。本机 `file:///` 播放器入口只在导入它的机器上有效，共享或跨设备时可用 `--no-html-link` 省略。
 
 **截图**
 

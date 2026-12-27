@@ -107,11 +107,173 @@ def public_url(match):
         return "[链接]"
 
 
+_FRONTMATTER = re.compile(
+    r"\A(?P<bom>\ufeff?)(?P<open>---[ \t]*\r?\n)"
+    r"(?P<body>.*?)(?P<close>\r?\n---[ \t]*(?=\r?\n|\Z))",
+    re.S,
+)
+_FILE_LINE = re.compile(
+    r"""^(?P<indent>[ \t]*)(?P<key>file|"file"|'file')[ \t]*:(?P<value>.*)$"""
+)
+_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+_LOCAL_FILE = "[本机文件]"
+
+
+def _absolute_frontmatter_value(value):
+    text = value.strip()
+    if not text:
+        return False
+    if text.startswith(("/", "\\", "~/", "~\\")):
+        return True
+    if _DRIVE_PATH.match(text):
+        return True
+    return text.lower().startswith("file://")
+
+
+def _line_parts(line):
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith("\n"):
+        return line[:-1], "\n"
+    if line.endswith("\r"):
+        return line[:-1], "\r"
+    return line, ""
+
+
+def _indent_width(text):
+    return len(text) - len(text.lstrip(" \t"))
+
+
+def _single_quoted(text):
+    chars = []
+    index = 1
+    while index < len(text):
+        if text[index] == "'":
+            if index + 1 < len(text) and text[index + 1] == "'":
+                chars.append("'")
+                index += 2
+                continue
+            return "".join(chars), text[index + 1 :], True
+        chars.append(text[index])
+        index += 1
+    return "".join(chars), "", False
+
+
+def _double_quoted(text):
+    chars = []
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            if index + 1 >= len(text):
+                return "", "", False
+            escaped = text[index + 1]
+            if escaped not in ('"', "/", "\\"):
+                return "", "", False
+            chars.append(escaped)
+            index += 2
+            continue
+        if char == '"':
+            return "".join(chars), text[index + 1 :], True
+        chars.append(char)
+        index += 1
+    return "".join(chars), "", False
+
+
+def _file_field_needs_mask(value, multiline):
+    if multiline:
+        return True
+    text = value.strip()
+    if not text:
+        return False
+    if text[0] in "|>":
+        return True
+    if text[0] == "'":
+        inner, rest, closed = _single_quoted(text)
+    elif text[0] == '"':
+        inner, rest, closed = _double_quoted(text)
+    else:
+        if text[0] in "&*!{[?:":
+            return True
+        return _absolute_frontmatter_value(text)
+    if not closed:
+        return True
+    tail = rest.strip()
+    if tail and not tail.startswith("#"):
+        return True
+    return _absolute_frontmatter_value(inner)
+
+
+def _redact_frontmatter_file_fields(body):
+    lines = body.splitlines(keepends=True)
+    output = []
+    index = 0
+    while index < len(lines):
+        content, _ = _line_parts(lines[index])
+        match = _FILE_LINE.match(content)
+        if not match:
+            output.append(lines[index])
+            index += 1
+            continue
+        base = _indent_width(content)
+        end = index + 1
+        while end < len(lines):
+            next_content, _ = _line_parts(lines[end])
+            if not next_content.strip():
+                later = end + 1
+                while later < len(lines) and not _line_parts(lines[later])[0].strip():
+                    later += 1
+                if (
+                    later < len(lines)
+                    and _indent_width(_line_parts(lines[later])[0]) > base
+                ):
+                    end += 1
+                    continue
+                break
+            if _indent_width(next_content) > base:
+                end += 1
+                continue
+            break
+        block = lines[index:end]
+        if _file_field_needs_mask(match.group("value"), len(block) > 1):
+            output.append(
+                match.group("indent")
+                + match.group("key")
+                + ': "'
+                + _LOCAL_FILE
+                + '"'
+                + _line_parts(block[-1])[1]
+            )
+        else:
+            output.extend(block)
+        index = end
+    return "".join(output)
+
+
+def _redact_frontmatter_paths(text):
+    """Hide local source paths in the YAML file metadata field."""
+
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return text
+    body = _redact_frontmatter_file_fields(match.group("body"))
+    if body == match.group("body"):
+        return text
+    return (
+        match.group("bom")
+        + match.group("open")
+        + body
+        + match.group("close")
+        + text[match.end() :]
+    )
+
+
 def redact(value):
     """Remove URL credentials and signed parameters after PC ranking."""
     if isinstance(value, _RedactedText):
         return str(value)
     if isinstance(value, str):
+        value = _redact_frontmatter_paths(value)
         # Desktop-only playback links can contain private account and folder names.
         value = re.sub(r'file:///[^\s<>"]+', "[本机文件]", value, flags=re.I)
         # Adjacent Markdown links often have no whitespace between them.
@@ -151,7 +313,9 @@ def query(root, files, op, args, offset, limit):
             raise Problem("INVALID_TOPIC_CONFIG")
         info, rows = page(result["topics"], offset, limit)
         return dict(**info, topics=[location(t) for t in rows])
-    result = cli.show_topic(root, args["slug"])
+    result = cli.show_topic(
+        root, args["slug"], include_videos=(op == "show")
+    )
     if not result["ok"]:
         raise Problem(result.get("error", "INVALID_TOPIC_CONFIG"))
     data = location(result)
@@ -170,20 +334,6 @@ def query(root, files, op, args, offset, limit):
             target.touch()
     materials = scan.scan_materials(folder)
     refs, _ = config.load_refs(folder / config.REFS_FILENAME)
-    mapping = config.load_mapping(
-        folder / config.MAPPING_FILENAME,
-        enforce_dir_name=False,
-        expected_slug=data["slug"],
-    )
-    videos = list(
-        dict.fromkeys(
-            [
-                *mapping.videos,
-                *(v for sub in mapping.subtopics for v in sub.videos),
-                *(r.value for r in refs if r.kind == "video"),
-            ]
-        )
-    )
     assets = [
         ("refs", dict(kind=r.kind, title=r.title, value=r.value, sub=r.sub))
         for r in refs
@@ -194,7 +344,7 @@ def query(root, files, op, args, offset, limit):
         **info,
         subtopics=result["subtopics"],
         themes=result["themes"],
-        videos=videos,
+        videos=list(result.get("videos", ())),
         route_available=result["index_exists"],
         refs=[v for k, v in items if k == "refs"],
         materials=[v for k, v in items if k == "materials"],

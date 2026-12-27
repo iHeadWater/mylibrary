@@ -8,13 +8,19 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from hydrolitagent.literature.video_notes.links import markdown as player_link
 
 from .config import INDEX_FILENAME, Ref, TopicMapping
-from .scan import Material, ResolvedFileRef, VideoNote
+from .scan import (
+    Material, ResolvedFileRef, VideoNote, build_video_index, identify_video_link,
+)
+
+_PLACEHOLDER_TITLE = re.compile(r"YouTube · [A-Za-z0-9_-]{11}")
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,8 @@ class RenderResult:
 class _Assigned:
     video: VideoNote
     sub_label: str = ""
+    title: str = ""
+    links: tuple[Ref, ...] = ()
 
 
 def human_duration(seconds: int | None) -> str:
@@ -56,7 +64,14 @@ def _relative(target: Path, from_dir: Path) -> str:
 
 
 def _escape_text(text: str) -> str:
-    return text.replace("[", r"\[").replace("]", r"\]")
+    clean = "".join(ch if ord(ch) >= 32 else " " for ch in text)
+    clean = " ".join(clean.split())
+    return (
+        clean.replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("[", r"\[")
+        .replace("]", r"\]")
+    )
 
 
 def _link(text: str, target: Path, from_dir: Path) -> str:
@@ -64,7 +79,34 @@ def _link(text: str, target: Path, from_dir: Path) -> str:
 
 
 def _external_link(text: str, url: str) -> str:
-    return f"[{_escape_text(text)}](<{url}>)"
+    label = _escape_text(text)
+    safe = _safe_external_url(url)
+    if safe is None:
+        return label
+    return f"[{label}](<{safe}>)"
+
+
+def _safe_external_url(url: str) -> str | None:
+    if not isinstance(url, str):
+        return None
+    encoded = "".join(
+        f"%{ord(ch):02X}"
+        if ord(ch) < 32 or ord(ch) == 127 or ch in '<>"\\ '
+        else ch
+        for ch in url
+    )
+    try:
+        parsed = urlsplit(encoded)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return None
+    return encoded
+
+
+def _is_placeholder_title(title: str) -> bool:
+    return bool(title and _PLACEHOLDER_TITLE.fullmatch(title))
 
 
 def _theme_link(theme_id: str, target: Path, from_dir: Path) -> str:
@@ -84,23 +126,37 @@ def _resolve(
     mapping: TopicMapping,
     videos: tuple[VideoNote, ...],
     video_refs: tuple[Ref, ...] = (),
+    link_refs: tuple[Ref, ...] = (),
 ):
-    by_key: dict[str, VideoNote] = {}
-    for video in videos:
-        for key in video.keys:
-            by_key.setdefault(key, video)
-
     assigned: list[_Assigned] = []
     missing: list[str] = []
+    conflicts: list[dict] = []
     used: set[Path] = set()
+    extra_refs: dict[Path, list[Ref]] = {}
+    registrations: list[tuple[VideoNote, str]] = []
+    video_index = build_video_index(videos)
 
-    def take(value: str, sub_label: str = "") -> None:
-        video = by_key.get(value)
-        if video is None:
+    def take(value: str, sub_label: str = "", source_ref: Ref | None = None) -> None:
+        candidates = video_index.match(value)
+        if not candidates:
             missing.append(value)
-        elif video.path not in used:
-            used.add(video.path)
-            assigned.append(_Assigned(video, sub_label))
+            return
+        if len(candidates) > 1:
+            conflicts.append(
+                {
+                    "code": "DUPLICATE_VIDEO",
+                    "message": f"视频引用 {value} 对应多份笔记，未关联",
+                    "video": value,
+                }
+            )
+            return
+        video = candidates[0]
+        if source_ref is not None:
+            extra_refs.setdefault(video.path, []).append(source_ref)
+        if video.path in used:
+            return
+        used.add(video.path)
+        registrations.append((video, sub_label))
 
     for ref in mapping.videos:
         take(ref)
@@ -108,8 +164,46 @@ def _resolve(
         for ref in sub.videos:
             take(ref, sub.title)
     for ref in video_refs:
-        take(ref.value, _sub_label(mapping, ref.sub))
-    return assigned, missing, used
+        take(ref.value, _sub_label(mapping, ref.sub), ref)
+
+    grouped: dict[Path, list[Ref]] = {}
+    ungrouped: list[Ref] = []
+    resolved_videos = [video for video, _sub in registrations]
+    resolved_index = build_video_index(resolved_videos)
+    for ref in link_refs:
+        key = identify_video_link(ref.value)
+        matches = resolved_index.match(key) if key else ()
+        if len(matches) == 1:
+            grouped.setdefault(matches[0].path, []).append(ref)
+        elif len(matches) > 1:
+            conflicts.append(
+                {
+                    "code": "DUPLICATE_VIDEO",
+                    "message": f"链接 {ref.value} 对应多份笔记，未分组",
+                }
+            )
+            ungrouped.append(ref)
+        else:
+            ungrouped.append(ref)
+
+    for video, sub_label in registrations:
+        links = tuple(grouped.get(video.path, ()))
+        refs_for_video = tuple(extra_refs.get(video.path, ()))
+        title = ""
+        for ref in (*links, *refs_for_video):
+            if ref.title and not _is_placeholder_title(ref.title):
+                title = ref.title
+                break
+        if not title:
+            title = video.title
+        sub = sub_label
+        if not sub:
+            for ref in (*links, *refs_for_video):
+                if ref.sub:
+                    sub = _sub_label(mapping, ref.sub)
+                    break
+        assigned.append(_Assigned(video, sub, title, links))
+    return assigned, ungrouped, missing, used, conflicts
 
 
 def _conflicts(mapping: TopicMapping, assigned: list[_Assigned]) -> tuple[dict, ...]:
@@ -152,9 +246,11 @@ def render_topic(
         if generated_dir is not None
         else mapping.path.parent.parent / "_generated"
     )
-    assigned, missing_videos, used = _resolve(mapping, videos, video_refs)
+    assigned, ungrouped_links, missing_videos, used, video_conflicts = _resolve(
+        mapping, videos, video_refs, link_refs
+    )
     missing_themes = tuple(theme for theme in mapping.themes if theme not in theme_pages)
-    conflicts = _conflicts(mapping, assigned)
+    conflicts = (*_conflicts(mapping, assigned), *video_conflicts)
 
     lines: list[str] = [
         f"# {mapping.title} · 素材索引",
@@ -189,10 +285,19 @@ def render_topic(
             if duration:
                 detail.append(f"时长 {duration}")
             if item.video.author:
-                detail.append(item.video.author)
+                detail.append(_escape_text(item.video.author))
             if item.sub_label:
-                detail.append(f"子题：{item.sub_label}")
-            link = _link(item.video.title, item.video.path, from_dir)
+                detail.append(f"子题：{_escape_text(item.sub_label)}")
+            for ref in item.links:
+                label = (
+                    ref.title
+                    if ref.title
+                    and not _is_placeholder_title(ref.title)
+                    and ref.title != item.title
+                    else "原始链接"
+                )
+                detail.append(_external_link(label, ref.value))
+            link = _link(item.title or item.video.title, item.video.path, from_dir)
             lines.append(" · ".join([f"- {link}", *detail]))
     else:
         lines.append("- 暂无已归类视频。")
@@ -236,9 +341,9 @@ def render_topic(
     else:
         lines.append("- 暂无资料。")
 
-    lines.extend(["", f"## 链接（{len(link_refs)}）", ""])
-    if link_refs:
-        for ref in link_refs:
+    lines.extend(["", f"## 链接（{len(ungrouped_links)}）", ""])
+    if ungrouped_links:
+        for ref in ungrouped_links:
             lines.append(f"- {_external_link(ref.title or ref.value, ref.value)}")
     else:
         lines.append("- 暂无链接。")

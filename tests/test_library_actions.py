@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 
@@ -1477,3 +1478,535 @@ def test_web_note_is_exclusive_and_commit_replays_idempotently(library):
     receipt = call("commit_change", "write", **choice(draft))
     assert receipt["status"] == "saved"
     assert call("commit_change", "write", **choice(draft)) == receipt
+
+
+def prepare_real_video(worker, library):
+    pytest.importorskip("numpy")
+
+    for slug, folder, title in (
+        ("rain", library.vault / "topics/rain", "雷达降雨资料"),
+        ("river", library.vault / "方向/河流", "河流洪水资料"),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        refs = folder / "refs.toml"
+        refs.write_text(
+            "# 保留的自定义链接标题\n"
+            "[[ref]]\n"
+            'kind = "link"\n'
+            'value = "https://youtu.be/X4SyCMN4P8Y"\n'
+            'title = "' + title + '"\n',
+            encoding="utf8",
+        )
+
+    if cli.main(["new", "unselected", "--title", "未选择主题",
+                 "--vault", str(library.vault), "--no-build", "--json"]) != 0:
+        pytest.fail("failed to create disposable unselected topic")
+    unselected_refs = library.vault / "topics/unselected/refs.toml"
+    unselected_refs.write_text(
+        "# 未选择主题保持原链接\n"
+        "[[ref]]\n"
+        'kind = "link"\n'
+        'value = "https://youtu.be/X4SyCMN4P8Y"\n'
+        'title = "未选择主题资料"\n',
+        encoding="utf8",
+    )
+
+    assert cli.build(library.vault)["ok"]
+    proposal = library("submit_job", "video-source", url=URL)
+    assert proposal["status"] == "needs_consent"
+    library.grant(proposal, "authorize_job")
+    assert library("authorize_job", "video-authorize",
+                   **choice(proposal))["status"] == "queued"
+    job = finish_video(worker)
+    assert library("get_job", "video-ready", job=job)["status"] == "ready"
+    assert job == proposal["job"]
+    source_name = "AI 产业（youtube-X4SyCMN4P8Y）.md"
+    return job, source_name
+
+
+def test_discovery_preview_matches_topics_without_write_or_consumption(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    preview = call("preview_change", "discover-video",
+                   job=job, match_topics=True)
+    assert preview["status"] == "discovery"
+    assert preview["matched_topics"] == ["rain", "river", "unselected"]
+    assert snapshot(call.vault) == before
+    assert "confirmation" not in preview
+    discovery_caller = call.caller("discover-video")
+    discovery_scope = discovery_caller.scope("sample", "sample-id")
+    assert call.engine._ledger_get(
+        discovery_scope,
+        discovery_caller.message_id,
+    ) == {"kind": "request", "tool": "preview_change"}
+    normal = call("preview_change", "normal-video-preview",
+                  job=job, topic="river", note=NOTE)
+    assert normal["status"] == "needs_confirmation"
+
+
+def test_exact_multi_topic_selection_commit_is_bounded(worker, library):
+    call = library
+    job, source_name = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    unselected_before = (call.vault / "topics/unselected/refs.toml").read_bytes()
+    unselected_page_before = (
+        call.vault / "topics/_generated/unselected.md"
+    ).read_bytes()
+    preview = call("preview_change", "multi-video-preview",
+                   job=job, topic="river",
+                   additional_topics=["rain"], note=NOTE)
+    assert preview["status"] == "needs_confirmation"
+    assert preview["selected_topics"] == ["rain", "river"]
+    assert snapshot(call.vault) == before
+
+    with pytest.raises(Problem):
+        call("commit_change", "multi-before-grant", **choice(preview))
+    assert snapshot(call.vault) == before
+
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "multi-video-commit", **choice(preview))
+    assert receipt["topic"] == "river"
+    assert receipt["selected_topics"] == ["rain", "river"]
+    assert receipt["interpretation"].startswith("方向/河流/")
+    source_name = Path(receipt["source"]).name
+    after = snapshot(call.vault)
+    delta = {
+        Path(path).as_posix()
+        for path in after if after[path] != before.get(path)
+    }
+    preview_files = set(preview["files"])
+    assert len(preview_files) == len(preview["files"])
+    assert {
+        "topics/rain/refs.toml",
+        "topics/_generated/rain.md",
+        "topics/_generated/river.md",
+        "方向/河流/refs.toml",
+        "topics/_generated/.topics-layer.json",
+    }.issubset(preview_files)
+    assert receipt["source"] in delta
+    assert receipt["interpretation"] in delta
+    assert any(path.endswith("/transcript.json") for path in delta)
+    assert any(path.endswith("/f0004.jpg") for path in delta)
+    assert preview_files == delta
+    assert call("commit_change", "multi-video-commit",
+                **choice(preview)) == receipt
+
+    assert len(list(call.vault.glob("sources/videos/*.md"))) == 1
+    assert (call.vault / "sources/videos" / source_name).is_file()
+    for slug in ("rain", "river"):
+        page = call.vault / "topics/_generated" / (slug + ".md")
+        text = page.read_text("utf8")
+        video_lines = text.split("## 链接（", 1)[0].split("## 视频（", 1)[1]
+        matching = [
+            line for line in video_lines.splitlines()
+            if "https://youtu.be/X4SyCMN4P8Y" in line
+            and "sources/videos/" + source_name in line
+        ]
+        assert len(matching) == 1
+        assert text.count("https://youtu.be/X4SyCMN4P8Y") == 1
+        assert text.count("sources/videos/" + source_name) == 1
+        custom_title = "雷达降雨资料" if slug == "rain" else "河流洪水资料"
+        assert custom_title in matching[0]
+        refs_text = (
+            call.vault / "topics/rain/refs.toml"
+            if slug == "rain"
+            else call.vault / "方向/河流/refs.toml"
+        ).read_text("utf8")
+        assert custom_title in refs_text
+        assert refs_text.count('kind = "video"') == 1
+    assert "雷达降雨资料" in (
+        call.vault / "topics/rain/refs.toml"
+    ).read_text("utf8")
+    assert "河流洪水资料" in (
+        call.vault / "方向/河流/refs.toml"
+    ).read_text("utf8")
+    assert (
+        call.vault / "topics/unselected/refs.toml"
+    ).read_bytes() == unselected_before
+    assert (
+        call.vault / "topics/_generated/unselected.md"
+    ).read_bytes() == unselected_page_before
+
+    with pytest.raises(Problem):
+        call("commit_change", "extra-topic-injection",
+             additional_topics=["unselected"], **choice(preview))
+
+
+def test_as_link_forces_raw_link_and_does_not_archive_video(library):
+    call = library
+    videos = call.vault / "sources/videos"
+    videos.mkdir(parents=True, exist_ok=True)
+    source_name = "AI 产业（youtube-X4SyCMN4P8Y）.md"
+    (videos / source_name).write_text(
+        "---\n"
+        "source_id: video:youtube-X4SyCMN4P8Y\n"
+        "title: AI 产业\n"
+        "platform: youtube\n"
+        "---\n"
+        "[观看原视频](https://youtu.be/X4SyCMN4P8Y)\n",
+        encoding="utf8",
+    )
+    rain_mapping = call.vault / "topics/rain/mapping.toml"
+    rain_mapping.write_text(
+        'topic = "rain"\ntitle = "雷达降雨"\n'
+        'videos = ["youtube-X4SyCMN4P8Y"]\n',
+        encoding="utf8",
+    )
+    assert cli.build(call.vault)["ok"]
+    before = snapshot(call.vault)
+    draft = call("preview_change", "raw-video-preview",
+                 topic="river",
+                 link={
+                     "url": "https://youtu.be/X4SyCMN4P8Y",
+                     "title": "资料",
+                     "as_link": True,
+                 })
+    assert draft["status"] == "needs_confirmation"
+    assert snapshot(call.vault) == before
+    refs_before = (call.vault / "方向/河流/refs.toml").read_text("utf8")
+    video_count = len(list(call.vault.glob("sources/videos/*.md")))
+    call.grant(draft, "commit_change")
+    receipt = call("commit_change", "raw-video-commit", **choice(draft))
+    assert receipt["link"] == "https://youtu.be/X4SyCMN4P8Y"
+    refs_after = (call.vault / "方向/河流/refs.toml").read_text("utf8")
+    assert "资料" in refs_after
+    assert refs_before.count('kind = "video"') == refs_after.count('kind = "video"')
+    assert len(list(call.vault.glob("sources/videos/*.md"))) == video_count
+    assert (call.vault / "sources/videos" / source_name).is_file()
+
+
+def test_identical_frame_is_preview_unchanged_and_deleted_frame_blocks_commit(
+    worker, library
+):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    frame = (
+        call.vault
+        / "media/videos/AI 产业（youtube-X4SyCMN4P8Y）/f0004.jpg"
+    )
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    frame.write_bytes((worker.root / job / "out/f0004.jpg").read_bytes())
+
+    preview = call(
+        "preview_change",
+        "identical-frame-preview",
+        job=job,
+        topic="river",
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    frame_rel = frame.relative_to(call.vault).as_posix()
+    assert frame_rel not in preview["files"]
+
+    call.grant(preview, "commit_change")
+    frame.unlink()
+    before_commit = snapshot(call.vault)
+    with pytest.raises(Problem, match="MEDIA_CONFLICT|REMOTE_CHANGED"):
+        call("commit_change", "deleted-frame-commit", **choice(preview))
+    assert snapshot(call.vault) == before_commit
+    assert not frame.exists()
+
+
+def test_selected_generated_pages_include_one_grouped_video_row(worker, library):
+    call = library
+    job, source_name = prepare_real_video(worker, library)
+    draft = call("preview_change", "grouped-video-preview",
+                 job=job, topic="river",
+                 additional_topics=["rain"], note=NOTE)
+    assert draft["status"] == "needs_confirmation"
+    assert "topics/_generated/river.md" in draft["files"]
+    assert "topics/_generated/rain.md" in draft["files"]
+    call.grant(draft, "commit_change")
+    receipt = call("commit_change", "grouped-video-commit", **choice(draft))
+    source_name = Path(receipt["source"]).name
+    for slug in ("rain", "river"):
+        text = (call.vault / "topics/_generated" / (slug + ".md")).read_text("utf8")
+        video_block = text.split("## 链接（", 1)[0].split("## 视频（", 1)[1]
+        matching = [
+            line for line in video_block.splitlines()
+            if "https://youtu.be/X4SyCMN4P8Y" in line
+            and "sources/videos/" + source_name in line
+        ]
+        assert len(matching) == 1
+        assert text.count("https://youtu.be/X4SyCMN4P8Y") == 1
+
+
+def test_invalid_additional_topics_fail_before_changes(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    for index, bad in enumerate((["missing"], ["river", "river"], [True])):
+        with pytest.raises(Problem):
+            call("preview_change", "invalid-extra-" + str(index),
+                 job=job, topic="river",
+                 additional_topics=bad, note=NOTE)
+    assert snapshot(call.vault) == before
+
+
+def test_selection_tampering_and_no_preapproval_never_write(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    draft = call("preview_change", "selected-video-preview",
+                 job=job, topic="river",
+                 additional_topics=["rain"], note=NOTE)
+    tampered = choice(draft) | {"additional_topics": ["unselected"]}
+    with pytest.raises(Problem):
+        call("commit_change", "selected-before-grant", **choice(draft))
+    assert snapshot(call.vault) == before
+    call.grant(draft, "commit_change")
+    with pytest.raises(Problem):
+        call("commit_change", "selected-tampered", **tampered)
+    assert snapshot(call.vault) == before
+
+
+def test_cli_show_topic_video_parity_stable_unique_union(library):
+    call = library
+    folder = call.vault / "方向/河流"
+    (call.vault / "sources/videos").mkdir(parents=True, exist_ok=True)
+    bv_note = call.vault / "sources/videos/统一视频（BV1REx46NEc4）.md"
+    bv_note.write_text(
+        "---\nsource_id: video:BV1REx46NEc4\ntitle: 统一视频\n---\n正文\n",
+        encoding="utf8",
+    )
+    refs = folder / "refs.toml"
+    refs.write_text(
+        refs.read_text("utf8")
+        + '\n[[ref]]\nkind = "video"\nvalue = "BV1REx46NEc4"\n'
+        'title = "统一视频"\n',
+        encoding="utf8",
+    )
+    mapping = folder / "mapping.toml"
+    mapping.write_text(
+        'topic = "river"\ntitle = "河流洪水"\n'
+        'videos = ["youtube-X4SyCMN4P8Y"]\n'
+        '[subtopics.upper]\ntitle = "上游"\n'
+        'videos = ["youtube-X4SyCMN4P8Y"]\n',
+        encoding="utf8",
+    )
+    assert cli.build(call.vault)["ok"]
+    cli_detail = cli.show_topic(call.vault, "river")
+    mcp_detail = call.lib.read("sample", "show", {"slug": "river"})
+    assert cli_detail["videos"] == mcp_detail["videos"]
+    assert cli_detail["videos"] == [
+        "youtube-X4SyCMN4P8Y",
+        "BV1REx46NEc4",
+    ]
+
+
+def test_partial_local_checkout_cannot_preview_over_rich_rain_index(
+    worker, library, monkeypatch
+):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    material = call.vault / "topics/rain/materials/important.md"
+    material.parent.mkdir(parents=True, exist_ok=True)
+    material.write_text("# 重要资料\n保留的本地索引条目。\n", encoding="utf8")
+    assert cli.build(call.vault)["ok"]
+    before = snapshot(call.vault)
+
+    original_checkout = call.engine.drive.checkout
+
+    def checkout_without_rich_material_stub(root):
+        checked, rows = original_checkout(root)
+        stub = root / "topics/rain/materials/important.md"
+        stub.unlink(missing_ok=True)
+        return checked, rows
+
+    monkeypatch.setattr(call.engine.drive, "checkout", checkout_without_rich_material_stub)
+    with pytest.raises(Problem, match="INDEX_(STALE|CONFLICT)"):
+        call(
+            "preview_change",
+            "stale-rain-mirror",
+            job=job,
+            topic="river",
+            additional_topics=["rain"],
+            note=NOTE,
+        )
+    assert snapshot(call.vault) == before
+
+
+def test_new_topic_multi_topic_video_registration_control(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    before = snapshot(call.vault)
+    preview = call(
+        "preview_change",
+        "new-topic-multi-preview",
+        job=job,
+        new_topic=SPEC,
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert preview["selected_topics"] == ["ai-industry", "rain"]
+    assert snapshot(call.vault) == before
+
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "new-topic-multi-commit", **choice(preview))
+    assert receipt["topic"] == "ai-industry"
+    assert receipt["selected_topics"] == ["ai-industry", "rain"]
+    assert call(
+        "commit_change",
+        "new-topic-multi-replay",
+        **choice(preview),
+    ) == receipt
+    assert len(list(call.vault.glob("sources/videos/*.md"))) == 1
+    assert (call.vault / receipt["source"]).is_file()
+    assert (call.vault / receipt["interpretation"]).is_file()
+    assert (
+        call.vault / "topics/rain/refs.toml"
+    ).read_text("utf8").count('kind = "video"') == 1
+    assert not list(
+        (call.vault / "topics/rain/materials").glob("视频解读/*.md")
+    )
+
+
+def test_missing_manifest_closes_multi_topic_preview(worker, library):
+    call = library
+    job, _source = prepare_real_video(worker, library)
+    manifest = call.vault / "topics/_generated/.topics-layer.json"
+    assert manifest.is_file()
+    manifest.unlink()
+    before = snapshot(call.vault)
+    with pytest.raises(Problem, match="INDEX_(STALE|CONFLICT)"):
+        call(
+            "preview_change",
+            "missing-topic-manifest",
+            job=job,
+            topic="river",
+            additional_topics=["rain"],
+            note=NOTE,
+        )
+    assert snapshot(call.vault) == before
+
+
+def test_existing_crlf_video_note_attach_preserves_source(library):
+    call = library
+    key = "youtube-X4SyCMN4P8Y"
+    note = call.vault / "sources/videos/AI产业（youtube-X4SyCMN4P8Y）.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    source_bytes = (
+        "---\r\n"
+        "source_id: \"video:youtube-X4SyCMN4P8Y\"\r\n"
+        "title: AI产业\r\n"
+        "note_mode: lecture\r\n"
+        "---\r\n"
+        "## 全文整理\r\n"
+        "CRLF archived source.\r\n"
+    ).encode("utf-8")
+    note.write_bytes(source_bytes)
+
+    for folder, slug in (
+        (call.vault / "方向/河流", "river"),
+        (call.vault / "topics/rain", "rain"),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        mapping = folder / "mapping.toml"
+        mapping.write_text(
+            'topic = "' + slug + '"\n'
+            'title = "' + ("河流洪水" if slug == "river" else "雷达降雨") + '"\n'
+            'videos = ["youtube-X4SyCMN4P8Y"]\n',
+            encoding="utf8",
+        )
+    assert cli.build(call.vault)["ok"]
+    before = snapshot(call.vault)
+
+    preview = call(
+        "preview_change",
+        "attach-crlf-source",
+        video_id=key,
+        topic="river",
+        additional_topics=["rain"],
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert snapshot(call.vault) == before
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "attach-crlf-commit", **choice(preview))
+    assert receipt["selected_topics"] == ["rain", "river"]
+    assert note.read_bytes() == source_bytes
+
+
+def test_explicit_bv_note_wins_duplicate_scan_and_attach(library):
+    call = library
+    key = "BV1REx46NEc4"
+    videos = call.vault / "sources/videos"
+    videos.mkdir(parents=True, exist_ok=True)
+
+    demo = videos / "Demo（BV1REx46NEc4）.md"
+    demo.write_text(
+        "---\n"
+        "source_id: video:BV1REx46NEc4\n"
+        "title: Demo\n"
+        "platform: bilibili\n"
+        "---\n\n"
+        "## 全文整理\n"
+        "Explicit Bilibili source.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    legacy = videos / "First（BV1REx46NEc4）.md"
+    legacy.write_text(
+        "---\ntitle: First\n---\n\n"
+        "## 全文整理\n"
+        "Legacy filename-only note.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    rain = call.vault / "topics/rain"
+    river = call.vault / "方向/河流"
+    rain.mkdir(parents=True, exist_ok=True)
+    river.mkdir(parents=True, exist_ok=True)
+    (rain / "mapping.toml").write_text(
+        'topic = "rain"\ntitle = "雷达降雨"\n'
+        'videos = ["First（BV1REx46NEc4）"]\n',
+        encoding="utf-8",
+    )
+    (river / "mapping.toml").write_text(
+        'topic = "river"\ntitle = "河流洪水"\n'
+        'videos = ["BV1REx46NEc4"]\n',
+        encoding="utf-8",
+    )
+    assert cli.build(call.vault)["ok"]
+    rain_page = call.vault / "topics/_generated/rain.md"
+    assert "Demo" in rain_page.read_text("utf-8")
+    assert "First" not in rain_page.read_text("utf-8")
+
+    discovery = call(
+        "preview_change",
+        "bv-discovery",
+        video_id=key,
+        match_topics=True,
+    )
+    assert discovery["status"] == "discovery"
+    assert discovery["matched_topics"] == ["rain", "river"]
+
+    page = call.lib.read(
+        "sample",
+        "read_video_note",
+        {"video_id": key},
+    )
+    assert page["source"] == "sources/videos/Demo（BV1REx46NEc4）.md"
+    assert page["topics"] == ["rain", "river"]
+    assert "Explicit Bilibili source." in page["markdown"]
+
+    rain_refs_before = (rain / "refs.toml").read_bytes()
+    before = snapshot(call.vault)
+    preview = call(
+        "preview_change",
+        "bv-attach-rain",
+        video_id=key,
+        topic="rain",
+        note=NOTE,
+    )
+    assert preview["status"] == "needs_confirmation"
+    assert snapshot(call.vault) == before
+    call.grant(preview, "commit_change")
+    receipt = call("commit_change", "bv-attach-rain-commit", **choice(preview))
+    assert receipt["source"] == "sources/videos/Demo（BV1REx46NEc4）.md"
+    assert (rain / "refs.toml").read_bytes() == rain_refs_before
+    assert demo.read_text("utf-8").startswith("---\nsource_id:")
