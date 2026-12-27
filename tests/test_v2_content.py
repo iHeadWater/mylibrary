@@ -300,6 +300,8 @@ def test_content_read_video_note_url_or_video_id_exclusive(vault, common):
         'file: "D:\\\\Example\\\\PrivateFolder\\\\Talk.mp4"',
         "file: >-\n  /Users/example/PrivateFolder/\n  Talk.mp4",
         "file: 'D:/O''Brien/PrivateFolder/Talk.mp4'",
+        '"file": "/Users/example/PrivateFolder/Talk.mp4"',
+        "'file': >-\n  /Users/example/PrivateFolder/\n  Talk.mp4",
     ],
 )
 def test_content_read_video_note_redacts_absolute_file_fields_but_keeps_relative_links(
