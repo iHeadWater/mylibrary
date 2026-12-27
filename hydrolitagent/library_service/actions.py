@@ -557,6 +557,10 @@ class Actions:
             )
             if "attachment" in task:
                 self.attachment(task["attachment"], scope)
+            if "pc_assets" in task:
+                from hydrolitagent.worker import delivery
+
+                delivery.check_media(self.drive, task["pc_assets"])
             result, writes = changes.writes(self.drive, root, task)
             result["publish_version"] = api.identity(
                 [

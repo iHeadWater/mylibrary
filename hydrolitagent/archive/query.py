@@ -112,11 +112,7 @@ _FRONTMATTER = re.compile(
     r"(?P<body>.*?)(?P<close>\r?\n---[ \t]*(?=\r?\n|\Z))",
     re.S,
 )
-_FRONTMATTER_LINE = re.compile(
-    r"^(?P<head>[ \t]*[A-Za-z0-9_.-]+[ \t]*:[ \t]*)"
-    r"(?P<value>[^\r\n]*)(?P<eol>\r?\n|\Z)",
-    re.M,
-)
+_FILE_LINE = re.compile(r"^(?P<indent>[ \t]*)file[ \t]*:(?P<value>.*)$")
 _DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 _LOCAL_FILE = "[本机文件]"
 
@@ -132,31 +128,132 @@ def _absolute_frontmatter_value(value):
     return text.lower().startswith("file://")
 
 
+def _line_parts(line):
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith("\n"):
+        return line[:-1], "\n"
+    if line.endswith("\r"):
+        return line[:-1], "\r"
+    return line, ""
+
+
+def _indent_width(text):
+    return len(text) - len(text.lstrip(" \t"))
+
+
+def _single_quoted(text):
+    chars = []
+    index = 1
+    while index < len(text):
+        if text[index] == "'":
+            if index + 1 < len(text) and text[index + 1] == "'":
+                chars.append("'")
+                index += 2
+                continue
+            return "".join(chars), text[index + 1 :], True
+        chars.append(text[index])
+        index += 1
+    return "".join(chars), "", False
+
+
+def _double_quoted(text):
+    chars = []
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            if index + 1 >= len(text):
+                return "", "", False
+            escaped = text[index + 1]
+            if escaped not in ('"', "/", "\\"):
+                return "", "", False
+            chars.append(escaped)
+            index += 2
+            continue
+        if char == '"':
+            return "".join(chars), text[index + 1 :], True
+        chars.append(char)
+        index += 1
+    return "".join(chars), "", False
+
+
+def _file_field_needs_mask(value, multiline):
+    if multiline:
+        return True
+    text = value.strip()
+    if not text:
+        return False
+    if text[0] in "|>":
+        return True
+    if text[0] == "'":
+        inner, rest, closed = _single_quoted(text)
+    elif text[0] == '"':
+        inner, rest, closed = _double_quoted(text)
+    else:
+        if text[0] in "&*!{[?:":
+            return True
+        return _absolute_frontmatter_value(text)
+    if not closed:
+        return True
+    tail = rest.strip()
+    if tail and not tail.startswith("#"):
+        return True
+    return _absolute_frontmatter_value(inner)
+
+
+def _redact_frontmatter_file_fields(body):
+    lines = body.splitlines(keepends=True)
+    output = []
+    index = 0
+    while index < len(lines):
+        content, _ = _line_parts(lines[index])
+        match = _FILE_LINE.match(content)
+        if not match:
+            output.append(lines[index])
+            index += 1
+            continue
+        base = _indent_width(content)
+        end = index + 1
+        while end < len(lines):
+            next_content, _ = _line_parts(lines[end])
+            if not next_content.strip():
+                later = end + 1
+                while later < len(lines) and not _line_parts(lines[later])[0].strip():
+                    later += 1
+                if (
+                    later < len(lines)
+                    and _indent_width(_line_parts(lines[later])[0]) > base
+                ):
+                    end += 1
+                    continue
+                break
+            if _indent_width(next_content) > base:
+                end += 1
+                continue
+            break
+        block = lines[index:end]
+        if _file_field_needs_mask(match.group("value"), len(block) > 1):
+            output.append(
+                match.group("indent")
+                + 'file: "'
+                + _LOCAL_FILE
+                + '"'
+                + _line_parts(block[-1])[1]
+            )
+        else:
+            output.extend(block)
+        index = end
+    return "".join(output)
+
+
 def _redact_frontmatter_paths(text):
-    """Hide absolute local source paths in documented frontmatter fields."""
+    """Hide local source paths in the YAML file metadata field."""
 
     match = _FRONTMATTER.match(text)
     if not match:
         return text
-
-    def replace_line(line):
-        raw = line.group("value")
-        right = raw[len(raw.rstrip(" \t")) :]
-        content = raw[: len(raw) - len(right)] if right else raw
-        if not content:
-            return line.group(0)
-        if content[:1] in ("'", '"'):
-            quote = content[0]
-            end = content.find(quote, 1)
-            inner = content[1:] if end == -1 else content[1:end]
-            rest = "" if end == -1 else content[end + 1 :]
-            if _absolute_frontmatter_value(inner):
-                content = quote + _LOCAL_FILE + quote + rest
-        elif _absolute_frontmatter_value(content):
-            content = _LOCAL_FILE
-        return line.group("head") + content + right + line.group("eol")
-
-    body = _FRONTMATTER_LINE.sub(replace_line, match.group("body"))
+    body = _redact_frontmatter_file_fields(match.group("body"))
     if body == match.group("body"):
         return text
     return (

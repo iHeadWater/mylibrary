@@ -173,11 +173,15 @@ def preview(state, key, task, drive, root, client, message, payload):
         before, item, result, changes, detail, similar = stage(
             drive, root, payload, video, body, timeline
         )
-        task["pc_assets"] = dict(
-            prefix=prefix, rows=info["files"][1:], manifest=api.identity(info)
+        assets = dict(
+            prefix=prefix,
+            rows=info["files"][1:],
+            manifest=api.identity(info),
         )
-        current = inventory(drive, task["pc_assets"])
-        media = _media_changes(task["pc_assets"], current)
+        current = inventory(drive, assets)
+        assets["existing"] = _existing_media(assets, current)
+        task["pc_assets"] = assets
+        media = _media_changes(assets, current)
         result.update(
             images=len(info["files"]) - 2, transcript=prefix + "/transcript.json"
         )
@@ -226,6 +230,42 @@ def _media_changes(assets, current):
     return changed
 
 
+def _existing_media(assets, current):
+    prefix = assets["prefix"]
+    return {
+        row["name"]: row["md5"]
+        for row in assets["rows"]
+        if current.get(prefix + "/" + row["name"]) == row["md5"]
+    }
+
+
+def check_media(drive, assets, *, current=None):
+    """Reject missing or changed media that was already present at preview."""
+
+    existing = assets.get("existing")
+    if existing is None:
+        return current if current is not None else inventory(drive, assets)
+    if not isinstance(existing, dict) or any(
+        not isinstance(name, str) or not isinstance(digest, str)
+        for name, digest in existing.items()
+    ):
+        raise Problem("MEDIA_CONFLICT")
+    if current is None:
+        current = inventory(drive, assets)
+    prefix = assets["prefix"]
+    expected = {
+        prefix + "/" + row["name"]: row["md5"] for row in assets["rows"]
+    }
+    for name, digest_value in existing.items():
+        path = prefix + "/" + name
+        if (
+            expected.get(path) != digest_value
+            or current.get(path) != digest_value
+        ):
+            raise Problem("MEDIA_CONFLICT")
+    return current
+
+
 def publish_assets(state, key, task, drive, folder):
     """Bounded batches. No image bytes in the durable local journal."""
     assets = task["pc_assets"]
@@ -236,6 +276,7 @@ def publish_assets(state, key, task, drive, folder):
         raise Problem("REMOTE_CHANGED")
     client.call("pin")
     current = inventory(drive, assets)
+    check_media(drive, assets, current=current)
     rows = assets["rows"]
     for offset in range(0, len(rows), 8):
         batch = {
