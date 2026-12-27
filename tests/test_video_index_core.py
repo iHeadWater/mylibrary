@@ -288,3 +288,78 @@ def test_cli_show_videos_is_stable_union_across_mapping_subtopics_and_refs(tmp_p
     assert report["videos"] == [
         "top-video", "shared-video", "sub-video", "ref-video"
     ]
+
+
+def _vault_snapshot(vault: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(vault).as_posix(): path.read_bytes()
+        for path in sorted(vault.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    "source,extra",
+    [
+        ("https://example.org/article", []),
+        (SHORT, ["--as-link"]),
+        (BV, []),
+    ],
+)
+def test_add_auto_build_preserves_refs_and_vault_on_protected_page(
+    tmp_path, capsys, source, extra
+):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    generated = vault / "topics" / "_generated" / "demo.md"
+    assert generated.is_file()
+    generated.write_text("MANUAL-PROTECTED-PAGE\n", encoding="utf-8")
+    before = _vault_snapshot(vault)
+    refs_before = (vault / "topics" / "demo" / "refs.toml").read_bytes()
+
+    code = cli.main([
+        "add", "demo", source, "--title", "Deferred bookmark",
+        *extra, "--vault", str(vault), "--json",
+    ])
+    report = json.loads(capsys.readouterr().out)
+
+    assert code == 2
+    assert report["ok"] is False
+    assert generated.read_bytes() == before[
+        "topics/_generated/demo.md"
+    ]
+    assert (vault / "topics" / "demo" / "refs.toml").read_bytes() == refs_before
+    assert _vault_snapshot(vault) == before
+
+
+@pytest.mark.parametrize(
+    "source,extra",
+    [
+        ("https://example.org/deferred", []),
+        (SHORT, ["--as-link"]),
+        (BV, []),
+    ],
+)
+def test_add_no_build_registers_without_touching_protected_page(
+    tmp_path, capsys, source, extra
+):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    generated = vault / "topics" / "_generated" / "demo.md"
+    assert generated.is_file()
+    generated.write_text("MANUAL-PROTECTED-PAGE\n", encoding="utf-8")
+    protected = generated.read_bytes()
+    refs_before = (vault / "topics" / "demo" / "refs.toml").read_bytes()
+
+    code = cli.main([
+        "add", "demo", source, "--title", "Deferred bookmark",
+        *extra, "--no-build", "--vault", str(vault), "--json",
+    ])
+    report = json.loads(capsys.readouterr().out)
+
+    assert code == 0
+    assert report["ok"] is True
+    assert report["dry_run"] is False
+    assert generated.read_bytes() == protected
+    refs_after = (vault / "topics" / "demo" / "refs.toml").read_bytes()
+    assert refs_after != refs_before
