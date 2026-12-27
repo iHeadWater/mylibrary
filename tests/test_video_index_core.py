@@ -12,8 +12,11 @@ import io
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import pytest
+
 from hydrolitagent.topics import cli
 from hydrolitagent.topics.config import Ref, load_refs
+from hydrolitagent.topics.scan import video_paths
 
 
 YOUTUBE_ID = "youtube-Ab_cd-0123Z"
@@ -145,6 +148,42 @@ def test_bv_note_url_is_not_required_and_player_is_optional(tmp_path, capsys):
     assert "BV lecture" in rendered
     assert "http://" not in rendered and "https://" not in rendered
     assert "打开交互式视频笔记" not in rendered
+
+
+@pytest.mark.parametrize(
+    "explicit_id",
+    ["local-1234567890", "BV1wP1TzXEMW"],
+)
+def test_explicit_source_id_does_not_match_different_bv_in_filename(
+    tmp_path, explicit_id
+):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    note = folder / "Filename mentions（BV1REx46NEc4）.md"
+    note.write_text(
+        "---\n"
+        'title: "Explicitly different video"\n'
+        'source_id: "video:' + explicit_id + '"\n'
+        "platform: bilibili\n"
+        "---\n正文\n",
+        encoding="utf-8",
+    )
+
+    assert video_paths(vault, BV) == []
+
+
+def test_legacy_missing_source_id_falls_back_to_bv_filename(tmp_path):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    note = folder / "Legacy lecture（BV1REx46NEc4）.md"
+    note.write_text(
+        "---\ntitle: Legacy lecture\nplatform: bilibili\n---\n正文\n",
+        encoding="utf-8",
+    )
+
+    assert video_paths(vault, BV) == [note]
 
 
 def test_standalone_bv_url_and_note_are_grouped_once(tmp_path, capsys):
