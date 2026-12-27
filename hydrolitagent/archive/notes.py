@@ -96,7 +96,7 @@ def _selected(items, slug, additional):
 
 
 def preflight(root, before, entries):
-    """Check refs and generated baselines for every selected topic read-only."""
+    """Check refs and reproduce selected pages/catalogs against the baseline."""
 
     snapshots = {}
     for entry in entries:
@@ -108,22 +108,23 @@ def preflight(root, before, entries):
         snapshots[slug] = (entry, refs_path, old)
     for entry in entries:
         slug = entry.mapping.slug
-        report = cli.build(root, topic=slug, dry_run=True)
+        report = cli.build(root, topic=slug)
         if not report["ok"] or report["dirty"]:
             raise Problem("INDEX_CONFLICT")
-        for path in (
-            f"topics/_generated/{slug}.md",
-            CATALOG,
-            CATALOG_MD,
-            MANIFEST,
-        ):
-            if path in before:
-                try:
-                    data = (root / path).read_bytes()
-                except OSError:
-                    raise Problem("INDEX_STALE") from None
-                if digest(data) != before[path]:
-                    raise Problem("INDEX_STALE")
+    paths = [
+        *(f"topics/_generated/{entry.mapping.slug}.md" for entry in entries),
+        CATALOG,
+        CATALOG_MD,
+        MANIFEST,
+    ]
+    for path in paths:
+        if path in before:
+            try:
+                data = (root / path).read_bytes()
+            except OSError:
+                raise Problem("INDEX_STALE") from None
+            if digest(data) != before[path]:
+                raise Problem("INDEX_STALE")
     return snapshots
 
 
