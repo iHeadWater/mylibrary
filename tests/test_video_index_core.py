@@ -483,3 +483,130 @@ def test_add_no_build_registers_without_touching_protected_page(
     assert generated.read_bytes() == protected
     refs_after = (vault / "topics" / "demo" / "refs.toml").read_bytes()
     assert refs_after != refs_before
+
+
+@pytest.mark.parametrize("source_kind", ["youtube-link", "pdf-move"])
+def test_add_rejects_missing_manifest_hash_before_any_mutation(
+    tmp_path, capsys, source_kind
+):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    manifest = vault / "topics" / "_generated" / ".topics-layer.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"].pop("demo.md", None)
+    manifest.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    before = _vault_snapshot(vault)
+
+    if source_kind == "youtube-link":
+        args = [
+            "add", "demo", "https://youtu.be/Ab_cd-0123Z",
+            "--as-link", "--vault", str(vault), "--json",
+        ]
+        original = None
+    else:
+        original = tmp_path / "outside-source.pdf"
+        original.write_bytes(b"%PDF-1.4\noutside source\n")
+        args = [
+            "add", "demo", str(original),
+            "--move", "--vault", str(vault), "--json",
+        ]
+
+    code = cli.main(args)
+    report = json.loads(capsys.readouterr().out)
+    assert code == 2
+    assert report["ok"] is False
+    assert _vault_snapshot(vault) == before
+    if original is not None:
+        assert original.exists()
+        assert original.read_bytes() == b"%PDF-1.4\noutside source\n"
+
+
+def test_without_source_id_two_bv_filename_stems_report_duplicate_not_video(
+    tmp_path, capsys
+):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    for name in ("First（BV1REx46NEc4）", "Second（BV1REx46NEc4）"):
+        (folder / (name + ".md")).write_text(
+            "---\ntitle: " + name.split("（", 1)[0] + "\n"
+            "platform: bilibili\n---\n",
+            encoding="utf-8",
+        )
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = ["First（BV1REx46NEc4）"]\n',
+        encoding="utf-8",
+    )
+    refs = vault / "topics" / "demo" / "refs.toml"
+    refs.write_text(
+        '[[ref]]\n'
+        'kind = "link"\n'
+        'value = "https://www.bilibili.com/video/BV1REx46NEc4/"\n',
+        encoding="utf-8",
+    )
+
+    report = cli.build(vault, topic="demo")
+    capsys.readouterr()
+    assert any(
+        conflict["code"] == "DUPLICATE_VIDEO"
+        for conflict in report["conflicts"]
+    )
+    rendered = (
+        vault / "topics" / "_generated" / "demo.md"
+    ).read_text(encoding="utf-8")
+    video_section = rendered.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    assert "https://www.bilibili.com/video/BV1REx46NEc4/" not in video_section
+    assert "First（BV1REx46NEc4）.md" not in video_section
+    assert "Second（BV1REx46NEc4）.md" not in video_section
+    link_section = rendered.split("## 链接", 1)[1].split("\n## ", 1)[0]
+    assert "https://www.bilibili.com/video/BV1REx46NEc4/" in link_section
+
+
+def test_explicit_bv_identity_wins_over_competing_legacy_stem(
+    tmp_path, capsys
+):
+    vault = _vault(tmp_path)
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    legacy = folder / "First（BV1REx46NEc4）.md"
+    legacy.write_text(
+        "---\ntitle: Legacy name\nplatform: bilibili\n---\n",
+        encoding="utf-8",
+    )
+    explicit = folder / "Second.md"
+    explicit.write_text(
+        "---\ntitle: Explicit BV\n"
+        'source_id: "video:BV1REx46NEc4"\n'
+        "platform: bilibili\n---\n",
+        encoding="utf-8",
+    )
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = ["First（BV1REx46NEc4）", "BV1REx46NEc4"]\n',
+        encoding="utf-8",
+    )
+
+    report = cli.build(vault, topic="demo")
+    capsys.readouterr()
+    assert not any(
+        conflict["code"] == "DUPLICATE_VIDEO"
+        for conflict in report["conflicts"]
+    )
+    rendered = (
+        vault / "topics" / "_generated" / "demo.md"
+    ).read_text(encoding="utf-8")
+    video_section = rendered.split("## 视频", 1)[1].split("\n## ", 1)[0]
+    assert explicit.name in video_section
+    assert legacy.name not in video_section
