@@ -176,7 +176,12 @@ def test_pc_import_reuses_one_video_note_across_topics(tmp_path, monkeypatch):
     for link in (SHORT, URL):
         assert cli.main(["add", "demo", link, *args]) == 0
     refs = load_refs(vault / "topics/demo/refs.toml")[0]
-    assert [(ref.kind, ref.value) for ref in refs] == [("video", KEY)]
+    # Intentional contract change: re-add keeps the original URL as a link
+    # and registers the video independently, with one rendered video row.
+    pairs = [(ref.kind, ref.value) for ref in refs]
+    assert pairs.count(("video", KEY)) == 1
+    assert pairs.count(("link", pc.online.youtube_link(KEY))) == 1
+    assert pairs.count(("link", SHORT)) == 0
     assert full.name in (vault / "topics/_generated/demo.md").read_text(encoding="utf8")
     meta["title"] = "Changed title"
     make_draft()

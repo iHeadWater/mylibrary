@@ -1,0 +1,360 @@
+"""RED tests for scoped local video import and topic membership."""
+
+import json
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from hydrolitagent.literature.video_notes import __main__ as pc
+from hydrolitagent.topics import cli
+from hydrolitagent.topics.config import load_refs
+
+
+LOCAL_ID = "local-1234567890"
+LOCAL_TITLE = "Synthetic local lecture"
+YOUTUBE_ID = "youtube-Ab_cd-0123Z"
+YOUTUBE_TITLE = "Synthetic YouTube lecture"
+COLLECTED_TITLE = "My physics bookmark"
+YOUTUBE_SHORT = "https://youtu.be/Ab_cd-0123Z?si=discard"
+YOUTUBE_CANONICAL = "https://youtu.be/Ab_cd-0123Z"
+
+
+def _vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    with redirect_stdout(io.StringIO()):
+        assert cli.main(["config", "show", "--vault", str(vault), "--json"]) == 0
+        assert cli.main(["list", "--vault", str(vault), "--json"]) == 0
+    return vault
+
+
+def _topic(vault: Path, slug: str, title: str) -> None:
+    with redirect_stdout(io.StringIO()):
+        assert cli.main([
+            "new", slug, "--title", title, "--vault", str(vault), "--json",
+        ]) == 0
+
+
+def _brief_work(tmp_path: Path, *, html: bool = True) -> Path:
+    work = tmp_path / "synthetic-work"
+    brief = work / "modes" / "brief"
+    brief.mkdir(parents=True)
+    meta = {
+        "id": LOCAL_ID,
+        "source": "file",
+        "title": LOCAL_TITLE,
+        "date": "2026-12-27",
+        "duration": 42,
+        "webpage_url": None,
+        "source_path": None,
+    }
+    work.joinpath("meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    brief.joinpath("meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    brief.joinpath("note.md").write_text(
+        "---\ntitle: " + json.dumps(LOCAL_TITLE, ensure_ascii=False) + "\n"
+        'source_id: "video:' + LOCAL_ID + '"\n'
+        "platform: local\n---\n\n# " + LOCAL_TITLE + "\n\nSynthetic brief.\n",
+        encoding="utf-8",
+    )
+    if html:
+        brief.joinpath("note.html").write_text(
+            '<html><body><video src="../media.mp4"></video></body></html>',
+            encoding="utf-8",
+        )
+    return work
+
+
+def _import_args(work: Path, vault: Path, *extra: str) -> list[str]:
+    return [
+        "import", "--work-dir", str(work), "--mode", "brief",
+        "--vault", str(vault), "--json", *extra,
+    ]
+
+
+def test_preview_match_topics_registered_path_and_selected_subset(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    _topic(vault, "beta", "Beta")
+    with redirect_stdout(io.StringIO()):
+        assert cli.main([
+            "new", "registered", "--title", "Registered",
+            "--path", "elsewhere/registered", "--vault", str(vault), "--json",
+        ]) == 0
+    for slug in ("alpha", "beta", "registered"):
+        with redirect_stdout(io.StringIO()):
+            assert cli.main([
+                "add", slug, LOCAL_ID, "--vault", str(vault), "--json",
+            ]) == 0
+
+    work = _brief_work(tmp_path)
+    code = pc.main(_import_args(work, vault, "--match-topics"))
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is True
+    assert report["dry_run"] is True
+    assert report["matched_topics"] == ["alpha", "beta", "registered"]
+    assert report["selected_topics"] == ["alpha", "beta", "registered"]
+    assert not (vault / "sources" / "videos").exists()
+
+    code = pc.main(_import_args(work, vault, "--topic", "beta"))
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["dry_run"] is True
+    assert report["selected_topics"] == ["beta"]
+
+
+def test_scoped_import_registers_note_and_player_immediately_without_manual_add(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+
+    code = pc.main(_import_args(work, vault, "--topic", "demo", "--into-vault"))
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is True and report["dry_run"] is False
+
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert [ref.value for ref in refs if ref.kind == "video"] == [LOCAL_ID]
+    generated = (vault / "topics" / "_generated" / "demo.md").read_text(encoding="utf-8")
+    assert LOCAL_TITLE in generated
+    assert "打开交互式视频笔记" in generated
+    assert "https://" not in generated
+
+
+def test_repeat_scoped_import_reuses_one_note_and_one_ref(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    args = _import_args(work, vault, "--topic", "demo", "--into-vault")
+
+    assert pc.main(args) == 0
+    capsys.readouterr()
+    log_path = vault / "log.md"
+    first_log = log_path.read_bytes()
+    assert pc.main(args) == 0
+    capsys.readouterr()
+    assert log_path.read_bytes() == first_log
+    notes = list((vault / "sources" / "videos").glob("*.md"))
+    assert len(notes) == 1
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert sum(ref.kind == "video" and ref.value == LOCAL_ID for ref in refs) == 1
+    log_lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert sum(
+        line.startswith("- 视频笔记「Synthetic local lecture」")
+        for line in log_lines
+    ) == 1
+
+
+def test_local_note_without_url_or_player_remains_note_only(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path, html=False)
+    assert pc.main(_import_args(work, vault, "--topic", "demo", "--into-vault")) == 0
+    capsys.readouterr()
+    notes = list((vault / "sources" / "videos").glob("*.md"))
+    assert len(notes) == 1
+    text = notes[0].read_text(encoding="utf-8")
+    assert 'source_id: "video:' + LOCAL_ID + '"' in text
+    assert "打开交互式视频笔记" not in text
+    assert "https://" not in text
+
+
+def test_no_html_link_retains_imported_note_but_not_player(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    args = _import_args(work, vault, "--topic", "demo", "--into-vault", "--no-html-link")
+    assert pc.main(args) == 0
+    capsys.readouterr()
+    notes = list((vault / "sources" / "videos").glob("*.md"))
+    assert len(notes) == 1
+    assert "打开交互式视频笔记" not in notes[0].read_text(encoding="utf-8")
+
+
+def test_ambiguous_duplicate_notes_conflict_without_partial_success(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    folder = vault / "sources" / "videos"
+    folder.mkdir(parents=True)
+    for name in ("One.md", "Two.md"):
+        (folder / name).write_text(
+            "---\ntitle: Duplicate\n"
+            'source_id: "video:' + LOCAL_ID + '"\n'
+            "platform: local\n---\n",
+            encoding="utf-8",
+        )
+    work = _brief_work(tmp_path)
+    refs_path = vault / "topics" / "demo" / "refs.toml"
+    before_refs = refs_path.read_bytes()
+    assert pc.main(_import_args(work, vault, "--topic", "demo", "--into-vault")) == 2
+    capsys.readouterr()
+    assert refs_path.read_bytes() == before_refs
+
+
+def test_dirty_target_refuses_partial_scoped_import(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    dest_dir = vault / "sources" / "videos"
+    dest_dir.mkdir(parents=True)
+    dest = dest_dir / ("2026-12-27 " + LOCAL_TITLE + ".md")
+    dest.write_text("dirty user edit\n", encoding="utf-8")
+    before = dest.read_bytes()
+
+    assert pc.main(_import_args(work, vault, "--topic", "demo", "--into-vault")) == 2
+    capsys.readouterr()
+    assert dest.read_bytes() == before
+
+
+def test_youtube_preview_and_scoped_multi_topic_import_no_manual_build(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "alpha", "Alpha")
+    _topic(vault, "beta", "Beta")
+    with redirect_stdout(io.StringIO()):
+        assert cli.main([
+            "new", "registered", "--title", "Registered",
+            "--path", "elsewhere/registered", "--vault", str(vault), "--json",
+        ]) == 0
+    for slug in ("alpha", "beta", "registered"):
+        mapping = vault / ("elsewhere/registered" if slug == "registered" else "topics/" + slug) / "mapping.toml"
+        mapping.write_text(
+            'topic = "' + slug + '"\n'
+            'title = "' + slug.title() + '"\n'
+            'themes = []\n'
+            'videos = []\n'
+            "\n[subtopics.method]\n"
+            'title = "Method"\n'
+            'videos = []\n',
+            encoding="utf-8",
+        )
+
+    work = tmp_path / "youtube-work"
+    brief = work / "modes" / "brief"
+    brief.mkdir(parents=True)
+    meta = {
+        "id": YOUTUBE_ID,
+        "source": "youtube",
+        "title": YOUTUBE_TITLE,
+        "webpage_url": YOUTUBE_CANONICAL,
+        "platform": "youtube",
+        "duration": 42,
+    }
+    work.joinpath("meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    brief.joinpath("meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    brief.joinpath("note.md").write_text(
+        "---\n"
+        'title: "Synthetic YouTube lecture"\n'
+        'source_id: "video:youtube-Ab_cd-0123Z"\n'
+        "platform: youtube\n"
+        "---\n\n# Synthetic YouTube lecture\n",
+        encoding="utf-8",
+    )
+    brief.joinpath("note.html").write_text(
+        '<html><body><video src="../media.mp4"></video></body></html>',
+        encoding="utf-8",
+    )
+
+    for slug in ("alpha", "beta", "registered"):
+        with redirect_stdout(io.StringIO()):
+            assert cli.main([
+                "add", slug, YOUTUBE_SHORT,
+                "--title", COLLECTED_TITLE,
+                "--sub", "method",
+                "--vault", str(vault), "--json",
+            ]) == 0
+
+    preview_args = _import_args(work, vault, "--match-topics")
+    assert pc.main(preview_args) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["dry_run"] is True
+    assert preview["matched_topics"] == ["alpha", "beta", "registered"]
+    assert preview["selected_topics"] == ["alpha", "beta", "registered"]
+    assert not (vault / "sources" / "videos").exists()
+
+    for slug in ("alpha", "beta", "registered"):
+        ref_path = (
+            vault / ("elsewhere/registered" if slug == "registered" else "topics/" + slug)
+            / "refs.toml"
+        )
+        refs, warnings = load_refs(ref_path)
+        assert warnings == ()
+        assert [(ref.kind, ref.value, ref.title, ref.sub) for ref in refs] == [
+            ("link", YOUTUBE_CANONICAL, COLLECTED_TITLE, "method")
+        ]
+
+    unselected = vault / "topics" / "beta"
+    beta_before = (unselected / "refs.toml").read_bytes()
+    beta_generated_before = (
+        vault / "topics" / "_generated" / "beta.md"
+    ).read_bytes()
+
+    args = _import_args(
+        work, vault,
+        "--topic", "alpha", "--topic", "registered", "--into-vault",
+    )
+    assert pc.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] is True and result["dry_run"] is False
+    assert result["selected_topics"] == ["alpha", "registered"]
+    first_alpha = (vault / "topics" / "_generated" / "alpha.md").read_bytes()
+    first_registered = (
+        vault / "topics" / "_generated" / "registered.md"
+    ).read_bytes()
+
+    name = "Synthetic YouTube lecture（youtube-Ab_cd-0123Z）"
+    note = vault / "sources" / "videos" / (name + ".md")
+    assert note.is_file()
+    player_uri = (brief / "note.html").resolve().as_uri()
+    for slug in ("alpha", "registered"):
+        generated = vault / "topics" / "_generated" / (slug + ".md")
+        text = generated.read_text(encoding="utf-8")
+        video_section = text.split("## 视频", 1)[1].split("## ", 1)[0]
+        video_lines = [
+            line for line in video_section.splitlines()
+            if YOUTUBE_CANONICAL in line
+        ]
+        assert len(video_lines) == 1
+        row = video_lines[0]
+        assert COLLECTED_TITLE in row
+        assert YOUTUBE_TITLE not in row.split("](<", 1)[0]
+        assert "Method" in row
+        assert note.name in row
+        assert YOUTUBE_CANONICAL in row
+        assert player_uri in row
+        assert text.count(YOUTUBE_CANONICAL) == 1
+        if "## 链接" in text:
+            link_section = text.split("## 链接", 1)[1].split("## ", 1)[0]
+            assert YOUTUBE_CANONICAL not in link_section
+
+    assert (unselected / "refs.toml").read_bytes() == beta_before
+    assert (vault / "topics" / "_generated" / "beta.md").read_bytes() == beta_generated_before
+
+    assert pc.main(args) == 0
+    capsys.readouterr()
+    assert (vault / "topics" / "_generated" / "alpha.md").read_bytes() == first_alpha
+    assert (vault / "topics" / "_generated" / "registered.md").read_bytes() == first_registered
+    for slug in ("alpha", "registered"):
+        ref_path = (
+            vault / ("elsewhere/registered" if slug == "registered" else "topics/" + slug)
+            / "refs.toml"
+        )
+        refs, _ = load_refs(ref_path)
+        assert sum(ref.kind == "video" and ref.value == YOUTUBE_ID for ref in refs) == 1
+
+
+def test_dirty_generated_target_is_not_clobbered(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _topic(vault, "demo", "Demo")
+    work = _brief_work(tmp_path)
+    args = _import_args(work, vault, "--topic", "demo", "--into-vault")
+
+    assert pc.main(args) == 0
+    capsys.readouterr()
+    generated = vault / "topics" / "_generated" / "demo.md"
+    assert generated.is_file()
+    generated.write_text("USER-PROTECTED-GENERATED-EDIT\n", encoding="utf-8")
+    before = generated.read_bytes()
+
+    assert pc.main(args) == 2
+    capsys.readouterr()
+    assert generated.read_bytes() == before

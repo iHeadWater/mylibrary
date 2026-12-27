@@ -1,0 +1,251 @@
+"""Public topics/video index contract for MyLibrary video notes.
+
+An original URL, an archived note, and a local player are independent pieces of
+evidence.  Registration reuses the stable video identity; it never consumes or
+duplicates an already collected original link.
+"""
+
+from __future__ import annotations
+
+import json
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from hydrolitagent.topics import cli
+from hydrolitagent.topics.config import Ref, load_refs
+
+
+YOUTUBE_ID = "youtube-Ab_cd-0123Z"
+SHORT = "https://youtu.be/Ab_cd-0123Z?si=fixture"
+WATCH = "https://www.youtube.com/watch?v=Ab_cd-0123Z"
+BV = "BV1REx46NEc4"
+
+
+def _vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    with redirect_stdout(io.StringIO()):
+        assert cli.main(["config", "show", "--vault", str(vault), "--json"]) == 0
+        assert cli.main(["list", "--vault", str(vault), "--json"]) == 0
+    return vault
+
+
+def _new_topic(vault: Path, slug: str, title: str) -> None:
+    with redirect_stdout(io.StringIO()):
+        assert cli.main([
+            "new", slug, "--title", title, "--vault", str(vault), "--json",
+        ]) == 0
+
+
+def _note(vault: Path, name: str, *, key: str, title: str,
+          platform: str = "youtube", player: str | None = None) -> Path:
+    path = vault / "sources" / "videos" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = 'source_id: "video:' + key + '"\n'
+    text = "---\ntitle: " + json.dumps(title, ensure_ascii=False) + "\n" + line
+    text += "platform: " + platform + "\n---\n\n# " + title + "\n"
+    if player:
+        text = text.replace("\n---\n\n", "\n---\n\n[▶ 打开交互式视频笔记](<" + player + ">)\n\n")
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_custom_title_and_sub_are_preserved_in_topic_refs(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = []\n'
+        "\n[subtopics.method]\n"
+        'title = "Method"\n'
+        "videos = []\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main([
+        "add", "demo", SHORT, "--title", "Original title",
+        "--sub", "method", "--vault", str(vault), "--json",
+    ]) == 0
+    capsys.readouterr()
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert refs == (
+        Ref("link", "https://youtu.be/Ab_cd-0123Z",
+            "Original title", "method"),
+    )
+
+
+def test_preexisting_youtube_link_and_note_keep_one_original_and_one_video(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    assert cli.main(["add", "demo", SHORT, "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+
+    note = _note(vault, "Synthetic（" + YOUTUBE_ID + "）.md",
+                 key=YOUTUBE_ID, title="Original note")
+    assert cli.main(["add", "demo", SHORT, "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+    assert cli.main(["add", "demo", WATCH, "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+
+    refs, warnings = load_refs(vault / "topics" / "demo" / "refs.toml")
+    assert warnings == ()
+    values = [(ref.kind, ref.value) for ref in refs]
+    assert ("link", "https://youtu.be/Ab_cd-0123Z") in values
+    assert values.count(("video", YOUTUBE_ID)) == 1
+    assert sum(kind == "link" for kind, _ in values) == 1
+    assert cli.main(["build", "--topic", "demo", "--vault", str(vault), "--json"]) == 0
+    rendered = (vault / "topics" / "_generated" / "demo.md").read_text(encoding="utf-8")
+    assert "Original note" in rendered
+    assert rendered.count(note.name) == 1
+
+
+def test_default_placeholder_is_link_only_until_deliberate_link_flag(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    assert cli.main(["add", "demo", SHORT, "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert [(ref.kind, ref.title) for ref in refs] == [(
+        "link", "YouTube · Ab_cd-0123Z"
+    )]
+
+    _note(vault, "Synthetic（" + YOUTUBE_ID + "）.md",
+          key=YOUTUBE_ID, title="Existing note")
+    assert cli.main([
+        "add", "demo", SHORT, "--as-link", "--vault", str(vault), "--json",
+    ]) == 0
+    refs = load_refs(vault / "topics" / "demo" / "refs.toml")[0]
+    assert [(ref.kind, ref.value) for ref in refs] == [
+        ("link", "https://youtu.be/Ab_cd-0123Z")
+    ]
+    assert not any(ref.kind == "video" for ref in refs)
+
+
+def test_bv_note_url_is_not_required_and_player_is_optional(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        f'videos = ["{BV}"]\n',
+        encoding="utf-8",
+    )
+    _note(vault, "Lecture（BV1REx46NEc4）.md",
+          key=BV, title="BV lecture", platform="bilibili")
+
+    assert cli.main(["build", "--topic", "demo", "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+    rendered = (vault / "topics" / "_generated" / "demo.md").read_text(encoding="utf-8")
+    assert "BV lecture" in rendered
+    assert "http://" not in rendered and "https://" not in rendered
+    assert "打开交互式视频笔记" not in rendered
+
+
+def test_standalone_bv_url_and_note_are_grouped_once(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "bilibili", "Bilibili")
+    custom_title = "My Bilibili bookmark"
+    original_url = "https://www.bilibili.com/video/" + BV
+    assert cli.main([
+        "add", "bilibili", original_url,
+        "--title", custom_title,
+        "--vault", str(vault), "--json",
+    ]) == 0
+    capsys.readouterr()
+
+    mapping = vault / "topics" / "bilibili" / "mapping.toml"
+    mapping.write_text(
+        'topic = "bilibili"\n'
+        'title = "Bilibili"\n'
+        'themes = []\n'
+        f'videos = ["{BV}"]\n',
+        encoding="utf-8",
+    )
+    note = _note(
+        vault,
+        "Bilibili lecture（" + BV + "）.md",
+        key=BV,
+        title="Bilibili lecture",
+        platform="bilibili",
+    )
+    refs_before, warnings = load_refs(vault / "topics" / "bilibili" / "refs.toml")
+    assert warnings == ()
+    assert [(ref.kind, ref.value, ref.title) for ref in refs_before] == [
+        ("link", original_url, custom_title)
+    ]
+
+    assert cli.main([
+        "build", "--topic", "bilibili", "--vault", str(vault), "--json",
+    ]) == 0
+    capsys.readouterr()
+    rendered = (
+        vault / "topics" / "_generated" / "bilibili.md"
+    ).read_text(encoding="utf-8")
+    video_section = rendered.split("## 视频", 1)[1].split("## ", 1)[0]
+    matching = [
+        line for line in video_section.splitlines()
+        if original_url in line and note.name in line
+    ]
+    assert len(matching) == 1
+    assert custom_title in matching[0]
+
+
+def test_comments_and_idempotent_rendering_preserve_mapping(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    refs = vault / "topics" / "demo" / "refs.toml"
+    refs.write_text(
+        "# keep this comment\n"
+        "[[ref]]\n"
+        'kind = "link"\n'
+        'value = "https://example.org/report"\n'
+        'title = "Report"\n',
+        encoding="utf-8",
+    )
+    assert cli.main(["build", "--topic", "demo", "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+    page = vault / "topics" / "_generated" / "demo.md"
+    first = page.read_bytes()
+    assert cli.main(["build", "--topic", "demo", "--vault", str(vault), "--json"]) == 0
+    capsys.readouterr()
+    assert page.read_bytes() == first
+    assert "# keep this comment" in refs.read_text(encoding="utf-8")
+
+
+def test_cli_show_videos_is_stable_union_across_mapping_subtopics_and_refs(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    _new_topic(vault, "demo", "Demo")
+    mapping = vault / "topics" / "demo" / "mapping.toml"
+    mapping.write_text(
+        'topic = "demo"\n'
+        'title = "Demo"\n'
+        'themes = []\n'
+        'videos = ["top-video", "shared-video"]\n'
+        "\n[subtopics.method]\n"
+        'title = "Method"\n'
+        'videos = ["sub-video", "shared-video"]\n',
+        encoding="utf-8",
+    )
+    (vault / "topics" / "demo" / "refs.toml").write_text(
+        '[[ref]]\nkind = "video"\nvalue = "shared-video"\n'
+        'title = "Shared"\n'
+        'sub = "method"\n'
+        '\n[[ref]]\nkind = "video"\nvalue = "ref-video"\n',
+        encoding="utf-8",
+    )
+
+    from hydrolitagent.topics.config import load_refs
+    refs, ref_warnings = load_refs(vault / "topics" / "demo" / "refs.toml")
+    assert ref_warnings == ()
+    assert [ref.value for ref in refs] == ["shared-video", "ref-video"]
+    assert cli.main(["show", "demo", "--vault", str(vault), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["videos"] == [
+        "top-video", "shared-video", "sub-video", "ref-video"
+    ]
