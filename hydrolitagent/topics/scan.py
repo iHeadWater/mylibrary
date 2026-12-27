@@ -287,23 +287,72 @@ def video_matches(video: VideoNote, key: str) -> bool:
     identity = video_identity(video)
     if identity and wanted == identity:
         return True
-    if wanted.startswith("youtube-"):
+    if YOUTUBE_KEY_PATTERN.fullmatch(wanted):
         return not identity and "video:" + wanted in video.keys
     return wanted in video_aliases(video)
 
 
+@dataclass(frozen=True)
+class VideoIndex:
+    """One-pass lookup index for video IDs, aliases and duplicate identities."""
+
+    _items: tuple[VideoNote, ...]
+    _by_identity: dict[str, tuple[int, ...]]
+    _by_alias: dict[str, tuple[int, ...]]
+
+    def match(self, key: str) -> tuple[VideoNote, ...]:
+        wanted = normalize_video_id(key) if isinstance(key, str) else ""
+        if not wanted:
+            return ()
+        exact = self._by_identity.get(wanted)
+        if exact:
+            return tuple(self._items[index] for index in exact)
+        candidates = self._by_alias.get(wanted)
+        if not candidates:
+            return ()
+        if YOUTUBE_KEY_PATTERN.fullmatch(wanted):
+            candidates = tuple(
+                index
+                for index in candidates
+                if not video_identity(self._items[index])
+                and "video:" + wanted in self._items[index].keys
+            )
+            if not candidates:
+                return ()
+        expanded: set[int] = set()
+        for index in candidates:
+            identity = video_identity(self._items[index])
+            shared = self._by_identity.get(identity) if identity else None
+            if shared and len(shared) > 1:
+                expanded.update(shared)
+            else:
+                expanded.add(index)
+        return tuple(self._items[index] for index in sorted(expanded))
+
+
+def build_video_index(videos: Iterable[VideoNote]) -> VideoIndex:
+    """Build a per-render lookup index once instead of scanning per reference."""
+    items = tuple(videos)
+    identities: dict[str, list[int]] = {}
+    aliases: dict[str, list[int]] = {}
+    for index, video in enumerate(items):
+        identity = video_identity(video)
+        if identity:
+            identities.setdefault(identity, []).append(index)
+        for alias in video_aliases(video):
+            if identity and alias == identity:
+                continue
+            aliases.setdefault(alias, []).append(index)
+    return VideoIndex(
+        items,
+        {key: tuple(value) for key, value in identities.items()},
+        {key: tuple(value) for key, value in aliases.items()},
+    )
+
+
 def match_videos(videos: Iterable[VideoNote], key: str) -> tuple[VideoNote, ...]:
     """Prefer exact actual source IDs; fall back to existing aliases."""
-    items = tuple(videos)
-    if not isinstance(key, str) or not key:
-        return ()
-    wanted = normalize_video_id(key)
-    if not wanted:
-        return ()
-    exact = tuple(video for video in items if video_identity(video) == wanted)
-    if exact:
-        return exact
-    return tuple(video for video in items if video_matches(video, key))
+    return build_video_index(videos).match(key)
 
 
 def video_paths(root: Path, key: str) -> list[Path]:

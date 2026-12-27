@@ -17,7 +17,7 @@ from hydrolitagent.literature.video_notes.links import markdown as player_link
 
 from .config import INDEX_FILENAME, Ref, TopicMapping
 from .scan import (
-    Material, ResolvedFileRef, VideoNote, identify_video_link, match_videos,
+    Material, ResolvedFileRef, VideoNote, build_video_index, identify_video_link,
 )
 
 _PLACEHOLDER_TITLE = re.compile(r"YouTube · [A-Za-z0-9_-]{11}")
@@ -134,9 +134,10 @@ def _resolve(
     used: set[Path] = set()
     extra_refs: dict[Path, list[Ref]] = {}
     registrations: list[tuple[VideoNote, str]] = []
+    video_index = build_video_index(videos)
 
     def take(value: str, sub_label: str = "", source_ref: Ref | None = None) -> None:
-        candidates = match_videos(videos, value)
+        candidates = video_index.match(value)
         if not candidates:
             missing.append(value)
             return
@@ -168,9 +169,10 @@ def _resolve(
     grouped: dict[Path, list[Ref]] = {}
     ungrouped: list[Ref] = []
     resolved_videos = [video for video, _sub in registrations]
+    resolved_index = build_video_index(resolved_videos)
     for ref in link_refs:
         key = identify_video_link(ref.value)
-        matches = match_videos(resolved_videos, key) if key else ()
+        matches = resolved_index.match(key) if key else ()
         if len(matches) == 1:
             grouped.setdefault(matches[0].path, []).append(ref)
         elif len(matches) > 1:
