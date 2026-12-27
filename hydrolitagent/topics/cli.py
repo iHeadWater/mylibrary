@@ -782,10 +782,14 @@ def youtube_placeholder(key: str) -> Ref:
     return Ref("link", online.youtube_link(key), "YouTube · " + key.removeprefix("youtube-"))
 
 
-def register_ref(
+def preview_ref(
     path: Path, ref: Ref, *, old: tuple[Ref, ...] | None = None
-) -> tuple[Ref, ...]:
-    """Idempotently append a ref, preserving existing bytes/comments and fields."""
+) -> tuple[str | None, tuple[Ref, ...]]:
+    """Validate a ref append without writing and return ``(text, refs)``."""
+    if is_redirected(path):
+        raise TopicsError("TOPIC_PATH_OUTSIDE", f"拒绝读取重定向的引用文件：{path.name}")
+    if path.exists() and not path.is_file():
+        raise TopicsError("REFS_UNREADABLE", f"引用文件不是普通文件：{path}")
     if old is None:
         old, _ = load_refs(path)
     raw = path.read_bytes() if path.exists() else b""
@@ -798,14 +802,26 @@ def register_ref(
     if current != tuple(old):
         raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
     if any(item.kind == ref.kind and item.value == ref.value for item in current):
-        return current
+        return None, current
     stanza = render_refs([ref]).split("\n", 1)[1]
-    updated = text + "\n" + stanza
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if newline != "\n":
+        stanza = stanza.replace("\n", newline)
+    updated = text + newline + stanza
     expected = (*current, ref)
     parsed, _ = parse_refs(updated.removeprefix("\ufeff"), path=path)
     if parsed != expected:
         raise TopicsError("REF_CONFLICT", "引用与预期不符，保留原文件")
-    atomic_write_text(path, updated)
+    return updated, expected
+
+
+def register_ref(
+    path: Path, ref: Ref, *, old: tuple[Ref, ...] | None = None
+) -> tuple[Ref, ...]:
+    """Idempotently append a ref, preserving existing bytes/comments and fields."""
+    updated, expected = preview_ref(path, ref, old=old)
+    if updated is not None:
+        atomic_write_text(path, updated)
     return expected
 
 
